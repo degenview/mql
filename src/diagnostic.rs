@@ -58,6 +58,40 @@ pub enum Code {
     NodeLimit,
     NestingLimit,
     UnsupportedSyntax,
+    // MQL3xxx: semantic errors and warnings.
+    UnknownIdentifier,
+    UnknownType,
+    UnknownFunction,
+    WrongArgumentCount,
+    TypeMismatch,
+    NoMatchingOverload,
+    AmbiguousCall,
+    InvalidConversion,
+    DuplicateDeclaration,
+    AssignmentToConst,
+    InvalidReturn,
+    InvalidOperator,
+    NotAnArray,
+    MemberNotFound,
+    AccessViolation,
+    InvalidNewDelete,
+    InvalidBreakContinue,
+    ConstantDivisionByZero,
+    InvalidArraySize,
+    InvalidInitializer,
+    ConstNotInitialized,
+    InvalidCast,
+    InvalidTemplate,
+    InvalidConstantValue,
+    CallNotAFunction,
+    DuplicateParameter,
+    InvalidAssignmentTarget,
+    InvalidFunctionPointer,
+    ShadowedLocal,
+    ShadowedGlobal,
+    HidesPredefined,
+    ImplicitConversion,
+    UnsupportedClassTemplate,
     // MQL7xxx: unsupported features, refused with a named diagnostic.
     ImportRefused,
     ResourceRefused,
@@ -100,6 +134,39 @@ impl Code {
             Self::NodeLimit => "MQL2010",
             Self::NestingLimit => "MQL2011",
             Self::UnsupportedSyntax => "MQL2012",
+            Self::UnknownIdentifier => "MQL3001",
+            Self::UnknownType => "MQL3002",
+            Self::UnknownFunction => "MQL3003",
+            Self::WrongArgumentCount => "MQL3004",
+            Self::TypeMismatch => "MQL3005",
+            Self::NoMatchingOverload => "MQL3006",
+            Self::AmbiguousCall => "MQL3007",
+            Self::InvalidConversion => "MQL3008",
+            Self::DuplicateDeclaration => "MQL3009",
+            Self::AssignmentToConst => "MQL3010",
+            Self::InvalidReturn => "MQL3011",
+            Self::InvalidOperator => "MQL3013",
+            Self::NotAnArray => "MQL3014",
+            Self::MemberNotFound => "MQL3015",
+            Self::AccessViolation => "MQL3016",
+            Self::InvalidNewDelete => "MQL3017",
+            Self::InvalidBreakContinue => "MQL3018",
+            Self::ConstantDivisionByZero => "MQL3019",
+            Self::InvalidArraySize => "MQL3020",
+            Self::InvalidInitializer => "MQL3021",
+            Self::ConstNotInitialized => "MQL3022",
+            Self::InvalidCast => "MQL3024",
+            Self::InvalidTemplate => "MQL3026",
+            Self::InvalidConstantValue => "MQL3027",
+            Self::CallNotAFunction => "MQL3028",
+            Self::DuplicateParameter => "MQL3029",
+            Self::InvalidAssignmentTarget => "MQL3031",
+            Self::InvalidFunctionPointer => "MQL3032",
+            Self::ShadowedLocal => "MQL3101",
+            Self::ShadowedGlobal => "MQL3102",
+            Self::HidesPredefined => "MQL3103",
+            Self::ImplicitConversion => "MQL3104",
+            Self::UnsupportedClassTemplate => "MQL3026",
             Self::ImportRefused => "MQL7001",
             Self::ResourceRefused => "MQL7005",
             Self::PragmaRefused => "MQL7006",
@@ -111,24 +178,10 @@ impl Code {
     /// The error family: 1 lexical/preprocessor, 2 syntax, 3 semantic, 4 runtime, 7 unsupported,
     /// 9 internal.
     pub fn family(self) -> u16 {
-        match self {
-            Self::ImportRefused
-            | Self::ResourceRefused
-            | Self::PragmaRefused
-            | Self::UnsupportedFeature => 7,
-            Self::Internal => 9,
-            Self::ExpectedToken
-            | Self::UnexpectedToken
-            | Self::ExpectedExpression
-            | Self::ExpectedDeclaration
-            | Self::ExpectedStatement
-            | Self::UnexpectedEof
-            | Self::InvalidExpression
-            | Self::NodeLimit
-            | Self::NestingLimit
-            | Self::UnsupportedSyntax => 2,
-            _ => 1,
-        }
+        self.id()
+            .get(3..4)
+            .and_then(|digit| digit.parse().ok())
+            .unwrap_or(9)
     }
 
     /// Whether this code is a refusal of a feature that exists in MQL5 but is not supported here.

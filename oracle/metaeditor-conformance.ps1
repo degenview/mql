@@ -8,7 +8,7 @@ $logDir = Join-Path $Root 'logs'
 New-Item -ItemType Directory -Force -Path $logDir | Out-Null
 
 $results = @()
-foreach ($dir in @('valid', 'invalid')) {
+foreach ($dir in @('valid', 'invalid', 'semantic_valid', 'semantic_invalid')) {
     $folder = Join-Path $Root $dir
     if (-not (Test-Path $folder)) { continue }
     $files = Get-ChildItem -Path $folder -Filter *.mq5 | Sort-Object Name

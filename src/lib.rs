@@ -22,14 +22,17 @@
     )
 )]
 
+pub mod check;
 pub mod diagnostic;
 pub mod intern;
 pub mod limits;
 pub mod preprocessor;
+pub mod scope;
 pub mod span;
 pub mod symbols;
 pub mod syntax;
 
+pub use check::{CheckResult, CheckedProgram, check};
 pub use diagnostic::{Code, Diagnostic, Severity};
 pub use intern::{Interner, Symbol};
 pub use limits::Limits;
@@ -111,6 +114,11 @@ impl ParseResult {
     pub fn reparse_printed(&self) -> ParseResult {
         let printed = syntax::pretty::print(&self.tree, &self.interner);
         parse(&printed, &ParseOptions::default())
+    }
+
+    /// Run scope resolution and type checking over this parse.
+    pub fn check(&self) -> CheckResult {
+        check(&self.tree, &self.interner)
     }
 }
 

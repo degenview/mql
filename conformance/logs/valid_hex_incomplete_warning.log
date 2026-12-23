@@ -37,4 +37,4 @@ C:\dv\mql\conformance\valid\hex_incomplete_warning.mq5(4,12) : warning 36: hexad
  : information: generating code 95%
  : information: generating code 100%
  : information: code generated
-Result: 0 errors, 1 warnings, 1763 ms elapsed, cpu='X64 Regular'
+Result: 0 errors, 1 warnings, 1694 ms elapsed, cpu='X64 Regular'

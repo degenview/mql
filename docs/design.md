@@ -144,7 +144,7 @@ Reason is shown for every `R`/`W` and for deferred items.
 | Static members, `const` methods, `const`/`&` parameters | S1–S3 | `const` object cannot call non-const methods. |
 | Function overloading, default parameters (trailing), references `&` | S1–S2 | Resolution order documented in §7. |
 | Function templates (≤8 template parameters, explicit overloads) | S1–S2 | Templates cannot be `virtual`. |
-| Class templates | R | Docs disagree with compiler error 359; refused unless MT5 shows acceptance (then S2). |
+| Class templates | S1–S2 | Measured on MetaEditor 5.0.0.6416 (2026-12-23): a template class compiles cleanly despite reference error 359. Accepted; template parameters are permissive placeholders in stage 2 (no per-instantiation validation yet). |
 | Typedef function pointers | S1–S3 | Exact declaration syntax measured; pointers to methods are unsupported (documented error 386). |
 | Namespaces, nested namespaces, `::` | S1–S3 | Global `::` qualification. |
 | `static`, `const`, `input`, `input group`, `sinput`, `extern` | S1–S3 | Inputs are read-only and set before `OnInit`; complex/array inputs are compile errors. |
@@ -252,6 +252,11 @@ Reason is shown for every `R`/`W` and for deferred items.
   `MathMod` returns the real remainder with the dividend's sign. Casts: float→int truncates;
   out-of-range integer casts wrap to the target width; `long`/`ulong`→`double` loses precision
   beyond 53 bits. Constant division by zero is a compile error (MT5 code 198).
+- Implicit `string` ↔ number conversions are accepted with warnings (measured MetaEditor
+  5.0.0.6416: `int x = "42";` warning 93, `string s = 7;` warning 94, and `int f(){return
+  "text";}` compiles with warning 93). Our checker allows them implicitly and reports `MQL3104`
+  warnings at the conversion expression. Numeric narrowing also converts implicitly in
+  MetaEditor (warnings such as 43 are not yet emitted here).
 - `NormalizeDouble(value, digits)` accepts digits 0…8. `DoubleToString(value, digits)`: fixed
   for 0…16 digits, scientific for −1…−16 (other values fall back to 8). `Print` of a double
   exposes the underlying double; explicit formatting is recommended. `MathIsValidNumber`
@@ -276,9 +281,12 @@ mixed expressions. Stage 3 measures each on MT5 and records the result.
   builtin functions, predefined variables and constants. Function overloading is resolved by
   the type checker (exact match, then class methods → base-class methods → free functions, as
   documented).
-- **Shadowing** is reported the way MetaEditor reports it (warnings such as hiding a local or
-  predefined variable; exact trigger set measured in stage 2 and documented in
-  known-differences).
+- **Shadowing** is reported the way MetaEditor reports it. Measured on MetaEditor
+  5.0.0.6416 (2026-12-23): hiding a global variable warns (code 62) from locals, inner blocks
+  and parameters; hiding a predefined variable warns (code 64, e.g. `_Digits`); hiding an outer
+  local by another local produces no warning; a local named like the built-in function
+  `Period` produces no warning. Our warnings `MQL3102`/`MQL3103` fire on those rules at the
+  declarator span; warning code names and wording are our own scheme.
 - Name lookup never depends on the runtime environment; the symbol catalogue for the editor is
   derived from the same declarations.
 
@@ -501,9 +509,9 @@ format, encoding and exit code are always parsed rather than assumed.
   confirming the reference's omission; `#ifdef`/`#ifndef`/`#else`/`#endif` work.
 - `int x = 0x;` is accepted with warning 36 ("hexadecimal constant is incomplete - 0 assumed")
   and the value 0. Our lexer emits `MQL1005` as a warning and the value 0.
-- A `struct` named `Point` is rejected with error 282 "identifier already used": MetaEditor
-  5.0.0.6416 reserves the identifier (our conformance script uses `SamplePoint`). Name
-  resolution in stage 2 has to match the predefined-identifier set.
+- A `struct` named `Point` is rejected with error 282 "identifier already used": the name
+  collides with the built-in `Point()` function (our conformance script uses `SamplePoint`).
+  User type names are checked against built-in functions, values and types in stage 2.
 - `input group "Title"` has no semicolon (measured against the reference example and
   MetaEditor); the parser accepts an optional one and the pretty printer omits it.
 - Conformance corpus result: 9 valid scripts accepted with 0 errors, 14 invalid scripts
@@ -525,6 +533,57 @@ in and never copied; a cache outside git (path via `MQL_CORPUS_DIR`, documented 
 with a fetch script that checks each source's licence and records source/licence in an index.
 Reports: parse/check/run pass rates and failure histograms by diagnostic code and missing
 builtin.
+
+**Stage 2 semantic measurements (MetaEditor 5.0.0.6416, 2026-12-23).** The semantic
+conformance corpus (`conformance/semantic_valid` 6 scripts, `conformance/semantic_invalid` 19
+scripts) checks accept/reject and first-error lines against MetaEditor:
+
+| Construct | MetaEditor 5.0.0.6416 | Our diagnostic |
+| --- | --- | --- |
+| Undeclared identifier | error 256 at the name | `MQL3001` at the name |
+| Unknown type | error 149/256 (parser-like) | `MQL3002` at the type (first error line matches the declaration) |
+| Wrong argument count | error 199 | `MQL3004` |
+| Struct/array to numeric parameter | error 246 | `MQL3006` |
+| Ambiguous overload (string to int/double) | error 182 | `MQL3007` |
+| Duplicate local in one scope | error 125 | `MQL3009` |
+| Assign to `const` | error 189 | `MQL3010` |
+| Value returned from `void` | error 167 | `MQL3011` |
+| `string * int` | error 150 | `MQL3013` |
+| Index a non-array | error 241 | `MQL3014` |
+| Member not found | error 256 | `MQL3015` |
+| Private member access | error 211 | `MQL3016` |
+| `delete` a non-object | error 237 | `MQL3017` |
+| `break` outside loop/switch | error 153 | `MQL3018` |
+| Constant division by zero | error 198 | `MQL3019` |
+| Array size 0 / invalid size | error 203 | `MQL3020` |
+| Const variable without initializer | error 389 | `MQL3022` |
+| Array returned from `int` function | error 120 | `MQL3005` (line matches) |
+| Implicit string/number conversion | warnings 93 (to number) / 94 (to string) | `MQL3104` warning at the value expression |
+| Type named like a built-in (`struct Point`) | error 282 "identifier already used" | `MQL3009` duplicate declaration at the declaration |
+| Hides global variable (local or parameter) | warning 62 | `MQL3102` warning |
+| Hides predefined variable (`_Digits`) | warning 64 | `MQL3103` warning |
+| Syntax warning: operator precedence | warning 80 | not emitted (known difference) |
+| Syntax warning: empty controlled statement after a bad condition | warning 69 | not emitted (known difference) |
+
+- Class templates compile cleanly in build 6416 (contrary to the reference's error 359 note);
+  our checker accepts them and treats template parameters permissively (no instantiation
+  validation yet).
+- Diagnostic columns are sometimes on a different token of the same line (e.g. ours points at
+  the start of the `'*'` expression or declaration, MetaEditor at the operator/name); first-error
+  lines agree across the semantic corpus. Our numeric code scheme (`MQL3xxx`) is deliberately
+  not MetaEditor's error numbers.
+- `const int Count = 4;` as a local fixed-array size (`int arr[Count];`) was rejected by
+  MetaEditor 5.0.0.6416 with error 203 "invalid index value", while our constant folder accepts
+  it; recorded in `known-differences.md`. Enum-sized arrays (`int Table[SIZE_LARGE];`) compile.
+- Stage 2 implementation scope: `scope::resolve` is the separate binding pass (uses keyed by
+  spans, local slots, lexical scopes, class members/`this`, namespaces, enum constants,
+  warnings); `check::table` collects types/functions/globals/builtins and class/namespace
+  lookup; `check::checker` type-checks all statements/expressions, overloads (including
+  templates with explicit or deduced type arguments), references/`const`, class access and
+  operator overloads, function pointers, arrays/initializers, enum constants, constant folding
+  (Map by `ExprId`, plus global/local constants), `sizeof`, and computes approximate struct
+  layout offsets/sizes for the primitive layout model (layout in bytes is inferred; exact
+  packing is still to be measured on MT5 in stage 3).
 
 ## 13. Builtin glossary by stage
 
@@ -619,7 +678,7 @@ stage shown and the answer recorded here / in `known-differences.md`.
 
 1. **Properties and preprocessor (stage 1/4):** `#property indicator_digits`,
    `indicator_levels`, `indicator_levelvalue`, `PLOT_SHOW_LABELS`; `#pragma` handling;
-   class-template acceptance (reference error 359 vs help index); predefined macro values and
+   predefined macro values and
    expansion timing; `#include` search order and nested `.mqh` resolution for app scripts.
    (`#if`/`#elif` measured rejected by MetaEditor 5.0.0.6416, see §12.)
 2. **Draw styles (stage 4):** per-style buffer order and meaning for `DRAW_BARS`,
