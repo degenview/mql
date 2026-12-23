@@ -406,6 +406,9 @@ pub(crate) fn invoke(
             let text = string(args, 0, span)?;
             let ch = char::from_u32(integer(args, 1, span)?.max(0) as u32).unwrap_or('\u{FFFD}');
             let count = text.chars().count();
+            if count.saturating_mul(ch.len_utf8()) > interp.limits.max_memory_bytes {
+                return Ok(Value::Bool(false));
+            }
             let filled: String = std::iter::repeat_n(ch, count.min(10_000_000)).collect();
             set_text(value_mut(args, 0, span)?, filled);
             Ok(Value::Bool(true))
@@ -418,6 +421,9 @@ pub(crate) fn invoke(
             } else {
                 '\0'
             };
+            if count.saturating_mul(ch.len_utf8()) > interp.limits.max_memory_bytes {
+                return Ok(Value::Bool(false));
+            }
             let text: String = std::iter::repeat_n(ch, count.min(10_000_000)).collect();
             set_text(value_mut(args, 0, span)?, text);
             Ok(Value::Bool(true))
@@ -631,6 +637,11 @@ pub(crate) fn invoke(
                 return Ok(Value::Int(-1));
             }
             let target = new_size as usize;
+            if target.saturating_mul(std::mem::size_of::<Value>()) > interp.limits.max_memory_bytes
+            {
+                interp.set_last_error(4004);
+                return Ok(Value::Int(-1));
+            }
             if target > array.elements.len() {
                 let fill = (*array.default_element).clone();
                 array.elements.resize(target, fill);
