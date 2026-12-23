@@ -1,0 +1,443 @@
+{
+  "metaeditor": "5.0.0.6416",
+  "measured": "2026-12-23",
+  "command": "MetaEditor64.exe /compile:\"<file>\" /log:\"<log>\"",
+  "files": [
+    {
+      "path": "invalid/bad_array.mq5",
+      "accept": false,
+      "errors": 3,
+      "warnings": 0,
+      "diagnostics": [
+        {
+          "line": 4,
+          "column": 16,
+          "severity": "error",
+          "code": 149,
+          "message": "';' - unexpected token"
+        },
+        {
+          "line": 4,
+          "column": 14,
+          "severity": "error",
+          "code": 145,
+          "message": "unbalanced left parenthesis"
+        },
+        {
+          "line": 5,
+          "column": 4,
+          "severity": "error",
+          "code": 154,
+          "message": "'Print' - semicolon expected"
+        }
+      ]
+    },
+    {
+      "path": "invalid/bad_class.mq5",
+      "accept": false,
+      "errors": 2,
+      "warnings": 0,
+      "diagnostics": [
+        {
+          "line": 6,
+          "column": 4,
+          "severity": "error",
+          "code": 154,
+          "message": "'int' - semicolon expected"
+        },
+        {
+          "line": 7,
+          "column": 1,
+          "severity": "error",
+          "code": 228,
+          "message": "name expected"
+        }
+      ]
+    },
+    {
+      "path": "invalid/bad_expression.mq5",
+      "accept": false,
+      "errors": 2,
+      "warnings": 0,
+      "diagnostics": [
+        {
+          "line": 4,
+          "column": 12,
+          "severity": "error",
+          "code": 150,
+          "message": "'*' - illegal operation use"
+        },
+        {
+          "line": 4,
+          "column": 14,
+          "severity": "error",
+          "code": 237,
+          "message": "object pointer expected"
+        }
+      ]
+    },
+    {
+      "path": "invalid/bad_for.mq5",
+      "accept": false,
+      "errors": 6,
+      "warnings": 0,
+      "diagnostics": [
+        {
+          "line": 4,
+          "column": 18,
+          "severity": "error",
+          "code": 256,
+          "message": "undeclared identifier 'i'"
+        },
+        {
+          "line": 4,
+          "column": 18,
+          "severity": "error",
+          "code": 152,
+          "message": "'i' - some operator expected"
+        },
+        {
+          "line": 4,
+          "column": 20,
+          "severity": "error",
+          "code": 154,
+          "message": "semicolon expected"
+        },
+        {
+          "line": 4,
+          "column": 18,
+          "severity": "error",
+          "code": 154,
+          "message": "'i' - semicolon expected"
+        },
+        {
+          "line": 4,
+          "column": 29,
+          "severity": "error",
+          "code": 149,
+          "message": "')' - unexpected token"
+        },
+        {
+          "line": 6,
+          "column": 13,
+          "severity": "error",
+          "code": 256,
+          "message": "undeclared identifier 'i'"
+        }
+      ]
+    },
+    {
+      "path": "invalid/bad_if.mq5",
+      "accept": false,
+      "errors": 1,
+      "warnings": 1,
+      "diagnostics": [
+        {
+          "line": 4,
+          "column": 4,
+          "severity": "error",
+          "code": 157,
+          "message": "'if' - expression expected"
+        },
+        {
+          "line": 5,
+          "column": 19,
+          "severity": "warning",
+          "code": 69,
+          "message": "empty controlled statement found"
+        }
+      ]
+    },
+    {
+      "path": "invalid/missing_brace.mq5",
+      "accept": false,
+      "errors": 2,
+      "warnings": 0,
+      "diagnostics": [
+        {
+          "line": 1,
+          "column": 1,
+          "severity": "error",
+          "code": 161,
+          "message": "unexpected end of program"
+        },
+        {
+          "line": 3,
+          "column": 1,
+          "severity": "error",
+          "code": 133,
+          "message": "unbalanced parentheses"
+        }
+      ]
+    },
+    {
+      "path": "invalid/missing_expression.mq5",
+      "accept": false,
+      "errors": 1,
+      "warnings": 0,
+      "diagnostics": [
+        {
+          "line": 4,
+          "column": 12,
+          "severity": "error",
+          "code": 157,
+          "message": "expression expected"
+        }
+      ]
+    },
+    {
+      "path": "invalid/missing_paren.mq5",
+      "accept": false,
+      "errors": 2,
+      "warnings": 0,
+      "diagnostics": [
+        {
+          "line": 3,
+          "column": 1,
+          "severity": "error",
+          "code": 155,
+          "message": "comma expected"
+        },
+        {
+          "line": 5,
+          "column": 1,
+          "severity": "error",
+          "code": 175,
+          "message": "expressions are not allowed on a global scope"
+        }
+      ]
+    },
+    {
+      "path": "invalid/missing_semicolon.mq5",
+      "accept": false,
+      "errors": 4,
+      "warnings": 0,
+      "diagnostics": [
+        {
+          "line": 5,
+          "column": 8,
+          "severity": "error",
+          "code": 149,
+          "message": "'y' - unexpected token"
+        },
+        {
+          "line": 5,
+          "column": 10,
+          "severity": "error",
+          "code": 149,
+          "message": "'=' - unexpected token"
+        },
+        {
+          "line": 5,
+          "column": 12,
+          "severity": "error",
+          "code": 152,
+          "message": "'2' - some operator expected"
+        },
+        {
+          "line": 6,
+          "column": 14,
+          "severity": "error",
+          "code": 256,
+          "message": "undeclared identifier 'y'"
+        }
+      ]
+    },
+    {
+      "path": "invalid/operator_without_operand.mq5",
+      "accept": false,
+      "errors": 1,
+      "warnings": 0,
+      "diagnostics": [
+        {
+          "line": 6,
+          "column": 10,
+          "severity": "error",
+          "code": 223,
+          "message": "'+' - operand expected"
+        }
+      ]
+    },
+    {
+      "path": "invalid/stray_braces.mq5",
+      "accept": false,
+      "errors": 2,
+      "warnings": 0,
+      "diagnostics": [
+        {
+          "line": 6,
+          "column": 1,
+          "severity": "error",
+          "code": 175,
+          "message": "expressions are not allowed on a global scope"
+        },
+        {
+          "line": 7,
+          "column": 1,
+          "severity": "error",
+          "code": 175,
+          "message": "expressions are not allowed on a global scope"
+        }
+      ]
+    },
+    {
+      "path": "invalid/unsupported_if_directive.mq5",
+      "accept": false,
+      "errors": 3,
+      "warnings": 0,
+      "diagnostics": [
+        {
+          "line": 3,
+          "column": 1,
+          "severity": "error",
+          "code": 109,
+          "message": "invalid preprocessor command"
+        },
+        {
+          "line": 5,
+          "column": 1,
+          "severity": "error",
+          "code": 149,
+          "message": "unexpected token"
+        },
+        {
+          "line": 3,
+          "column": 5,
+          "severity": "error",
+          "code": 149,
+          "message": "'defined' - unexpected token, probably type is missing?"
+        }
+      ]
+    },
+    {
+      "path": "invalid/unterminated_comment.mq5",
+      "accept": false,
+      "errors": 2,
+      "warnings": 0,
+      "diagnostics": [
+        {
+          "line": 1,
+          "column": 1,
+          "severity": "error",
+          "code": 161,
+          "message": "unexpected end of program"
+        },
+        {
+          "line": 3,
+          "column": 1,
+          "severity": "error",
+          "code": 133,
+          "message": "unbalanced parentheses"
+        }
+      ]
+    },
+    {
+      "path": "invalid/unterminated_string.mq5",
+      "accept": false,
+      "errors": 3,
+      "warnings": 0,
+      "diagnostics": [
+        {
+          "line": 4,
+          "column": 32,
+          "severity": "error",
+          "code": 112,
+          "message": "closing quote '\"' expected"
+        },
+        {
+          "line": 5,
+          "column": 10,
+          "severity": "error",
+          "code": 256,
+          "message": "undeclared identifier 'text'"
+        },
+        {
+          "line": 5,
+          "column": 4,
+          "severity": "error",
+          "code": 152,
+          "message": "'Print' - some operator expected"
+        }
+      ]
+    },
+    {
+      "path": "valid/hex_incomplete_warning.mq5",
+      "accept": true,
+      "errors": 0,
+      "warnings": 1,
+      "diagnostics": [
+        {
+          "line": 4,
+          "column": 12,
+          "severity": "warning",
+          "code": 36,
+          "message": "hexadecimal constant is incomplete - 0 assumed"
+        }
+      ]
+    },
+    {
+      "path": "valid/indicator_minimal.mq5",
+      "accept": true,
+      "errors": 0,
+      "warnings": 0,
+      "diagnostics": []
+    },
+    {
+      "path": "valid/script_arrays_strings.mq5",
+      "accept": true,
+      "errors": 0,
+      "warnings": 0,
+      "diagnostics": []
+    },
+    {
+      "path": "valid/script_basic.mq5",
+      "accept": true,
+      "errors": 0,
+      "warnings": 0,
+      "diagnostics": []
+    },
+    {
+      "path": "valid/script_classes.mq5",
+      "accept": true,
+      "errors": 0,
+      "warnings": 0,
+      "diagnostics": []
+    },
+    {
+      "path": "valid/script_control_flow.mq5",
+      "accept": true,
+      "errors": 0,
+      "warnings": 1,
+      "diagnostics": [
+        {
+          "line": 31,
+          "column": 26,
+          "severity": "warning",
+          "code": 80,
+          "message": "check operator precedence for possible error; use parentheses to clarify precedence"
+        }
+      ]
+    },
+    {
+      "path": "valid/script_functions.mq5",
+      "accept": true,
+      "errors": 0,
+      "warnings": 0,
+      "diagnostics": []
+    },
+    {
+      "path": "valid/script_inputs.mq5",
+      "accept": true,
+      "errors": 0,
+      "warnings": 0,
+      "diagnostics": []
+    },
+    {
+      "path": "valid/script_preprocessor.mq5",
+      "accept": true,
+      "errors": 0,
+      "warnings": 0,
+      "diagnostics": []
+    }
+  ]
+}

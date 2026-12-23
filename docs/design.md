@@ -119,7 +119,8 @@ Reason is shown for every `R`/`W` and for deferred items.
 | `//` line and `/* */` block comments | S1 | Nested/termination rules measured. |
 | Identifiers, keywords, numeric/string/char/date/color literals | S1 | Literal forms in §6. |
 | `#define` object-like and function-like macros (≤8 parameters) | S1 | `##` token paste, `\` line continuation, `#undef`. |
-| `#ifdef`, `#ifndef`, `#else`, `#endif` (nested) | S1 | `#if`/`#elif` are not documented in the reference; accepted only if MT5 accepts them (`MQL10xx` otherwise). |
+| `#ifdef`, `#ifndef`, `#else`, `#endif` (nested) | S1 | Measured on MetaEditor 5.0.0.6416 (2026-12-23). |
+| `#if`, `#elif`, `defined(...)` | R | Measured on MetaEditor 5.0.0.6416 (2026-12-23): `#if` answers error 109 "invalid preprocessor command". Refused here with `MQL1002` like MT5; the reference lists no `#if`. |
 | Predefined macros (`__MQL5__`, `_DEBUG`, `_RELEASE`, `__FILE__`, `__LINE__`, `__FUNCTION__`, `__FUNCSIG__`, `__DATE__`, `__DATETIME__`, `__MQLBUILD__`) | S1 | Values and expansion timing measured. |
 | `#include "file"` / `#include <file>` | S1 | Resolved by the host's virtual file resolver; source map retained. Search order measured. |
 | `#property` | S1 parse, S4/S5 semantics | Indicator/chart properties in §9; directives inside included files are ignored (documented). Supported/deprecated names measured. |
@@ -476,9 +477,38 @@ All measurements record date, MT5 build, symbol, timeframe and inputs.
 | `Shot.mq5` | `ChartScreenShot` at a fixed chart size, symbol, timeframe, scale and window. |
 
 **Compile conformance.** `metaeditor64.exe /compile:"<file>" /include:"<MQL5 dir>"
-/log:"<log>"` (and the syntax-only `/s` form where applicable) over the conformance corpus;
-compare accept/reject and diagnostic kind, line, column and message class; record MetaEditor
-version. CLI encoding, `/log` forms and exit codes are measured first.
+/log:"<log>"` over the conformance corpus; compare accept/reject (stage 1) and diagnostic kind,
+line, column and message class (stage 2); record MetaEditor version. The harness lives in
+`oracle/metaeditor-conformance.sh` (copies the corpus to `C:\dv\mql\conformance` on the VM,
+takes the lock, runs MetaEditor, converts the UTF-16 logs and writes
+`conformance/metaeditor.json`); tests compare our parser with it. The machine-readable log
+format, encoding and exit code are always parsed rather than assumed.
+
+**Measured on MetaEditor 5.0.0.6416, 2026-12-23** (our original probes and conformance corpus):
+
+- MetaEditor64.exe lives beside terminal64.exe. `"/compile:\"C:\\path\\file.mq5\"
+  /log:\"C:\\path\\file.log\""` compiles headlessly; keep the quotes around both paths. `/s`
+  checks syntax only without writing `.ex5`; `/log` without a path writes `<source>.log` beside
+  the source. Output `.ex5` goes next to `.mq5`.
+- Logs are UTF-16 LE with BOM and CRLF; good runs start with "information: compiling ..." and
+  end with `Result: 0 errors, 0 warnings, ...`; errors look like
+  `name.mq5(line,column) : error 149: '...' - unexpected token`. Warnings do not stop an
+  executable.
+- In this build exit code 1 means success (0 errors, with or without warnings) and 0 means
+  compile errors or a missing source (a missing source writes no log). Parse the log's result
+  line, not just the exit code.
+- `#if` is rejected: error 109 "invalid preprocessor command" (and follow-on syntax errors),
+  confirming the reference's omission; `#ifdef`/`#ifndef`/`#else`/`#endif` work.
+- `int x = 0x;` is accepted with warning 36 ("hexadecimal constant is incomplete - 0 assumed")
+  and the value 0. Our lexer emits `MQL1005` as a warning and the value 0.
+- A `struct` named `Point` is rejected with error 282 "identifier already used": MetaEditor
+  5.0.0.6416 reserves the identifier (our conformance script uses `SamplePoint`). Name
+  resolution in stage 2 has to match the predefined-identifier set.
+- `input group "Title"` has no semicolon (measured against the reference example and
+  MetaEditor); the parser accepts an optional one and the pretty printer omits it.
+- Conformance corpus result: 9 valid scripts accepted with 0 errors, 14 invalid scripts
+  rejected; CI-checked test `metaeditor_agrees_with_parser_accept_reject` compares our parser
+  with `conformance/metaeditor.json`.
 
 **Compare tool.** A dev-only binary in this repository reads MT5 CSV outputs and our run's
 output over the same bars and prints diffs: buffer values (stated tolerance, `EMPTY_VALUE` vs
@@ -587,10 +617,11 @@ returns and `_LastError` effects are tested per function when implemented.
 These are the known gaps in the public documentation. Each is resolved by an oracle run in the
 stage shown and the answer recorded here / in `known-differences.md`.
 
-1. **Properties and preprocessor (stage 1/4):** `#property indicator_digits`, `indicator_levels`,
-   `indicator_levelvalue`, `PLOT_SHOW_LABELS`; `#pragma` handling; class-template acceptance
-   (reference error 359 vs help index); `#if`/`#elif`; predefined macro values and expansion
-   timing; `#include` search order and nested `.mqh` resolution for app scripts.
+1. **Properties and preprocessor (stage 1/4):** `#property indicator_digits`,
+   `indicator_levels`, `indicator_levelvalue`, `PLOT_SHOW_LABELS`; `#pragma` handling;
+   class-template acceptance (reference error 359 vs help index); predefined macro values and
+   expansion timing; `#include` search order and nested `.mqh` resolution for app scripts.
+   (`#if`/`#elif` measured rejected by MetaEditor 5.0.0.6416, see §12.)
 2. **Draw styles (stage 4):** per-style buffer order and meaning for `DRAW_BARS`,
    `DRAW_CANDLES`, `DRAW_FILLING`, `DRAW_ZIGZAG` and colour variants; numeric `EMPTY_VALUE`;
    default `PLOT_EMPTY_VALUE`; `PLOT_SHIFT`/`PLOT_DRAW_BEGIN`/`PLOT_SHOW_DATA` interaction;
@@ -598,9 +629,11 @@ stage shown and the answer recorded here / in `known-differences.md`.
 3. **Numeric semantics (stage 3):** signed overflow; integer division by zero at run time vs
    constant (compile error 198); shifts ≥ width; `uint` promotion corners;
    `Print`/`PrintFormat`/`DoubleToString`/`NormalizeDouble` exact outputs and rounding; `float`
-   precision in mixed expressions; colour/datetime arithmetic and formatting.
+   precision in mixed expressions; colour/datetime arithmetic and formatting. (Incomplete hex
+   `0x` measured as warning 36 with value 0; see §12.)
 4. **Strings (stage 3):** UTF-16 code units vs Unicode code points for `StringLen`, indexing,
    `StringSetCharacter` on surrogate pairs, max length and truncation behaviour.
+   (Incomplete hex `0x` measured accepted with warning 36; see §12.)
 5. **Error state (stages 3/4):** codes for array out-of-range, divide-by-zero and series-not-
    available (absent from the official error table); which builtins set/clear `_LastError` on
    success; `Copy*`/`BarsCalculated`/`iCustom` returns while a child indicator calculates;

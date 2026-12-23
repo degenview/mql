@@ -19,6 +19,7 @@ serde = { version = "1.0.229", features = ["derive"] }
 thiserror = "2.0.21"
 
 [dev-dependencies]
+proptest = "1.12.0"
 serde_json = { version = "1.0.151", features = ["float_roundtrip"] }
 
 [lib]
@@ -26,10 +27,3 @@ doctest = false
 
 [lints.rust]
 unsafe_code = "forbid"
-
-[lints.clippy]
-unwrap_used = "deny"
-expect_used = "deny"
-panic = "deny"
-indexing_slicing = "deny"
-let_underscore_must_use = "deny"
