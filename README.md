@@ -104,7 +104,8 @@ cached outside git and pointed to by `MQL_CORPUS_DIR`.
 The stage 3 runtime probes and measured outputs live in `oracle/probes/` and
 `oracle/measurements/`; `oracle/README.md` lists what each probe measured on build 6416.
 Corpus scripts, fixture coverage and the current corpus report are in
-[`corpus/README.md`](corpus/README.md). Set `MQL_CORPUS_DIR` to a folder of community `.mq5`
+[`corpus/README.md`](corpus/README.md); Stage 7 hardening covers named bounds errors, memory and
+instruction limits and a deterministic 500-bar indicator stress run (`tests/hardening.rs`). Set `MQL_CORPUS_DIR` to a folder of community `.mq5`
 scripts to run the env-gated parse/check/lower scan (`tests/community_corpus.rs`); community
 sources are never committed.
 

@@ -706,6 +706,15 @@ valid corpus script (indicators run one deterministic `OnInit`/`OnCalculate` pas
 known gaps live in `corpus/README.md` and `docs/known-differences.md`. Community fetches are
 external and never committed.
 
+**Stage 7 hardening (2026-12-23).** Array resize and string allocation built-ins honour
+`Limits::max_memory_bytes` (returning documented failure values with `_LastError` 4004 for
+arrays/false for strings), out-of-bounds array access and long loops fail with coded `MQL400x`
+errors, and `tests/hardening.rs` runs a 500-bar `indicator_average` pass deterministically and
+checks repeatability. Existing proptest/fuzz suites cover parser/checker/lowering panic freedom;
+bounded recursion, instruction and call-depth limits are covered in `tests/runtime.rs` and
+`tests/hardening.rs`. Full Pine-vs-MQL5 performance benchmarking and long live-tick soak remain
+deferred until the application host integration is wired.
+
 ## 13. Builtin glossary by stage
 
 Only names in this glossary plus whatever later corpus work adds are accepted; any other MQL5

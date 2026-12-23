@@ -15,6 +15,7 @@ with `Limits::SMALL` (any panic fails the suite).
 | Stage 4 indicator fixtures | EURUSD H1 (200 bars) and GBPUSD H4 (150 bars) original `SmaSample` match MT5; built-in indicator handle fixture matches MT5 for MA/RSI/ATR/StdDev/Momentum/CCI/Bands/MACD/Stochastic/ADX/OBV/Volumes (`tests/indicator.rs`) |
 | Stage 5 neutral chart state | 4/4 tests (`tests/chart_objects.rs`) |
 | Fuzz/property smoke | parse/check/lower never panics on arbitrary/token-soup/structured mutations (`tests/fuzz.rs`) |
+| Stage 7 hardening | 4/4 bounds, memory/instruction limits and deterministic 500-bar indicator run (`tests/hardening.rs`) |
 
 Known gaps and untested behaviours are in `../docs/known-differences.md`. The test suite runs
 without MetaTrader; oracle fixtures live under `../oracle/measurements/`.
