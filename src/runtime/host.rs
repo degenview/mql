@@ -82,6 +82,11 @@ pub trait Host {
     fn custom_indicator_source(&self, _name: &str) -> Option<&str> {
         None
     }
+
+    /// Source text of a file named by `#include` inside an MQL source supplied for `iCustom`.
+    fn custom_indicator_file(&self, _path: &str) -> Option<String> {
+        None
+    }
 }
 
 /// Deterministic host for tests: a fixed UTC clock.

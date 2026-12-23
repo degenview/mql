@@ -77,7 +77,30 @@ impl Host for TestHost {
             None
         }
     }
+
+    fn custom_indicator_source(&self, name: &str) -> Option<&str> {
+        (name == "Included").then_some(INCLUDED_INDICATOR)
+    }
+
+    fn custom_indicator_file(&self, path: &str) -> Option<String> {
+        (path == "Shared.mqh")
+            .then(|| "double Scaled(double value) { return value * 3.0; }\n".to_owned())
+    }
 }
+
+const INCLUDED_INDICATOR: &str = r#"
+#include "Shared.mqh"
+#property indicator_chart_window
+#property indicator_buffers 1
+#property indicator_plots 1
+double Out[];
+int OnInit() { SetIndexBuffer(0, Out, INDICATOR_DATA); return INIT_SUCCEEDED; }
+int OnCalculate(const int rates_total, const int prev_calculated, const datetime &time[], const double &open[], const double &high[], const double &low[], const double &close[], const long &tick_volume[], const long &volume[], const int &spread[])
+{
+    for(int i = 0; i < rates_total; i++) Out[i] = Scaled(close[i]);
+    return rates_total;
+}
+"#;
 
 fn make_bars(count: usize) -> Vec<Bar> {
     (0..count)
@@ -199,6 +222,26 @@ int OnCalculate(const int rates_total, const int prev_calculated, const datetime
     Out[12] = iHighest(_Symbol, _Period, MODE_HIGH, 5, 0);
     Out[13] = iLowest(_Symbol, _Period, MODE_LOW, 5, 0);
     Out[14] = StringLen(SymbolInfoString(_Symbol, SYMBOL_DESCRIPTION)) > 0 ? 1.0 : 0.0;
+    long ref_count = -1;
+    long ref_first = -1;
+    long ref_sync = -1;
+    long ref_last = -1;
+    long ref_missing = 42;
+    bool count_ok = SeriesInfoInteger(_Symbol, _Period, SERIES_BARS_COUNT, ref_count);
+    bool first_ok = SeriesInfoInteger(_Symbol, _Period, SERIES_FIRSTDATE, ref_first);
+    bool sync_ok = SeriesInfoInteger(_Symbol, _Period, SERIES_SYNCHRONIZED, ref_sync);
+    bool last_ok = SeriesInfoInteger(_Symbol, _Period, SERIES_LASTBAR_DATE, ref_last);
+    bool missing_ok = SeriesInfoInteger("MISSING", _Period, SERIES_BARS_COUNT, ref_missing);
+    bool bad_prop_ok = SeriesInfoInteger(_Symbol, _Period, 3, ref_missing);
+    Out[15] = count_ok && first_ok && sync_ok && last_ok ? 1.0 : 0.0;
+    Out[16] = (double)ref_count;
+    Out[17] = (double)ref_first;
+    Out[18] = (double)ref_sync;
+    Out[19] = (double)ref_last;
+    Out[20] = missing_ok ? 1.0 : 0.0;
+    Out[21] = (double)ref_missing;
+    Out[22] = bad_prop_ok ? 1.0 : 0.0;
+    Out[23] = (double)ref_missing;
     return rates_total;
 }
 "#;
@@ -234,6 +277,52 @@ int OnCalculate(const int rates_total, const int prev_calculated, const datetime
     assert_eq!(out[12], 0.0); // highest high among last 5 bars is newest -> shift 0
     assert_eq!(out[13], 4.0); // lowest low is oldest of last 5 -> shift 4
     assert_eq!(out[14], 1.0);
+    assert_eq!(out[15], 1.0);
+    assert_eq!(out[16], 100.0);
+    assert_eq!(out[17], 1_700_000_000.0);
+    assert_eq!(out[18], 1.0);
+    assert_eq!(out[19], 1_700_000_000.0 + 99.0 * 3600.0);
+    assert_eq!(out[20], 0.0);
+    assert_eq!(out[21], 42.0);
+    assert_eq!(out[22], 0.0);
+    assert_eq!(out[23], 42.0);
+}
+
+#[test]
+fn icustom_resolves_host_include_files() {
+    let source = r#"
+#property indicator_chart_window
+#property indicator_buffers 1
+#property indicator_plots 1
+double Out[];
+int OnInit() { SetIndexBuffer(0, Out, INDICATOR_DATA); return INIT_SUCCEEDED; }
+int OnCalculate(const int rates_total, const int prev_calculated, const datetime &time[], const double &open[], const double &high[], const double &low[], const double &close[], const long &tick_volume[], const long &volume[], const int &spread[])
+{
+    int handle = iCustom(_Symbol, _Period, "Included");
+    if(handle == INVALID_HANDLE) { Out[0] = -1.0; return rates_total; }
+    double values[];
+    int copied = CopyBuffer(handle, 0, 0, 5, values);
+    Out[0] = copied;
+    Out[1] = copied > 0 ? values[0] : -2.0;
+    return rates_total;
+}
+"#;
+    let parsed = parse(source, &ParseOptions::default());
+    assert!(
+        parsed.diagnostics.is_empty(),
+        "{}",
+        parsed.render_diagnostics()
+    );
+    let checked = parsed.check();
+    assert!(checked.is_ok(), "{:?}", checked.diagnostics);
+    let lowered = lower(checked.program);
+    let host = TestHost::new(make_bars(10));
+    let mut interp = Interpreter::new(lowered, &host, Limits::default());
+    assert_eq!(interp.run_on_init().unwrap(), 0);
+    let result = interp.run_on_calculate(0).unwrap();
+    let out = &result.buffers[0].values;
+    assert_eq!(out[0], 5.0);
+    assert_eq!(out[1], 18.0);
 }
 
 #[test]

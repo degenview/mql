@@ -672,9 +672,10 @@ state. Stage 4 builtins in `runtime/builtins.rs` implement buffers/plots/indicat
 series/copy/symbol access and initial built-in indicator handles with handle storage; the
 measured constants probe corrected the period, indicator/plot property, draw-type, init and
 mode constant values (see `oracle/README.md`). `OnTimer`/`OnChartEvent` dispatch with the
-`EventChartCustom` event queue, date-based `CopyBuffer`, buffer resize protection and nested
-`iCustom` execution from host-supplied MQL source are implemented. The original `SmaSample`
-indicator matches MT5 buffers on 200 EURUSD H1 and 150 GBPUSD H4 bars
+`EventChartCustom` event queue, date-based `CopyBuffer`, buffer resize protection,
+`SeriesInfoInteger` with its optional output overload, and nested `iCustom` execution from
+host-supplied MQL source and include files (`Host::custom_indicator_file`) are implemented. The
+original `SmaSample` indicator matches MT5 buffers on 200 EURUSD H1 and 150 GBPUSD H4 bars
 (`oracle/measurements/indicator_sma_*.csv`), and the built-in indicator handles (MA families,
 RSI, ATR, StdDev, Momentum, CCI, Bands, MACD, Stochastic, ADX, OBV, Volumes) are compared to
 an exported MT5 EURUSD H1 fixture (`oracle/measurements/builtin_eurusd_h1.csv`) in

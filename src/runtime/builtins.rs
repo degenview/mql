@@ -44,6 +44,7 @@ pub(crate) fn ref_args(id: BuiltinId) -> &'static [usize] {
         BuiltinId::ColorToPRGB => &[1, 2, 3],
         BuiltinId::SetIndexBuffer => &[1],
         BuiltinId::SymbolInfoTick => &[1],
+        BuiltinId::SeriesInfoInteger => &[3],
         BuiltinId::CopyRates
         | BuiltinId::CopyTime
         | BuiltinId::CopyOpen
@@ -1150,6 +1151,7 @@ pub(crate) fn invoke(
                 .host_ref()
                 .bars(&symbol, period)
                 .map(|bars| bars.to_vec());
+            let known = matches!(property, 0 | 1 | 2 | 4 | 5) && bars.is_some();
             let value = match (property, bars.as_deref()) {
                 (0, Some(bars)) => bars.len() as i64,
                 (4, Some(_)) => 1,
@@ -1157,7 +1159,14 @@ pub(crate) fn invoke(
                 (5, Some(bars)) => bars.last().map_or(0, |bar| bar.time),
                 _ => 0,
             };
-            Ok(Value::Int(value))
+            if args.len() > 3 {
+                if known {
+                    *value_mut(args, 3, span)? = Value::Int(value);
+                }
+                Ok(Value::Bool(known))
+            } else {
+                Ok(Value::Int(value))
+            }
         }
         CopyRates | CopyTime | CopyOpen | CopyHigh | CopyLow | CopyClose | CopyTickVolume
         | CopyRealVolume | CopySpread => {
@@ -1743,7 +1752,18 @@ pub(crate) fn invoke(
                 interp.set_last_error(4802);
                 return Ok(Value::Int(-1));
             };
-            let parsed = parse(&source, &ParseOptions::default());
+            let parsed = {
+                let files =
+                    |path: &str, _including: &str| interp.host_ref().custom_indicator_file(path);
+                parse(
+                    &source,
+                    &ParseOptions {
+                        files: &files,
+                        root_name: "indicator.mq5",
+                        ..ParseOptions::default()
+                    },
+                )
+            };
             if !parsed.is_ok() {
                 interp.set_last_error(4802);
                 return Ok(Value::Int(-1));
@@ -3467,6 +3487,9 @@ impl Host for ScopedHost<'_> {
     }
     fn custom_indicator_source(&self, name: &str) -> Option<&str> {
         self.inner.custom_indicator_source(name)
+    }
+    fn custom_indicator_file(&self, path: &str) -> Option<String> {
+        self.inner.custom_indicator_file(path)
     }
 }
 

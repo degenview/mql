@@ -66,8 +66,9 @@ and its reason, is in [docs/design.md](docs/design.md):
   indicator handles (`iMA`, `iRSI`, `iATR`, `iMACD`, `iBands`, `iStochastic`, `iADX`, `iCCI`,
   `iStdDev`, `iMomentum`, `iOBV`, `iVolumes`, `iSAR`, `CopyBuffer`, `BarsCalculated`,
   `IndicatorRelease`), plus `OnTimer`/`OnChartEvent` dispatch (`OnTimer`, `OnChartEvent`,
-  `EventChartCustom` queue), date-range `CopyBuffer`, buffer resize protection and nested
-  `iCustom` execution from host-supplied MQL source. The original `SmaSample` indicator matches
+  `EventChartCustom` queue), date-range `CopyBuffer`, buffer resize protection,
+  `SeriesInfoInteger`'s value and optional output overloads, and nested `iCustom` execution from
+  host-supplied MQL source and include files. The original `SmaSample` indicator matches
   MetaTrader 5 buffers on exported EURUSD H1 and GBPUSD H4 fixtures
   (`oracle/measurements/indicator_sma_*.csv`), and the built-in indicator handles are pinned to
   an exported MT5 EURUSD H1 fixture (`oracle/measurements/builtin_eurusd_h1.csv`) in
