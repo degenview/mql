@@ -657,6 +657,31 @@ literal-receiver lvalue diagnostics for three string methods, terminal timezone 
 (stage 4/5 host clock) and unmeasured terminal runtime error codes. `TerminalInfo*`/`MQLInfo*`
 return neutral zero/empty values until the app host supplies properties.
 
+**Stage 4 core implementation (in progress, 2026-12-23).** `src/indicator.rs` extracts
+`#property indicator_*` metadata (`chart_window`/`separate_window`, buffer/plot counts, per-plot
+draw type/colours/style/width/labels/shift/levels, inputs and entry points). `runtime::host`
+now exposes `Bar` data and symbol properties (`symbol`, `period`, `digits`, `point`, `bars`,
+`symbol_info_*`) with default empty implementations so `FixedHost` tests stay deterministic.
+`runtime::indicator` holds mutable metadata, `SetIndexBuffer` bindings (`BufferBinding`),
+indicator handles (`IndicatorHandle`) and `IndicatorResult`/`IndicatorBuffer` snapshots.
+`Interpreter` exposes `run_on_init`, `run_on_calculate(prev_calculated)` (builds full 10-array or
+single-series 4-argument `OnCalculate` arguments, resizes/zero-fills bound buffers before the
+call and returns oldest-first buffer snapshots) and `run_on_deinit(reason)`; predefined
+`_Symbol`/`_Period`/`_Digits`/`_Point`/`_Bars`/`_AppliedTo`/`_UninitReason` now read host/runtime
+state. Stage 4 builtins in `runtime/builtins.rs` implement buffers/plots/indicator properties,
+series/copy/symbol access and initial built-in indicator handles with handle storage; the
+measured constants probe corrected the period, indicator/plot property, draw-type, init and
+mode constant values (see `oracle/README.md`). `OnTimer`/`OnChartEvent` dispatch with the
+`EventChartCustom` event queue, date-based `CopyBuffer`, buffer resize protection and nested
+`iCustom` execution from host-supplied MQL source are implemented. The original `SmaSample`
+indicator matches MT5 buffers on 200 EURUSD H1 and 150 GBPUSD H4 bars
+(`oracle/measurements/indicator_sma_*.csv`), and the built-in indicator handles (MA families,
+RSI, ATR, StdDev, Momentum, CCI, Bands, MACD, Stochastic, ADX, OBV, Volumes) are compared to
+an exported MT5 EURUSD H1 fixture (`oracle/measurements/builtin_eurusd_h1.csv`) in
+`tests/indicator.rs`. `CopySeries` reports the named unsupported diagnostic (`MQL4007`) until
+measured; `iSAR` uses the standard parabolic algorithm but was not numerically pinned to MT5 in
+the fixture (documented in `known-differences.md`).
+
 ## 13. Builtin glossary by stage
 
 Only names in this glossary plus whatever later corpus work adds are accepted; any other MQL5

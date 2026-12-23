@@ -25,6 +25,7 @@
 pub mod check;
 pub mod colors;
 pub mod diagnostic;
+pub mod indicator;
 pub mod intern;
 pub mod limits;
 pub mod lower;

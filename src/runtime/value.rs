@@ -12,6 +12,7 @@ pub struct ArrayValue {
     pub elements: Vec<Value>,
     pub as_series: bool,
     pub dynamic: bool,
+    pub is_buffer: bool,
     pub default_element: Box<Value>,
 }
 
@@ -63,6 +64,7 @@ impl Value {
             elements,
             as_series: false,
             dynamic,
+            is_buffer: false,
             default_element: Box::new(default_element),
         })
     }

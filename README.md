@@ -55,8 +55,22 @@ and its reason, is in [docs/design.md](docs/design.md):
   built-in families (math, string, conversion, array, date/time, Print/PrintFormat/Comment/
   Alert), with measured terminal oracle coverage for numeric/formatting/string/colour/array/
   date-time edges (`tests/oracle_runtime.rs`, `oracle/measurements/`).
-- **Stage 4 (planned):** indicator host (`OnInit`/`OnCalculate`/`OnDeinit`, buffers,
-  `DRAW_*`, `PlotIndex*`, series functions, built-in indicator handles and `iCustom`).
+- **Stage 4 (core in progress, stacked branch):** indicator metadata extraction from
+  `#property indicator_*`, host-supplied bars/symbol properties (`Host`), buffers and plots
+  (`SetIndexBuffer`, `PlotIndexSet*`/`PlotIndexGetInteger`, `IndicatorSet*`), `OnInit`/
+  `OnCalculate` (both signatures)/`OnDeinit` lifecycle (`Interpreter::run_on_init`,
+  `run_on_calculate`, `run_on_deinit`, `IndicatorResult`/`IndicatorBuffer`), series/copy/symbol
+  builtins (`Bars`, `SeriesInfoInteger`, `Copy*`, `iTime/Open/High/Low/Close`, `iBars`,
+  `iBarShift`, `iHighest/iLowest`, `Symbol*`, `Digits`, `Period`, `Point`), and initial built-in
+  indicator handles (`iMA`, `iRSI`, `iATR`, `iMACD`, `iBands`, `iStochastic`, `iADX`, `iCCI`,
+  `iStdDev`, `iMomentum`, `iOBV`, `iVolumes`, `iSAR`, `CopyBuffer`, `BarsCalculated`,
+  `IndicatorRelease`), plus `OnTimer`/`OnChartEvent` dispatch (`OnTimer`, `OnChartEvent`,
+  `EventChartCustom` queue), date-range `CopyBuffer`, buffer resize protection and nested
+  `iCustom` execution from host-supplied MQL source. The original `SmaSample` indicator matches
+  MetaTrader 5 buffers on exported EURUSD H1 and GBPUSD H4 fixtures
+  (`oracle/measurements/indicator_sma_*.csv`), and the built-in indicator handles are pinned to
+  an exported MT5 EURUSD H1 fixture (`oracle/measurements/builtin_eurusd_h1.csv`) in
+  `tests/indicator.rs`; `CopySeries` and an exact oracle match for `iSAR` remain documented gaps.
 - **Stage 5 (planned):** chart objects mapped to DegenView drawings and app integration.
 - **Stage 8 (separate effort):** Expert Advisors and MQL4.
 
