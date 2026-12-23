@@ -1,0 +1,271 @@
+//! Stage 4 indicator-host tests: metadata extraction, buffer binding and OnCalculate lifecycle.
+
+use degenview_mql::runtime::{Bar, Host};
+use degenview_mql::{FixedHost, Interpreter, Limits, ParseOptions, lower, parse};
+
+struct TestHost {
+    bars: Vec<Bar>,
+    clock: FixedHost,
+}
+
+impl TestHost {
+    fn new(bars: Vec<Bar>) -> Self {
+        Self {
+            bars,
+            clock: FixedHost::new(1_798_000_000_000),
+        }
+    }
+}
+
+impl Host for TestHost {
+    fn now_ms(&self) -> i64 {
+        self.clock.now_ms()
+    }
+
+    fn symbol(&self) -> &str {
+        "TEST"
+    }
+
+    fn period(&self) -> i32 {
+        16385 // PERIOD_H1
+    }
+
+    fn digits(&self) -> i32 {
+        5
+    }
+
+    fn point(&self) -> f64 {
+        0.00001
+    }
+
+    fn bars(&self, symbol: &str, period: i32) -> Option<&[Bar]> {
+        if symbol == "TEST" && period == 16385 {
+            Some(&self.bars)
+        } else {
+            None
+        }
+    }
+
+    fn symbol_info_double(&self, symbol: &str, property: i32) -> Option<f64> {
+        if symbol == "TEST" {
+            match property {
+                16 => Some(self.point()),
+                17 => Some(f64::from(self.digits())),
+                _ => None,
+            }
+        } else {
+            None
+        }
+    }
+
+    fn symbol_info_integer(&self, symbol: &str, property: i32) -> Option<i64> {
+        if symbol == "TEST" {
+            match property {
+                17 => Some(i64::from(self.digits())),
+                0 | 76 | 88 => Some(1),
+                _ => None,
+            }
+        } else {
+            None
+        }
+    }
+
+    fn symbol_info_string(&self, symbol: &str, property: i32) -> Option<String> {
+        if symbol == "TEST" && property == 20 {
+            Some("Test symbol".to_owned())
+        } else {
+            None
+        }
+    }
+}
+
+fn make_bars(count: usize) -> Vec<Bar> {
+    (0..count)
+        .map(|i| {
+            let base = i as f64;
+            Bar {
+                time: 1_700_000_000 + (i as i64) * 3600,
+                open: base + 1.0,
+                high: base + 2.0,
+                low: base,
+                close: base + 1.0,
+                tick_volume: 100 + i as i64,
+                real_volume: 200 + i as i64,
+                spread: 2,
+            }
+        })
+        .collect()
+}
+
+#[test]
+fn indicator_average_metadata_and_buffers_match_expected_values() {
+    let source = include_str!("../corpus/valid/indicator_average.mq5");
+    let truncated = parse(source, &ParseOptions::default());
+    assert!(truncated.diagnostics.is_empty());
+    let checked = truncated.check();
+    assert!(checked.is_ok(), "{:?}", checked.diagnostics);
+    let lowered = lower(checked.program);
+
+    let metadata = &lowered.indicator;
+    assert!(metadata.chart_window);
+    assert!(!metadata.separate_window);
+    assert_eq!(metadata.buffer_count, 2);
+    assert_eq!(metadata.plot_count, 2);
+    assert_eq!(metadata.plots.len(), 2);
+    assert_eq!(metadata.plots[0].draw_type, 1);
+    assert_eq!(metadata.plots[0].colors, vec![0x00FFFF, 0xFFFF00]);
+    assert_eq!(metadata.plots[0].width, 1);
+    assert_eq!(metadata.plots[0].style, 0);
+    assert_eq!(metadata.plots[0].labels, vec!["Average", "Signal"]);
+    assert_eq!(metadata.levels.len(), 1);
+    assert_eq!(metadata.levels[0].value, 50.0);
+    assert_eq!(metadata.levels[0].style, 2);
+    assert_eq!(
+        metadata.descriptions,
+        vec!["Corpus: moving average style indicator"]
+    );
+    assert_eq!(
+        metadata.inputs,
+        vec!["Period", "Shift", "LineColor", "StartTime"]
+    );
+    assert!(metadata.on_init.is_some());
+    assert!(metadata.on_calculate.is_some());
+
+    let host = TestHost::new(make_bars(100));
+    let mut interp = Interpreter::new(lowered, &host, Limits::default());
+    assert_eq!(interp.run_on_init().unwrap(), 0);
+    assert_eq!(interp.indicator_metadata().short_name, "Corpus Average(14)");
+    assert_eq!(interp.indicator_metadata().digits, Some(5));
+    assert_eq!(interp.indicator_metadata().plots[0].draw_begin, 14);
+    assert_eq!(
+        interp.indicator_metadata().plots[0].colors,
+        vec![0x00C8FF, 0xFFFF00]
+    );
+    assert_eq!(interp.indicator_metadata().plots[0].empty_value, f64::MAX);
+
+    let result = interp.run_on_calculate(0).unwrap();
+    assert_eq!(result.return_value, 100);
+    assert_eq!(result.buffers.len(), 2);
+    assert_eq!(result.buffers[0].index, 0);
+    assert_eq!(result.buffers[0].values.len(), 100);
+    assert_eq!(result.buffers[0].values[14], 8.5);
+    assert_eq!(result.buffers[0].values[99], 93.5);
+    assert_eq!(result.buffers[1].values[99], 93.0);
+    assert_eq!(result.metadata.plots[0].draw_begin, 14);
+}
+
+#[test]
+fn series_and_symbol_builtins_read_host_data() {
+    let source = r#"
+#property indicator_chart_window
+#property indicator_buffers 1
+#property indicator_plots 1
+double Out[];
+int OnInit() { SetIndexBuffer(0, Out, INDICATOR_DATA); return 0; }
+int OnCalculate(const int rates_total, const int prev_calculated, const datetime &time[], const double &open[], const double &high[], const double &low[], const double &close[], const long &tick_volume[], const long &volume[], const int &spread[])
+{
+    double copied[];
+    int n = CopyClose(_Symbol, _Period, 0, 3, copied);
+    Out[0] = n;
+    Out[1] = iClose(_Symbol, _Period, 1);
+    Out[2] = Bars(_Symbol, _Period);
+    Out[3] = SeriesInfoInteger(_Symbol, _Period, SERIES_BARS_COUNT);
+    Out[4] = SymbolInfoDouble(_Symbol, SYMBOL_DIGITS);
+    Out[5] = SymbolInfoInteger(_Symbol, SYMBOL_SPREAD);
+    Out[6] = Digits();
+    Out[7] = Period();
+    Out[8] = Point();
+    Out[9] = copied[0];
+    Out[10] = copied[2];
+    Out[11] = iBarShift(_Symbol, _Period, time[99]);
+    Out[12] = iHighest(_Symbol, _Period, MODE_HIGH, 5, 0);
+    Out[13] = iLowest(_Symbol, _Period, MODE_LOW, 5, 0);
+    Out[14] = StringLen(SymbolInfoString(_Symbol, SYMBOL_DESCRIPTION)) > 0 ? 1.0 : 0.0;
+    return rates_total;
+}
+"#;
+    let parsed = parse(source, &ParseOptions::default());
+    assert!(
+        parsed.diagnostics.is_empty(),
+        "{}",
+        parsed.render_diagnostics()
+    );
+    let checked = parsed.check();
+    assert!(checked.is_ok(), "{:?}", checked.diagnostics);
+    let lowered = lower(checked.program);
+    let metadata = &lowered.indicator;
+    assert_eq!(metadata.buffer_count, 1);
+    assert_eq!(metadata.plot_count, 1);
+    let host = TestHost::new(make_bars(100));
+    let mut interp = Interpreter::new(lowered, &host, Limits::default());
+    assert_eq!(interp.run_on_init().unwrap(), 0);
+    let result = interp.run_on_calculate(0).unwrap();
+    let out = &result.buffers[0].values;
+    assert_eq!(out[0], 3.0);
+    assert_eq!(out[1], 99.0); // iClose shift 1: bar 98 close = 99
+    assert_eq!(out[2], 100.0);
+    assert_eq!(out[3], 100.0);
+    assert_eq!(out[4], 5.0);
+    assert_eq!(out[5], 2.0);
+    assert_eq!(out[6], 5.0);
+    assert_eq!(out[7], 16385.0);
+    assert!((out[8] - 0.00001).abs() < 1e-12);
+    assert_eq!(out[9], 98.0); // copied oldest of last 3 bars: bar 97 close
+    assert_eq!(out[10], 100.0);
+    assert_eq!(out[11], 0.0); // newest bar shift is 0
+    assert_eq!(out[12], 0.0); // highest high among last 5 bars is newest -> shift 0
+    assert_eq!(out[13], 4.0); // lowest low is oldest of last 5 -> shift 4
+    assert_eq!(out[14], 1.0);
+}
+
+#[test]
+fn builtin_ma_handle_and_copy_buffer() {
+    let source = r#"
+#property indicator_chart_window
+#property indicator_buffers 1
+#property indicator_plots 1
+double Out[];
+int OnInit() { SetIndexBuffer(0, Out, INDICATOR_DATA); return INIT_SUCCEEDED; }
+int OnCalculate(const int rates_total, const int prev_calculated, const datetime &time[], const double &open[], const double &high[], const double &low[], const double &close[], const long &tick_volume[], const long &volume[], const int &spread[])
+{
+    int handle = iMA(_Symbol, _Period, 3, 0, MODE_SMA, PRICE_CLOSE);
+    double buf[];
+    int copied = CopyBuffer(handle, 0, 0, 2, buf);
+    Out[0] = handle >= 0 ? 1.0 : 0.0;
+    Out[1] = copied;
+    Out[2] = buf[0];
+    Out[3] = buf[1];
+    Out[4] = BarsCalculated(handle);
+    Out[5] = IndicatorRelease(handle) ? 1.0 : 0.0;
+    Out[6] = BarsCalculated(handle);
+    int rsi_handle = iRSI(_Symbol, _Period, 3, PRICE_CLOSE);
+    double rsi_buf[];
+    Out[7] = CopyBuffer(rsi_handle, 0, 0, 1, rsi_buf);
+    Out[8] = rsi_buf[0];
+    return rates_total;
+}
+"#;
+    let parsed = parse(source, &ParseOptions::default());
+    assert!(
+        parsed.diagnostics.is_empty(),
+        "{}",
+        parsed.render_diagnostics()
+    );
+    let checked = parsed.check();
+    assert!(checked.is_ok(), "{:?}", checked.diagnostics);
+    let lowered = lower(checked.program);
+    let host = TestHost::new(make_bars(100));
+    let mut interp = Interpreter::new(lowered, &host, Limits::default());
+    assert_eq!(interp.run_on_init().unwrap(), 0);
+    let result = interp.run_on_calculate(0).unwrap();
+    let out = &result.buffers[0].values;
+    assert_eq!(out[0], 1.0);
+    assert_eq!(out[1], 2.0);
+    assert_eq!(out[2], 98.0);
+    assert_eq!(out[3], 99.0);
+    assert_eq!(out[4], 100.0);
+    assert_eq!(out[5], 1.0);
+    assert_eq!(out[6], 0.0);
+    assert_eq!(out[7], 1.0);
+    assert_eq!(out[8], 100.0);
+}

@@ -137,3 +137,14 @@ on):
 - Avoid Windows reserved file names (`con.*`, `nul.*`, `aux.*`).
 - Disk free is about 9-10 GB; keep logs and `.ex5` files lean and clean build artifacts when no
   longer needed.
+
+## Stage 4 probes (in progress)
+
+`oracle/probes/Stage4Constants.mq5` and `ModeConstants.mq5` measured the MQL5 constant values on
+build 6416 (`oracle/measurements/stage4_constants.txt`, `stage4_mode_constants.txt`). Notable
+differences from the earlier catalogue: `PERIOD_H1..MN1` are `16385..49153`, `INIT_FAILED=1`,
+`INIT_PARAMETERS_INCORRECT=32767`, `INIT_AGENT_NOT_SUITABLE=65535`, `INDICATOR_*` and `PLOT_*`
+property ids differ from a sequential guess, `DRAW_SECTION=4`/`DRAW_HISTOGRAM=2`/`DRAW_ARROW=3`
+are not sequential, `EMPTY_VALUE=DBL_MAX`, and `MODE_OPEN=0`, `MODE_LOW=1`, `MODE_HIGH=2`,
+`MODE_CLOSE=3`, `MODE_VOLUME=4`, `MODE_SPREAD=6`, `MODE_REAL_VOLUME=7`. Nonexistent constants
+(`SHRT_MIN`, `ERR_NO_ERROR`, `CHART_CHANGE`, `OBJ_POINT`, ...) were removed from the catalogue.

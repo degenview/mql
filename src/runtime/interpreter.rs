@@ -8,13 +8,15 @@ use crate::check::const_eval::ConstValue;
 use crate::check::table::FunctionKind;
 use crate::check::types::{FunctionId, GlobalId, LocalId, Type, TypeDefId};
 use crate::diagnostic::{Code, Diagnostic};
+use crate::indicator::CalculateKind;
 use crate::lower::{CallTarget, LoweredProgram};
 use crate::scope::{Binding, LocalKind};
 use crate::span::Span;
 use crate::syntax::ast::*;
 
 use super::builtins;
-use super::host::Host;
+use super::host::{Bar, Host};
+use super::indicator::{BufferBinding, IndicatorBuffer, IndicatorResult, IndicatorState};
 use super::value::*;
 
 #[derive(Clone, Debug)]
@@ -56,6 +58,7 @@ pub struct Interpreter<'a> {
     pub(crate) last_error: i32,
     pub(crate) rng: u64,
     globals_initialized: bool,
+    pub(crate) indicator: IndicatorState,
 }
 
 pub fn runtime_error(code: Code, span: Span, message: impl Into<String>) -> Diagnostic {
@@ -65,6 +68,7 @@ pub fn runtime_error(code: Code, span: Span, message: impl Into<String>) -> Diag
 impl<'a> Interpreter<'a> {
     pub fn new(lowered: LoweredProgram, host: &'a dyn Host, limits: crate::Limits) -> Self {
         let count = lowered.program.table.globals.len();
+        let indicator_metadata = lowered.indicator.clone();
         let mut globals = Vec::with_capacity(count);
         let mut default_interp = Interpreter {
             lowered,
@@ -78,6 +82,7 @@ impl<'a> Interpreter<'a> {
             last_error: 0,
             rng: 0x1234_5678_9ABC_DEF0,
             globals_initialized: false,
+            indicator: IndicatorState::new(indicator_metadata),
         };
         for index in 0..count {
             let (ty, dims) = default_interp
@@ -97,6 +102,20 @@ impl<'a> Interpreter<'a> {
 
     pub fn outputs(&self) -> &[RuntimeOutput] {
         &self.outputs
+    }
+
+    /// Current indicator metadata including `PlotIndexSet*`/`IndicatorSet*` updates.
+    pub fn indicator_metadata(&self) -> &crate::indicator::IndicatorMetadata {
+        &self.indicator.metadata
+    }
+
+    /// `OnInit`/`OnCalculate` bindings seen so far (None for unbound buffer slots).
+    pub fn indicator_buffer_kinds(&self) -> Vec<Option<i32>> {
+        self.indicator
+            .buffers
+            .iter()
+            .map(|binding| binding.as_ref().map(|binding| binding.kind))
+            .collect()
     }
 
     pub fn take_outputs(&mut self) -> Vec<RuntimeOutput> {
@@ -766,22 +785,40 @@ impl<'a> Interpreter<'a> {
                             return Ok(Value::Int(i64::from(self.last_error)));
                         }
                         if name == "_Symbol" {
-                            return Ok(Value::String(String::new()));
+                            return Ok(Value::String(self.host.symbol().to_owned()));
                         }
                         if name == "_Digits" {
-                            return Ok(Value::Int(0));
+                            return Ok(Value::Int(i64::from(self.host.digits())));
                         }
                         if name == "_Point" {
-                            return Ok(Value::Float(0.0));
+                            return Ok(Value::Float(self.host.point()));
                         }
-                        if name == "_Period" || name == "_Bars" || name == "_RandomSeed" {
-                            return Ok(Value::Int(0));
+                        if name == "_Period" {
+                            return Ok(Value::Int(i64::from(self.host.period())));
+                        }
+                        if name == "_Bars" {
+                            let len = self
+                                .host
+                                .bars(self.host.symbol(), self.host.period())
+                                .map_or(0, |bars| bars.len() as i64);
+                            return Ok(Value::Int(len));
+                        }
+                        if name == "_RandomSeed" {
+                            return Ok(Value::Int(self.rng as i64));
                         }
                         if name == "_StopFlag" {
                             return Ok(Value::Bool(self.host.is_stopped()));
                         }
-                        if name == "_UninitReason" || name == "_AppliedTo" {
-                            return Ok(Value::Int(0));
+                        if name == "_UninitReason" {
+                            return Ok(Value::Int(self.indicator.uninit_reason));
+                        }
+                        if name == "_AppliedTo" {
+                            let applied = if self.indicator.applied_to != 0 {
+                                self.indicator.applied_to
+                            } else {
+                                i64::from(self.indicator.metadata.applied_price)
+                            };
+                            return Ok(Value::Int(applied));
                         }
                         if name == "_IsX64" {
                             return Ok(Value::Bool(true));
@@ -2391,6 +2428,209 @@ impl<'a> Interpreter<'a> {
         }
         let _ = span;
         Ok(())
+    }
+
+    // ------------------------------------------------------------------ indicator lifecycle
+
+    fn host_bars(&self) -> Vec<Bar> {
+        self.host
+            .bars(self.host.symbol(), self.host.period())
+            .map(|bars| bars.to_vec())
+            .unwrap_or_default()
+    }
+
+    fn array_from_values(values: Vec<Value>, default: Value) -> Value {
+        Value::array_with_default(values, true, default)
+    }
+
+    fn prepare_indicator_buffers(&mut self, rates_total: usize) -> Result<(), Diagnostic> {
+        let bindings: Vec<BufferBinding> = self
+            .indicator
+            .buffers
+            .iter()
+            .filter_map(|binding| binding.clone())
+            .collect();
+        for binding in bindings {
+            let elements = vec![Value::Float(0.0); rates_total];
+            let array = Value::array_with_default(elements, true, Value::Float(0.0));
+            self.write_lvalue(&binding.lvalue, array, Span::dummy())?;
+        }
+        Ok(())
+    }
+
+    fn read_indicator_buffers(&self) -> Result<Vec<IndicatorBuffer>, Diagnostic> {
+        let mut out = Vec::new();
+        for (index, binding) in self.indicator.buffers.iter().enumerate() {
+            let Some(binding) = binding else {
+                continue;
+            };
+            let value = self.read_lvalue(&binding.lvalue, Span::dummy())?;
+            let values = match value {
+                Value::Array(array) => array
+                    .elements
+                    .iter()
+                    .map(|element| element.as_f64().unwrap_or(f64::NAN))
+                    .collect(),
+                _ => Vec::new(),
+            };
+            out.push(IndicatorBuffer {
+                index,
+                kind: binding.kind,
+                values,
+            });
+        }
+        Ok(out)
+    }
+
+    fn applied_price_array(bars: &[Bar], applied_price: i32) -> Vec<Value> {
+        bars.iter()
+            .map(|bar| {
+                let price = match applied_price {
+                    2 => bar.open,
+                    3 => bar.high,
+                    4 => bar.low,
+                    5 => (bar.high + bar.low) / 2.0,
+                    6 => (bar.high + bar.low + bar.close) / 3.0,
+                    7 => (bar.high + bar.low + 2.0 * bar.close) / 4.0,
+                    _ => bar.close,
+                };
+                Value::Float(price)
+            })
+            .collect()
+    }
+
+    /// Runs `OnInit`, returning its integer result (`0` = INIT_SUCCEEDED when absent).
+    pub fn run_on_init(&mut self) -> Result<i64, Diagnostic> {
+        self.ensure_globals()?;
+        let Some(function) = self.lowered.indicator.on_init else {
+            return Ok(0);
+        };
+        let value = self.invoke_user(function, Vec::new(), None, Span::dummy())?;
+        Ok(value.as_i64().unwrap_or(0))
+    }
+
+    /// Runs `OnDeinit(reason)` after setting `_UninitReason`.
+    pub fn run_on_deinit(&mut self, reason: i64) -> Result<(), Diagnostic> {
+        self.indicator.uninit_reason = reason;
+        let Some(function) = self.lowered.indicator.on_deinit else {
+            return Ok(());
+        };
+        let args = vec![CallArg {
+            value: Value::Int(reason),
+            lvalue: None,
+        }];
+        let _ = self.invoke_user(function, args, None, Span::dummy())?;
+        Ok(())
+    }
+
+    /// Runs one `OnCalculate` pass using the host's current bars (`symbol()`/`period()`).
+    /// Bound buffers are resized and zero-filled before the call; after the call their values
+    /// are returned as oldest-first snapshots. The caller supplies `prev_calculated` and stores
+    /// the returned value for the next call.
+    pub fn run_on_calculate(
+        &mut self,
+        prev_calculated: i64,
+    ) -> Result<IndicatorResult, Diagnostic> {
+        self.ensure_globals()?;
+        let Some(function) = self.lowered.indicator.on_calculate else {
+            return Err(runtime_error(
+                Code::RuntimeError,
+                Span::dummy(),
+                "indicator has no OnCalculate handler",
+            ));
+        };
+        let bars = self.host_bars();
+        let rates_total = bars.len() as i64;
+        self.prepare_indicator_buffers(bars.len())?;
+        let kind = self.lowered.indicator.calculate_kind;
+        let args: Vec<CallArg> = match kind {
+            CalculateKind::SingleSeries => {
+                let price: Vec<Value> =
+                    Self::applied_price_array(&bars, self.lowered.indicator.applied_price);
+                let begin = 0i64;
+                vec![
+                    CallArg {
+                        value: Value::Int(rates_total),
+                        lvalue: None,
+                    },
+                    CallArg {
+                        value: Value::Int(prev_calculated),
+                        lvalue: None,
+                    },
+                    CallArg {
+                        value: Value::Int(begin),
+                        lvalue: None,
+                    },
+                    CallArg {
+                        value: Self::array_from_values(price, Value::Float(0.0)),
+                        lvalue: None,
+                    },
+                ]
+            }
+            CalculateKind::Full => {
+                let times = bars.iter().map(|bar| Value::Datetime(bar.time)).collect();
+                let opens = bars.iter().map(|bar| Value::Float(bar.open)).collect();
+                let highs = bars.iter().map(|bar| Value::Float(bar.high)).collect();
+                let lows = bars.iter().map(|bar| Value::Float(bar.low)).collect();
+                let closes = bars.iter().map(|bar| Value::Float(bar.close)).collect();
+                let tick_volumes = bars.iter().map(|bar| Value::Int(bar.tick_volume)).collect();
+                let real_volumes = bars.iter().map(|bar| Value::Int(bar.real_volume)).collect();
+                let spreads = bars
+                    .iter()
+                    .map(|bar| Value::Int(i64::from(bar.spread)))
+                    .collect();
+                vec![
+                    CallArg {
+                        value: Value::Int(rates_total),
+                        lvalue: None,
+                    },
+                    CallArg {
+                        value: Value::Int(prev_calculated),
+                        lvalue: None,
+                    },
+                    CallArg {
+                        value: Self::array_from_values(times, Value::Datetime(0)),
+                        lvalue: None,
+                    },
+                    CallArg {
+                        value: Self::array_from_values(opens, Value::Float(0.0)),
+                        lvalue: None,
+                    },
+                    CallArg {
+                        value: Self::array_from_values(highs, Value::Float(0.0)),
+                        lvalue: None,
+                    },
+                    CallArg {
+                        value: Self::array_from_values(lows, Value::Float(0.0)),
+                        lvalue: None,
+                    },
+                    CallArg {
+                        value: Self::array_from_values(closes, Value::Float(0.0)),
+                        lvalue: None,
+                    },
+                    CallArg {
+                        value: Self::array_from_values(tick_volumes, Value::Int(0)),
+                        lvalue: None,
+                    },
+                    CallArg {
+                        value: Self::array_from_values(real_volumes, Value::Int(0)),
+                        lvalue: None,
+                    },
+                    CallArg {
+                        value: Self::array_from_values(spreads, Value::Int(0)),
+                        lvalue: None,
+                    },
+                ]
+            }
+        };
+        let result = self.invoke_user(function, args, None, Span::dummy())?;
+        let return_value = result.as_i64().unwrap_or(0);
+        let buffers = self.read_indicator_buffers()?;
+        Ok(IndicatorResult {
+            return_value,
+            buffers,
+            metadata: self.indicator.metadata.clone(),
+        })
     }
 
     pub(crate) fn set_last_error(&mut self, value: i32) {
