@@ -72,7 +72,8 @@ and its reason, is in [docs/design.md](docs/design.md):
   MetaTrader 5 buffers on exported EURUSD H1 and GBPUSD H4 fixtures
   (`oracle/measurements/indicator_sma_*.csv`), and the built-in indicator handles are pinned to
   an exported MT5 EURUSD H1 fixture (`oracle/measurements/builtin_eurusd_h1.csv`) in
-  `tests/indicator.rs`; `CopySeries` and an exact oracle match for `iSAR` remain documented gaps.
+  `tests/indicator.rs`; `iSAR` matches MT5 from its first reversal after warm-up, and
+  `CopySeries` remains a documented gap.
 - **Stage 5 (done):** neutral chart-object state
   (`ObjectCreate`, `ObjectDelete`, `ObjectFind`, `ObjectName`, `ObjectsTotal`,
   `ObjectsDeleteAll`, `ObjectMove`, `ObjectSet/GetInteger/Double/String`,

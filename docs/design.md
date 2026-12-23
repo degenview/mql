@@ -680,8 +680,9 @@ original `SmaSample` indicator matches MT5 buffers on 200 EURUSD H1 and 150 GBPU
 RSI, ATR, StdDev, Momentum, CCI, Bands, MACD, Stochastic, ADX, OBV, Volumes) are compared to
 an exported MT5 EURUSD H1 fixture (`oracle/measurements/builtin_eurusd_h1.csv`) in
 `tests/indicator.rs`. `CopySeries` reports the named unsupported diagnostic (`MQL4007`) until
-measured; `iSAR` uses the standard parabolic algorithm but was not numerically pinned to MT5 in
-the fixture (documented in `known-differences.md`).
+measured; `iSAR` uses the parabolic algorithm with the two-bar range clamp and is pinned to MT5
+from its first reversal after warm-up (the first bars depend on pre-window history, documented in
+`known-differences.md`).
 
 **Stage 5 crate core (in progress, 2026-12-23).** `runtime::chart` holds neutral
 `ChartObject` records (name, chart id, subwindow, object type, anchor points, integer/double/

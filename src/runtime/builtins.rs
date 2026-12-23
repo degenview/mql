@@ -3360,6 +3360,17 @@ fn sar_values(bars: &[Bar], step: f64, maximum: f64) -> Vec<f64> {
             continue;
         };
         sar += af * (ep - sar);
+        if index >= 2
+            && let (Some(previous), Some(before_previous)) =
+                (bars.get(index - 1), bars.get(index - 2))
+        {
+            // SAR stays outside the previous two bars' range.
+            if bullish {
+                sar = sar.min(previous.low.min(before_previous.low));
+            } else {
+                sar = sar.max(previous.high.max(before_previous.high));
+            }
+        }
         if bullish {
             if bar.low < sar {
                 bullish = false;

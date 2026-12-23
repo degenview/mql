@@ -768,6 +768,9 @@ fn oracle_builtin_indicators_match_mt5_on_fixture() {
     check_range(18, 24, 150, 200, 1e-4); // ADX main
     check_range(19, 25, 150, 200, 1e-4); // ADX +DI
     check_range(20, 26, 150, 200, 1e-4); // ADX -DI
+    // SAR matches from its first reversal after warm-up; the first bars depend on older
+    // history before the exported window (like EMA/RSI/MACD/OBV).
+    check_range(21, 29, 7, 200, 1e-7); // SAR
     // OBV is cumulative from full MT5 history; differences between adjacent bars match.
     let obv = &result.buffers[9].values;
     for index in 1..200 {
