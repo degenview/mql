@@ -58,6 +58,7 @@ pub struct FuncDef {
     pub is_virtual: bool,
     pub access: Option<Access>,
     pub template_params: Vec<Symbol>,
+    pub initializers: Vec<crate::syntax::ast::MemberInit>,
     pub span: Span,
     pub body: Option<Vec<StmtId>>,
 }
@@ -155,6 +156,7 @@ pub struct GlobalDef {
     pub span: Span,
     pub init: Option<ExprId>,
     pub dims: usize,
+    pub dims_exprs: Vec<Option<ExprId>>,
 }
 
 #[derive(Clone, Debug)]
@@ -894,6 +896,7 @@ impl SymbolTable {
             is_virtual: decl.modifiers.is_virtual,
             access,
             template_params,
+            initializers: decl.initializers.clone(),
             span: decl.span,
             body: decl.body.clone(),
         };
@@ -962,6 +965,7 @@ impl SymbolTable {
                 span: decl.span,
                 init: decl.init,
                 dims: decl.dims.len(),
+                dims_exprs: decl.dims.iter().map(|dim| dim.size).collect(),
             });
             self.global_lookup.insert(key, id);
             self.global_by_span.insert(decl.span, id);

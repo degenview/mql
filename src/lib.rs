@@ -23,10 +23,13 @@
 )]
 
 pub mod check;
+pub mod colors;
 pub mod diagnostic;
 pub mod intern;
 pub mod limits;
+pub mod lower;
 pub mod preprocessor;
+pub mod runtime;
 pub mod scope;
 pub mod span;
 pub mod symbols;
@@ -36,7 +39,9 @@ pub use check::{CheckResult, CheckedProgram, check};
 pub use diagnostic::{Code, Diagnostic, Severity};
 pub use intern::{Interner, Symbol};
 pub use limits::Limits;
+pub use lower::{LoweredProgram, lower};
 pub use preprocessor::{FileResolver, NoFiles, PreprocessOptions, Preprocessed, preprocess};
+pub use runtime::{CallArg, FixedHost, Host, Interpreter, RuntimeOutput, Value};
 pub use span::{FileId, SourceFile, SourceMap, Span};
 pub use symbols::{BUILTIN_CONSTANTS, BUILTIN_FUNCTIONS, KEYWORDS, SymbolCatalog};
 pub use syntax::SyntaxTree;

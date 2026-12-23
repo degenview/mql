@@ -26,6 +26,7 @@ pub struct TypeCheckInfo {
     pub global_constants: HashMap<GlobalId, ConstValue>,
     pub local_constants: HashMap<LocalId, ConstValue>,
     pub layouts: HashMap<TypeDefId, StructLayout>,
+    pub resolutions: HashMap<Span, FunctionId>,
 }
 
 struct ExprConstants<'a> {
@@ -211,6 +212,7 @@ pub fn check_types(
         local_constants: HashMap::new(),
         global_constants: HashMap::new(),
         layouts,
+        resolutions: HashMap::new(),
         current_function: None,
         current_class: None,
         current_return: Type::Void,
@@ -225,6 +227,7 @@ pub fn check_types(
         global_constants: checker.global_constants,
         local_constants: checker.local_constants,
         layouts: checker.layouts,
+        resolutions: checker.resolutions,
     }
 }
 
@@ -239,6 +242,7 @@ struct Checker<'a> {
     local_constants: HashMap<LocalId, ConstValue>,
     global_constants: HashMap<GlobalId, ConstValue>,
     layouts: HashMap<TypeDefId, StructLayout>,
+    resolutions: HashMap<Span, FunctionId>,
     current_function: Option<FunctionId>,
     current_class: Option<TypeDefId>,
     current_return: Type,
@@ -448,7 +452,7 @@ impl Checker<'_> {
         }
     }
 
-    fn check_function(&mut self, id: FunctionId, _decl: &FunctionDecl) {
+    fn check_function(&mut self, id: FunctionId, decl: &FunctionDecl) {
         let Some(func) = self.table.functions.get(id as usize).cloned() else {
             return;
         };
@@ -470,6 +474,14 @@ impl Checker<'_> {
                 );
             }
             let _ = index;
+        }
+        for initializer in &decl.initializers {
+            for arg in &initializer.args {
+                let _ = self.check_expr(*arg);
+            }
+            if let Some(value) = initializer.value {
+                let _ = self.check_expr(value);
+            }
         }
         if let Some(body) = &func.body {
             for stmt in body {
@@ -1196,9 +1208,10 @@ impl Checker<'_> {
                     self.table
                         .lookup_operators_text(self.interner, *class_id, op.as_str());
                 if !candidates.is_empty() {
-                    if let Some((_chosen, ret)) =
+                    if let Some((chosen, ret)) =
                         self.resolve_overload_single(candidates, &[arg], span, Some(*class_id))
                     {
+                        self.resolutions.insert(span, chosen);
                         return ret;
                     }
                     return Type::Error;
@@ -1575,10 +1588,10 @@ impl Checker<'_> {
                     return Type::Struct(*class_id);
                 }
                 if args.is_empty() {
-                    if self
-                        .resolve_overload_single(constructors.clone(), &[], span, None)
-                        .is_some()
+                    if let Some((chosen, _)) =
+                        self.resolve_overload_single(constructors.clone(), &[], span, None)
                     {
+                        self.resolutions.insert(span, chosen);
                         return Type::Struct(*class_id);
                     }
                     // Constructors exist but none takes no arguments.
@@ -1593,10 +1606,10 @@ impl Checker<'_> {
                     );
                     return Type::Error;
                 }
-                if self
-                    .resolve_overload_single(constructors, args, span, None)
-                    .is_some()
+                if let Some((chosen, _)) =
+                    self.resolve_overload_single(constructors, args, span, None)
                 {
+                    self.resolutions.insert(span, chosen);
                     Type::Struct(*class_id)
                 } else {
                     Type::Error
@@ -2199,17 +2212,17 @@ impl Checker<'_> {
     }
 
     fn check_string_method(&mut self, name: &str, args: &[ExprId], span: Span) -> Type {
-        let expected = match name {
-            "Len" => (0usize, 0usize, RetKind::Int),
-            "Substr" => (1, 2, RetKind::String),
-            "Find" => (1, 2, RetKind::Int),
-            "ToLower" | "ToUpper" | "Trim" | "TrimLeft" | "TrimRight" | "Replace" => {
-                (0, 3, RetKind::String)
-            }
-            "Split" => (2, 3, RetKind::Int),
-            "Double" => (0, 0, RetKind::Double),
-            "Integer" => (0, 0, RetKind::Long),
-            "Time" => (0, 0, RetKind::Datetime),
+        let (min_args, max_args, result) = match name {
+            "Length" => (0usize, 0usize, Type::Uint),
+            "Substr" => (1, 2, Type::String),
+            "Find" => (1, 2, Type::Int),
+            "Replace" => (2, 2, Type::Int),
+            "Split" => (2, 2, Type::Int),
+            "TrimLeft" | "TrimRight" => (0, 0, Type::Uint),
+            "Init" => (2, 2, Type::Bool),
+            "Fill" => (1, 1, Type::Bool),
+            "Reserve" => (1, 1, Type::Bool),
+            "Compare" => (1, 2, Type::Int),
             _ => {
                 let _ = self.check_args(args);
                 self.report(
@@ -2220,33 +2233,19 @@ impl Checker<'_> {
                 return Type::Error;
             }
         };
-        if args.len() < expected.0 || args.len() > expected.1 {
+        if args.len() < min_args || args.len() > max_args {
             self.report(
                 Code::WrongArgumentCount,
                 span,
                 format!(
                     "string.{name} expects {} to {} argument(s)",
-                    expected.0, expected.1
+                    min_args, max_args
                 ),
             );
         }
         let _ = self.check_args(args);
-        match expected.2 {
-            RetKind::Int => Type::Int,
-            RetKind::Long => Type::Long,
-            RetKind::Double => Type::Double,
-            RetKind::Datetime => Type::Datetime,
-            RetKind::String => Type::String,
-        }
+        result
     }
-}
-
-enum RetKind {
-    Int,
-    Long,
-    Double,
-    Datetime,
-    String,
 }
 
 fn default_span(tree: &SyntaxTree, id: ExprId) -> Span {

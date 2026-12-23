@@ -56,6 +56,68 @@ Never put real broker credentials on the VM; compilation needs no account.
 The first compile after the VM idles can take ~10-35 s; later files take ~1-3 s. The conformance
 run above recompiled the corpus in under a minute.
 
+## Runtime probes (stage 3)
+
+The stage 3 runtime oracle ran original `.mq5` probes on the logged-in MetaTrader 5 build 6416
+terminal on the same Windows VM on 2026-12-23. Each probe is compiled with MetaEditor, copied to
+`MQL5\Scripts`, attached to a chart from the Navigator, and writes `key=value` lines to
+`MQL5\Files\numeric_probe.txt`; `Print`/`PrintFormat` lines land in the terminal journal
+(`MQL5\logs\YYYYMMDD.log`). The VM lock protocol is the same as above; no orders or account
+data are touched. Probe sources are in `oracle/probes/` (plus `oracle/NumericProbe.mq5`), outputs
+in `oracle/measurements/` (`probe*.txt` and `journal_print_lines.txt`), and the regression tests
+that pin the measured values are in `tests/oracle_runtime.rs`.
+
+What the probes measured (MT5 build 6416):
+
+- **Integer/number conversions:** casts truncate toward zero and wrap to target widths
+  (`char(300)=44`, `(short)70000=4464`, `int` overflow wraps to `INT_MIN`), `uint/ulong` casts
+  match, `MathRound` rounds ties away from zero.
+- **`DoubleToString`:** fixed notation with half-away rounding and up to 16 decimals for
+  non-negative digits; negative digits select scientific notation with half-even ties and an
+  exponent formatted `e±NN`. `Print`/`%s` default formatting uses fixed notation for decimal
+  exponents `[-6,16]`, scientific outside with a compact fixed fallback for values below `1e-6`
+  that fit in 9 decimals, and keeps `.0` for integer-valued doubles; `-nan` keeps its sign.
+- **`PrintFormat`/`StringFormat`:** C-style `%d/%i/%u/%x/%X/%o/%f/%e/%E/%g/%G/%s/%c`, flags
+  `- 0 + space #`, width and precision, including `%g` significant-digit rules and truncating
+  `%.Ns` strings.
+- **`NormalizeDouble`:** half-away decimal rounding with an `FLT_EPSILON` tolerance in the scaled
+  domain (so `1.005` with 2 digits is `1.01`, while `0.00499999` stays `0` and
+  `0.004999999` rounds to `0.01`); negative digits leave the value unchanged; zero drops sign.
+- **Strings:** `StringToInteger` saturates at signed 64-bit bounds and accepts only a decimal
+  prefix; `StringToDouble` accepts `.5`, `5.`, `1e2`, `0x10`, `nan`/`inf` with sign and
+  saturates overflow to `inf`. `StringTrimLeft/Right` mutate the argument and return the removed
+  character count, `StringToLower/Upper` mutate in place and return `bool`, `StringFill` fills
+  the existing length, `StringSetCharacter` returns `int` `1/0`, `StringCompare` compares
+  case-insensitively first and ranks lowercase before uppercase on case tie; measured string
+  methods on `string` are `Length`, `Substr`, `Find`, `Replace`, `Split`, `TrimLeft`, `TrimRight`,
+  `Init`, `Fill`, `Reserve`, `Compare` (unsupported guessed methods such as `Len`, `ToLower`,
+  `Trim`, `Double` were rejected by MetaEditor). Array `.Size()` exists.
+- **Colours:** all 140 measured `clr*` names/values and canonical names (aliases `clrCyan` ->
+  `clrAqua`, `clrMagenta` -> `clrFuchsia`); `ColorToString` with `true` returns a canonical name
+  when one exists, otherwise `R,G,B`; implicit colour-to-string and `Print` use the same.
+  `StringToColor` accepts case-insensitive `clr*` names without surrounding whitespace, and
+  comma-separated `R,G,B` components parsed as decimal or `0x`-hex and masked to bytes.
+- **Arrays:** an array with a size or an initializer list is static (`ArrayIsDynamic=false`);
+  only an uninitialized `T name[]` is dynamic. `ArrayResize` fails with `-1` and last error
+  `4007` on static arrays and `4011` for a negative size; `ArraySetAsSeries` returns `false` on
+  static arrays; `ArrayCopy` never grows static arrays but grows dynamic destinations from the
+  requested offset; `ArrayFree` only clears dynamic arrays; `ArrayBsearch` returns the first
+  duplicate on a hit and the last compared index on a miss.
+- **Date/time:** `TIME_DATE=1`, `TIME_MINUTES=2`, `TIME_SECONDS=4`; `TimeToString` defaults to
+  flags 3 (`YYYY.MM.DD HH:MM`), flags 0 returns the epoch string, and flags compose date/time
+  fields. Common `StringToTime` forms (`YYYY.MM.DD`, `YYYY/MM/DD`, `YYYY-MM-DD`, compact
+  `YYYYMMDD`, optional `HH[:MM[:SS]]`) parse as UTC; out-of-range month/day normalizes through
+  calendar arithmetic.
+- **Nonexistent names:** MetaEditor rejected `TimeDay`, `TimeDayOfWeek`, `TimeHour`,
+  `TimeMinute`, `TimeMonth`, `TimeSeconds`, `TimeYear`, `TimeDayOfYear`,
+  `PlotIndexGetDouble` and `PlotIndexGetString` as undeclared identifiers; they were removed
+  from the catalogue.
+
+Not measured by these probes (still in `docs/known-differences.md`): runtime diagnostics for
+dynamic integer division by zero, allocator-dependent `StringBufferLen`, extreme `NormalizeDouble`
+digits beyond the common 0-8 range, `PrintFormat` of `nan`/`inf`, and terminal-specific timezone
+settings for `TimeCurrent`/`TimeLocal`/`TimeTradeServer`.
+
 ## Buffers, objects and screenshots (stages 4-5)
 
 Planned original helpers (each lands with its stage and records the MT5 build it was measured

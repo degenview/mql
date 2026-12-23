@@ -232,6 +232,14 @@ impl Resolver<'_> {
                 self.resolve_expr(default);
             }
         }
+        for initializer in &decl.initializers {
+            for arg in &initializer.args {
+                self.resolve_expr(*arg);
+            }
+            if let Some(value) = initializer.value {
+                self.resolve_expr(value);
+            }
+        }
         if let Some(body) = &func.body {
             for stmt in body {
                 self.resolve_stmt(*stmt);

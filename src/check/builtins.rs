@@ -140,26 +140,24 @@ pub fn builtin_functions() -> HashMap<&'static str, BuiltinFunction> {
     add("StringSplit", &[String, Any, Any], 3, false, Ret::Int);
     add("StringFormat", &[String], 1, true, Ret::String);
     add("StringConcatenate", &[], 0, true, Ret::String);
-    for name in [
-        "StringTrimLeft",
-        "StringTrimRight",
-        "StringToLower",
-        "StringToUpper",
-    ] {
-        add(name, &[String], 1, false, Ret::String);
-    }
+    // These four modify their string argument in place; MT5 returns the trimmed character count
+    // for Trim* and a success flag for the case conversions.
+    add("StringTrimLeft", &[String], 1, false, Ret::Int);
+    add("StringTrimRight", &[String], 1, false, Ret::Int);
+    add("StringToLower", &[String], 1, false, Ret::Bool);
+    add("StringToUpper", &[String], 1, false, Ret::Bool);
     add("StringGetCharacter", &[String, Integer], 2, false, Ret::Int);
     add(
         "StringSetCharacter",
         &[Any, Integer, Integer],
         3,
         false,
-        Ret::Bool,
+        Ret::Int,
     );
     add("StringBufferLen", &[String], 1, false, Ret::Int);
-    add("StringFill", &[Any, Integer, Integer], 3, false, Ret::Bool);
+    add("StringFill", &[Any, Integer], 2, false, Ret::Bool);
     add("StringReserve", &[Any, Integer], 2, false, Ret::Bool);
-    add("StringInit", &[Any, Integer, Integer], 3, false, Ret::Bool);
+    add("StringInit", &[Any, Integer, Integer], 2, false, Ret::Bool);
     add("StringCompare", &[String, String, Bool], 2, false, Ret::Int);
     add("StringToDouble", &[String], 1, false, Ret::Double);
     add("StringToInteger", &[String], 1, false, Ret::Long);
@@ -241,18 +239,6 @@ pub fn builtin_functions() -> HashMap<&'static str, BuiltinFunction> {
     for name in ["TimeCurrent", "TimeLocal", "TimeGMT", "TimeTradeServer"] {
         add(name, &[], 0, false, Ret::Datetime);
     }
-    for name in [
-        "TimeDay",
-        "TimeDayOfWeek",
-        "TimeHour",
-        "TimeMinute",
-        "TimeMonth",
-        "TimeSeconds",
-        "TimeYear",
-        "TimeDayOfYear",
-    ] {
-        add(name, &[Datetime], 0, false, Ret::Int);
-    }
 
     // ---- Common ----
     add("Print", &[], 0, true, Ret::Void);
@@ -310,20 +296,6 @@ pub fn builtin_functions() -> HashMap<&'static str, BuiltinFunction> {
         2,
         false,
         Ret::Long,
-    );
-    add(
-        "PlotIndexGetDouble",
-        &[Integer, Integer],
-        2,
-        false,
-        Ret::Double,
-    );
-    add(
-        "PlotIndexGetString",
-        &[Integer, Integer, Integer],
-        2,
-        false,
-        Ret::String,
     );
     add("IndicatorSetInteger", &[Integer, Any], 2, false, Ret::Bool);
     add(
@@ -589,6 +561,9 @@ pub fn builtin_values() -> Vec<(&'static str, Type, ConstValue)> {
     add("EMPTY_VALUE", Type::Double, ConstValue::Float(f64::NAN));
     add("INVALID_HANDLE", Type::Int, int(-1));
     add("WHOLE_ARRAY", Type::Int, int(-1));
+    add("TIME_DATE", Type::Int, int(1));
+    add("TIME_MINUTES", Type::Int, int(2));
+    add("TIME_SECONDS", Type::Int, int(4));
     add(
         "M_PI",
         Type::Double,
@@ -755,32 +730,8 @@ pub fn builtin_values() -> Vec<(&'static str, Type, ConstValue)> {
         add(name, Type::Int, int(index as i128));
     }
 
-    // Colors: explicit common names and the clr* convention.
-    let colors: &[(&str, u32)] = &[
-        ("clrBlack", 0x000000),
-        ("clrWhite", 0xFFFFFF),
-        ("clrRed", 0x0000FF),
-        ("clrGreen", 0x00FF00),
-        ("clrBlue", 0xFF0000),
-        ("clrYellow", 0x00FFFF),
-        ("clrAqua", 0xFFFF00),
-        ("clrGray", 0x808080),
-        ("clrDodgerBlue", 0xFF901E),
-        ("clrTomato", 0x4763FF),
-        ("clrGold", 0x00D7FF),
-        ("clrOrange", 0x00A5FF),
-        ("clrSilver", 0xC0C0C0),
-        ("clrLime", 0x00FF00),
-        ("clrNavy", 0x800000),
-        ("clrPurple", 0x800080),
-        ("clrTeal", 0x808000),
-        ("clrMaroon", 0x000080),
-        ("clrOlive", 0x008080),
-        ("clrFuchsia", 0xFF00FF),
-        ("clrCrimson", 0x3C14DC),
-        ("clrSteelBlue", 0xB48246),
-    ];
-    for (name, value) in colors {
+    // Standard named colours measured from the MetaTrader 5 oracle (see src/colors.rs).
+    for (name, value) in crate::colors::NAMED_COLORS {
         add(name, Type::Color, ConstValue::Color(*value));
     }
     // Built-in enum constants not individually listed above: give them an integer type through

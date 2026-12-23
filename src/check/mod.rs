@@ -21,6 +21,8 @@ pub struct CheckedProgram {
     pub table: SymbolTable,
     pub bindings: Bindings,
     pub info: TypeCheckInfo,
+    pub tree: crate::syntax::ast::SyntaxTree,
+    pub interner: Interner,
 }
 
 #[derive(Clone, Debug)]
@@ -57,6 +59,8 @@ pub fn check(tree: &SyntaxTree, interner: &Interner) -> CheckResult {
             table,
             bindings,
             info,
+            tree: tree.clone(),
+            interner: interner.clone(),
         },
         diagnostics,
     }
