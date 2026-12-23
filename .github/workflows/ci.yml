@@ -28,8 +28,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: macos
-            os: macos-latest
+          # macOS is left out of PR CI for now; it runs locally and on releases.
           - name: linux
             os: ubuntu-latest
           - name: windows
