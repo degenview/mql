@@ -585,6 +585,41 @@ scripts) checks accept/reject and first-error lines against MetaEditor:
   layout offsets/sizes for the primitive layout model (layout in bytes is inferred; exact
   packing is still to be measured on MT5 in stage 3).
 
+**Stage 3 runtime implementation (2026-12-23).** `lower::lower` binds every call site to a
+`CallTarget` (concrete `FunctionId`, method, `BuiltinId` or string method), flattens struct
+fields to slots and keeps resolved bindings/types so the interpreter never looks up a variable
+name at run time. `runtime::value::Value` holds `Void`, `Null`, `Bool`, `Int(i64)`/`Uint(u64)`
+for the sized integer types normalized on assignment/cast, `Float(f64)` (rounded to `f32` for
+`float`), `String`, `Color`, `Datetime`, `ArrayValue` (with `as_series`), `Struct` (by value),
+`Object(Rc<RefCell<ObjectInstance>>)` (class references with an `alive` flag checked on every
+access/call) and `Function(FunctionId)`. `Interpreter` owns global slots, static-local slots,
+lexical frame slots/reference aliases, lvalue paths (`Slot`, `ObjectField`, `StructField`,
+`Index`), runtime outputs (`Print`/`Alert`/`Comment`), `_LastError` state, deterministic RNG
+and instruction/call-depth limits (`MQL4008`/`MQL4009`; other runtime failures `MQL4001`–
+`MQL4011`). Implemented: coercion and wrapping integer widths, integer division/modulo
+truncation, float IEEE arithmetic, string concatenation and number conversions, comparisons,
+short-circuit logical operators, assignments/compound assignments, pre/post increment,
+casts, `sizeof` (primitive/layout), ternaries, `new` with constructor selection and member/base
+initializer lists, `delete` invalidating objects, references and array aliasing, function
+pointers, overload/template calls, operator overloading, virtual override dispatch on the actual
+object class, globals initialized before the first call, static locals initialized once,
+`switch` fallthrough, loops/break/continue, arrays (resize/copy/sort/search/fill/insert/remove/
+reverse/swap/free, series indexing), Date/time helpers, `Print`/`PrintFormat`/`Comment`/`Alert`,
+and the stage 3 built-in ids in `lower::BuiltinId`. Unit tests in `tests/runtime.rs` cover these
+language rules (84 tests overall at this stage).
+
+**Not yet verified against MT5 at stage 3.** The terminal runtime oracle (running original
+`.mq5` probes on a MetaTrader 5 demo terminal and comparing printed values) was not available
+in this pass. The edge semantics still to measure are: `DoubleToString`/`Print` exact double
+formats, `NormalizeDouble` rounding mode/limits, `MathRound` ties, `MathMod` edge signs,
+integer overflow wrapping and runtime divide-by-zero code/message, datetime helper timezone
+assumptions (the runtime uses the host UTC clock), string length/indexing UTF-16 vs scalar
+characters, `StringTo*` parsing, `ArraySort` ordering/comparators, `ArrayCopy`/`ArrayResize`
+partial-failure side effects, and `ColorToString`/`StringToColor` forms. These approximations
+are listed in `known-differences.md`; the runtime is pure and deterministic so the measured
+values can be pinned as fixtures without changing the API. `TerminalInfo*`/`MQLInfo*` return
+neutral zero/empty values until the app host supplies properties.
+
 ## 13. Builtin glossary by stage
 
 Only names in this glossary plus whatever later corpus work adds are accepted; any other MQL5

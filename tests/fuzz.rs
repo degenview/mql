@@ -49,7 +49,10 @@ fn exercise(source: &str) {
     }
     let checked_printed = second.check();
     assert!(checked_printed.diagnostics.len() < 1_000);
-    let _ = checked.program.info.expr_types.len();
+    let lowered = degenview_mql::lower(checked.program);
+    assert!(lowered.program.info.expr_types.len() >= lowered.call_targets.len());
+    let lowered_printed = degenview_mql::lower(checked_printed.program);
+    let _ = lowered_printed.call_targets.len();
 }
 
 fn corpus_valid_sources() -> Vec<&'static str> {

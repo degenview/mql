@@ -11,13 +11,18 @@ objects, alerts, log lines).
 
 ## Status
 
-Stages 1–2 — front end and semantic analysis: preprocessor, lexer, parser, diagnostics with
-recovery, pretty printer, symbol catalogue; separate span-keyed scope resolution; type checker
-with implicit conversions, overloads, templates, references and `const`, class access and
-operator overloading, function pointers, arrays and initializers, enums, constant folding and
-approximate struct layouts. Fuzz/property tests cover the parser and checker; MetaEditor
-compile-conformance covers syntax and semantic accept/reject. The remaining engine stages
-(interpreter, indicator host, app integration, oracle/corpus, hardening) land as stacked pull
+Stages 1–3 — front end, semantic analysis and interpreter core: preprocessor, lexer, parser,
+diagnostics with recovery, pretty printer, symbol catalogue; separate span-keyed scope
+resolution; type checker with implicit conversions, overloads, templates, references and
+`const`, class access and operator overloading, function pointers, arrays and initializers,
+enums, constant folding and approximate struct layouts; lowering to bound call/field targets
+and a bounded deterministic interpreter (`Value`, arrays with series flag, structs, class
+instances by handle with `new`/`delete` checks, function pointers, references, globals/static
+locals, virtual dispatch, runtime limits and `MQL4xxx` diagnostics) with the stage 3 math,
+string, conversion, array, date/time and Print/Alert/Comment built-ins. Fuzz/property tests
+cover parsing, checking and lowering; MetaEditor compile-conformance covers syntax and semantic
+accept/reject. Runtime numeric edge cases still need MT5 oracle verification. The remaining
+engine stages (indicator host, app integration, oracle/corpus, hardening) land as stacked pull
 requests; see `docs/design.md` §15 and §4 for the supported/refused matrix.
 
 Not yet published to crates.io; publication happens only when the maintainer says so.
@@ -39,8 +44,15 @@ accepted and refused now, with every construct and its reason, is in
   overload resolution, templates with explicit or deduced arguments, references/`const`,
   class inheritance/access/operator overloads, function pointers, arrays/initializers, enums,
   constant folding, approximate struct layouts).
-- **Stage 3–4 (planned):** bounded interpreter for the MQL5 type
-  system and core builtins; indicator host (`OnInit`/`OnCalculate`/`OnDeinit`, buffers,
+- **Stage 3 (done):** lowering and bounded interpreter core (`Interpreter`, `value`,
+  `builtins`, `host`): numeric types and conversions, strings, colors, datetimes, arrays,
+  structs, class objects/references, function pointers, `new`/`delete`, references, overload
+  calls, constructors and initializer lists, operator overloads, virtual method dispatch,
+  globals/static locals, `GetLastError`/`ResetLastError`/`SetUserError`, limits (`MQL4008`
+  instructions, `MQL4009` call depth), runtime errors (`MQL4001`–`MQL4011`), and the stage 3
+  built-in families (math, string, conversion, array, date/time, Print/PrintFormat/Comment/
+  Alert).
+- **Stage 4 (planned):** indicator host (`OnInit`/`OnCalculate`/`OnDeinit`, buffers,
   `DRAW_*`, `PlotIndex*`, series functions, built-in indicator handles and `iCustom`).
 - **Stage 5 (planned):** chart objects mapped to DegenView drawings and app integration.
 - **Stage 8 (separate effort):** Expert Advisors and MQL4.
