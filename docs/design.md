@@ -590,9 +590,10 @@ scripts) checks accept/reject and first-error lines against MetaEditor:
 fields to slots and keeps resolved bindings/types so the interpreter never looks up a variable
 name at run time. `runtime::value::Value` holds `Void`, `Null`, `Bool`, `Int(i64)`/`Uint(u64)`
 for the sized integer types normalized on assignment/cast, `Float(f64)` (rounded to `f32` for
-`float`), `String`, `Color`, `Datetime`, `ArrayValue` (with `as_series`), `Struct` (by value),
-`Object(Rc<RefCell<ObjectInstance>>)` (class references with an `alive` flag checked on every
-access/call) and `Function(FunctionId)`. `Interpreter` owns global slots, static-local slots,
+`float`), `String`, `Color` (with the measured 140-entry named-colour table in `src/colors.rs`),
+`Datetime`, `ArrayValue` (with `as_series`, a static/dynamic allocation flag and the element
+default used when growing), `Struct` (by value), `Object(Rc<RefCell<ObjectInstance>>)` (class
+references with an `alive` flag checked on every access/call) and `Function(FunctionId)`. `Interpreter` owns global slots, static-local slots,
 lexical frame slots/reference aliases, lvalue paths (`Slot`, `ObjectField`, `StructField`,
 `Index`), runtime outputs (`Print`/`Alert`/`Comment`), `_LastError` state, deterministic RNG
 and instruction/call-depth limits (`MQL4008`/`MQL4009`; other runtime failures `MQL4001`–
@@ -603,22 +604,58 @@ casts, `sizeof` (primitive/layout), ternaries, `new` with constructor selection 
 initializer lists, `delete` invalidating objects, references and array aliasing, function
 pointers, overload/template calls, operator overloading, virtual override dispatch on the actual
 object class, globals initialized before the first call, static locals initialized once,
-`switch` fallthrough, loops/break/continue, arrays (resize/copy/sort/search/fill/insert/remove/
-reverse/swap/free, series indexing), Date/time helpers, `Print`/`PrintFormat`/`Comment`/`Alert`,
-and the stage 3 built-in ids in `lower::BuiltinId`. Unit tests in `tests/runtime.rs` cover these
-language rules (84 tests overall at this stage).
+`switch` fallthrough, loops/break/continue, arrays (static vs dynamic allocation, resize/
+copy/sort/search/fill/insert/remove/reverse/swap/free, series indexing, `.Size()`), the measured
+string methods (`Length`, `Substr`, `Find`, `Replace`, `Split`, `TrimLeft`, `TrimRight`, `Init`,
+`Fill`, `Reserve`, `Compare`), Date/time helpers, `Print`/`PrintFormat`/`Comment`/`Alert`, and the
+stage 3 built-in ids in `lower::BuiltinId`. Unit tests in `tests/runtime.rs` cover these language
+rules; `tests/oracle_runtime.rs` pins the values measured on the terminal.
 
-**Not yet verified against MT5 at stage 3.** The terminal runtime oracle (running original
-`.mq5` probes on a MetaTrader 5 demo terminal and comparing printed values) was not available
-in this pass. The edge semantics still to measure are: `DoubleToString`/`Print` exact double
-formats, `NormalizeDouble` rounding mode/limits, `MathRound` ties, `MathMod` edge signs,
-integer overflow wrapping and runtime divide-by-zero code/message, datetime helper timezone
-assumptions (the runtime uses the host UTC clock), string length/indexing UTF-16 vs scalar
-characters, `StringTo*` parsing, `ArraySort` ordering/comparators, `ArrayCopy`/`ArrayResize`
-partial-failure side effects, and `ColorToString`/`StringToColor` forms. These approximations
-are listed in `known-differences.md`; the runtime is pure and deterministic so the measured
-values can be pinned as fixtures without changing the API. `TerminalInfo*`/`MQLInfo*` return
-neutral zero/empty values until the app host supplies properties.
+**Stage 3 oracle measurements (MetaTrader 5 build 6416, 2026-12-23).** Original `.mq5` probes
+under `oracle/probes/` (and `oracle/NumericProbe.mq5`) ran in a logged-in MetaTrader 5 terminal
+on the Windows VM and wrote their results to `oracle/measurements/` (`probe*.txt` and
+`journal_print_lines.txt`). They drove the following corrections in the engine:
+
+- Integer cast widths/overflow, integer division/modulo truncation, `MathRound` ties, `MathMod`
+  signs and negative-NaN `MathSqrt` output were confirmed and pinned.
+- `DoubleToString` was corrected to fixed half-away rounding (positive digits, clamped to 16),
+  scientific half-even with signed zero-padded `e±NN` exponents (negative digits), and its
+  `Print` default formatter now follows the measured exponent thresholds (`[-6,16]` fixed,
+  compact fixed fallback below `1e-6` when at most 9 decimals, `.0` for integer-valued doubles).
+- `NormalizeDouble` now uses the measured `FLT_EPSILON` tolerance in the scaled rounding domain,
+  leaves values unchanged for negative digits and drops the sign of zero results.
+- `StringToInteger` saturates at signed 64-bit bounds; `StringToDouble` accepts decimal/scientific,
+  `.5`/`5.`, signed `nan`/`inf` and `0x` hex prefixes with overflow to infinity.
+- The measured string built-ins are mutating where required: `StringTrimLeft`/`Right` return the
+  removed count and rewrite the argument; `StringToLower`/`Upper` rewrite and return `bool`;
+  `StringFill` preserves length; `StringSetCharacter` returns `int`; `StringCompare` compares
+  case-insensitively first and ranks uppercase after lowercase only when the lower-cased strings
+  tie. Non-existent guessed methods and built-ins (`String` `.Len`/`.ToLower`/`.ToUpper`/`.Trim`/
+  `.Double`/`.Integer`/`.Time`, `TimeDay`/`TimeHour`/... part functions and
+  `PlotIndexGetDouble`/`PlotIndexGetString`) were removed from the catalogue.
+- Colours now carry all 140 measured `clr*` names/values (canonical names `clrAqua`/`clrFuchsia`
+  for aliases), `ColorToString(..., true)`/implicit colour-to-string/`Print` return the canonical
+  name or `R,G,B`, and `StringToColor` parses named colours and comma-separated decimal/hex
+  components as measured.
+- Arrays now distinguish static allocation (explicit size or initializer) from dynamic
+  allocations (`T a[]` without an initializer): `ArrayResize` error codes `4007`/`4011`,
+  `ArraySetAsSeries` returning `false` on static arrays, `ArrayCopy` growing only dynamic
+  destinations, `ArrayBsearch` returning the first duplicate or the last compared index on a miss,
+  and `ArrayFree` only clearing dynamic arrays were all pinned.
+- `TIME_DATE=1`, `TIME_MINUTES=2`, `TIME_SECONDS=4`; `TimeToString` flags/defaults (flags 3,
+  flags 0 returns epoch seconds) and common `StringToTime` forms (dot/slash/dash/compact dates,
+  optional time, UTC calendar fields and out-of-range month/day normalization) now match.
+- `PrintFormat`/`StringFormat` follow C-style printf for the measured specifiers/flags
+  (`%d %i %u %x %X %o %f %e %E %g %G %s %c`, `- 0 + space #`, width/precision, `%g`'s
+  significant-digit rules and `%.Ns` truncation).
+
+Remaining approximations are recorded in `docs/known-differences.md`: MT5's 16th-decimal CRT
+rounding artifacts on some values, `NormalizeDouble` digits above the common 0-8 range,
+allocator-dependent `StringBufferLen`, odd `StringToTime`/`StringToColor` partial inputs,
+`PrintFormat` special-value casing/unmeasured specifiers, unmeasured array operation edge cases,
+literal-receiver lvalue diagnostics for three string methods, terminal timezone settings
+(stage 4/5 host clock) and unmeasured terminal runtime error codes. `TerminalInfo*`/`MQLInfo*`
+return neutral zero/empty values until the app host supplies properties.
 
 ## 13. Builtin glossary by stage
 

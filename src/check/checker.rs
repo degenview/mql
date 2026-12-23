@@ -2212,17 +2212,17 @@ impl Checker<'_> {
     }
 
     fn check_string_method(&mut self, name: &str, args: &[ExprId], span: Span) -> Type {
-        let expected = match name {
-            "Len" => (0usize, 0usize, RetKind::Int),
-            "Substr" => (1, 2, RetKind::String),
-            "Find" => (1, 2, RetKind::Int),
-            "ToLower" | "ToUpper" | "Trim" | "TrimLeft" | "TrimRight" | "Replace" => {
-                (0, 3, RetKind::String)
-            }
-            "Split" => (2, 3, RetKind::Int),
-            "Double" => (0, 0, RetKind::Double),
-            "Integer" => (0, 0, RetKind::Long),
-            "Time" => (0, 0, RetKind::Datetime),
+        let (min_args, max_args, result) = match name {
+            "Length" => (0usize, 0usize, Type::Uint),
+            "Substr" => (1, 2, Type::String),
+            "Find" => (1, 2, Type::Int),
+            "Replace" => (2, 2, Type::Int),
+            "Split" => (2, 2, Type::Int),
+            "TrimLeft" | "TrimRight" => (0, 0, Type::Uint),
+            "Init" => (2, 2, Type::Bool),
+            "Fill" => (1, 1, Type::Bool),
+            "Reserve" => (1, 1, Type::Bool),
+            "Compare" => (1, 2, Type::Int),
             _ => {
                 let _ = self.check_args(args);
                 self.report(
@@ -2233,33 +2233,19 @@ impl Checker<'_> {
                 return Type::Error;
             }
         };
-        if args.len() < expected.0 || args.len() > expected.1 {
+        if args.len() < min_args || args.len() > max_args {
             self.report(
                 Code::WrongArgumentCount,
                 span,
                 format!(
                     "string.{name} expects {} to {} argument(s)",
-                    expected.0, expected.1
+                    min_args, max_args
                 ),
             );
         }
         let _ = self.check_args(args);
-        match expected.2 {
-            RetKind::Int => Type::Int,
-            RetKind::Long => Type::Long,
-            RetKind::Double => Type::Double,
-            RetKind::Datetime => Type::Datetime,
-            RetKind::String => Type::String,
-        }
+        result
     }
-}
-
-enum RetKind {
-    Int,
-    Long,
-    Double,
-    Datetime,
-    String,
 }
 
 fn default_span(tree: &SyntaxTree, id: ExprId) -> Span {

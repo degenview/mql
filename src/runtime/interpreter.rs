@@ -246,20 +246,26 @@ impl<'a> Interpreter<'a> {
     }
 
     fn make_array(&self, dims: &[Option<i64>], element_ty: &Type) -> Value {
+        let dynamic = dims.iter().any(Option::is_none);
         let Some((first, rest)) = dims.split_first() else {
             return self.default_for_type(element_ty);
         };
+        let default_element = if rest.is_empty() {
+            self.default_for_type(element_ty)
+        } else {
+            self.make_array(rest, element_ty)
+        };
         let Some(size) = first else {
-            return Value::array(Vec::new());
+            return Value::array_with_default(Vec::new(), true, default_element);
         };
         if *size <= 0 || *size > 10_000_000 {
-            return Value::array(Vec::new());
+            return Value::array_with_default(Vec::new(), dynamic, default_element);
         }
         let mut elements = Vec::new();
         for _ in 0..*size {
             elements.push(self.make_array(rest, element_ty));
         }
-        Value::array(elements)
+        Value::array_with_default(elements, dynamic, default_element)
     }
 
     pub(crate) fn default_for_type(&self, ty: &Type) -> Value {
@@ -284,7 +290,9 @@ impl<'a> Interpreter<'a> {
                     Value::Struct(*id, fields)
                 }
             }
-            Type::Array(_) => Value::array(Vec::new()),
+            Type::Array(element) => {
+                Value::array_with_default(Vec::new(), true, self.default_for_type(element))
+            }
             other => default_value(other, &HashMap::new(), 0),
         }
     }
@@ -1259,7 +1267,7 @@ impl<'a> Interpreter<'a> {
             Value::Int(number) => number.to_string(),
             Value::Uint(number) => number.to_string(),
             Value::Float(number) => format_double_default(*number),
-            Value::Color(color) => color.to_string(),
+            Value::Color(color) => crate::colors::color_to_string(*color, true),
             Value::Datetime(time) => time.to_string(),
             Value::Null | Value::Void => String::new(),
             other => {
@@ -1607,6 +1615,31 @@ impl<'a> Interpreter<'a> {
                 }
                 Ok(result)
             }
+            CallTarget::ArraySize => {
+                let Some(Expr {
+                    kind: ExprKind::Member { target, .. },
+                    ..
+                }) = self.lowered.program.tree.expr(callee).cloned()
+                else {
+                    return Err(runtime_error(
+                        Code::RuntimeError,
+                        span,
+                        "malformed array size call",
+                    ));
+                };
+                let value = match self.eval_lvalue(target) {
+                    Ok(lvalue) => self.read_lvalue(&lvalue, span)?,
+                    Err(_) => self.eval_expr(target)?,
+                };
+                match value {
+                    Value::Array(array) => Ok(Value::Int(array.elements.len() as i64)),
+                    other => Err(runtime_error(
+                        Code::RuntimeInvalidArguments,
+                        span,
+                        format!("array.Size() called on {}", other.type_name()),
+                    )),
+                }
+            }
             CallTarget::StringMethod(method) => {
                 let Some(Expr {
                     kind: ExprKind::Member { target, .. },
@@ -1619,10 +1652,52 @@ impl<'a> Interpreter<'a> {
                         "malformed string method call",
                     ));
                 };
-                let receiver = self.eval_expr(target)?;
-                let text = receiver.as_text().unwrap_or("").to_owned();
-                let values = self.eval_arg_values(args)?;
-                self.string_method(method, &text, &values, span)
+                let receiver_lvalue = self.eval_lvalue(target).ok();
+                let receiver = if let Some(lvalue) = &receiver_lvalue {
+                    self.read_lvalue(lvalue, span)?
+                } else {
+                    self.eval_expr(target)?
+                };
+                let mut text = match receiver {
+                    Value::String(text) => text,
+                    other => {
+                        return Err(runtime_error(
+                            Code::RuntimeInvalidArguments,
+                            span,
+                            format!("string method called on {}", other.type_name()),
+                        ));
+                    }
+                };
+                let refs = builtins::string_method_ref_args(method);
+                let mut call_args = Vec::with_capacity(args.len());
+                for (index, arg) in args.iter().enumerate() {
+                    if refs.contains(&index) {
+                        let lvalue = self.eval_lvalue(*arg)?;
+                        let value = self.read_lvalue(&lvalue, span)?;
+                        call_args.push(CallArg {
+                            value,
+                            lvalue: Some(lvalue),
+                        });
+                    } else {
+                        call_args.push(CallArg {
+                            value: self.eval_expr(*arg)?,
+                            lvalue: None,
+                        });
+                    }
+                }
+                let result =
+                    builtins::string_method(self, method, &mut text, &mut call_args, span)?;
+                for arg in &call_args {
+                    if let Some(lvalue) = &arg.lvalue {
+                        self.write_lvalue(lvalue, arg.value.clone(), span)?;
+                    }
+                }
+                if builtins::string_method_mutates_receiver(method)
+                    && let Some(lvalue) = &receiver_lvalue
+                {
+                    self.write_lvalue(lvalue, Value::String(text), span)?;
+                }
+                Ok(result)
             }
             CallTarget::Unsupported(name) => {
                 let _ = self.eval_arg_values(args)?;
@@ -2239,7 +2314,7 @@ impl<'a> Interpreter<'a> {
                     }
                     Value::Array(_) => {
                         if let Some(lvalue) = lvalue {
-                            self.write_lvalue(&lvalue, Value::array(Vec::new()), span)?;
+                            self.write_lvalue(&lvalue, Value::dynamic_array(Vec::new()), span)?;
                         }
                     }
                     Value::Null => {}

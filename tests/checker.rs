@@ -611,3 +611,91 @@ void OnStart()
     );
     assert!(result.is_ok(), "{}", render(&result));
 }
+
+#[test]
+fn oracle_removed_names_and_real_string_methods() {
+    // Names MetaEditor 5.0.0.6416 rejected as undeclared (measured 2026-12-23) must not be
+    // accepted by the catalogue/checker.
+    for name in [
+        "TimeDay",
+        "TimeDayOfWeek",
+        "TimeHour",
+        "TimeMinute",
+        "TimeMonth",
+        "TimeSeconds",
+        "TimeYear",
+        "TimeDayOfYear",
+        "PlotIndexGetDouble",
+        "PlotIndexGetString",
+    ] {
+        let source = format!("int Bad() {{ return {name}(0); }}");
+        let result = check_source(&source);
+        assert!(
+            !result.is_ok(),
+            "{name} should be rejected like MetaEditor: {}",
+            render(&result)
+        );
+    }
+    for method in [
+        "Len", "ToLower", "ToUpper", "Trim", "Double", "Integer", "Time",
+    ] {
+        let source = format!("int Bad() {{ string s = \"abc\"; s.{method}(); return 0; }}");
+        let result = check_source(&source);
+        assert!(
+            !result.is_ok(),
+            "string.{method} was rejected by MetaEditor and should be rejected here: {}",
+            render(&result)
+        );
+    }
+    let accepted = check_source(
+        r#"
+int Good()
+{
+    string s = "AbC123";
+    StringToLower(s);
+    StringToUpper(s);
+    int len = s.Length();
+    string sub = s.Substr(1, 2);
+    int pos = s.Find("b");
+    int count = s.Replace("b", "x");
+    string tl = "  x  ";
+    int removed = tl.TrimLeft();
+    string tr = "  x  ";
+    int removed2 = tr.TrimRight();
+    string ini = "hello";
+    bool ok1 = ini.Init(3, 'x');
+    bool ok2 = ini.Fill('y');
+    bool ok3 = ini.Reserve(16);
+    int cmp = s.Compare("abc", false);
+    string parts[];
+    int split = "a,b".Split(',', parts);
+    int arr[] = {1, 2, 3};
+    int size = arr.Size();
+    datetime stamp = D'2026.12.23 11:30:59';
+    string printed = TimeToString(stamp, TIME_DATE | TIME_MINUTES);
+    color named = clrAliceBlue;
+    return len + pos + count + removed + removed2 + cmp + split + size + (ok1 ? 1 : 0) + (ok2 ? 1 : 0) + (ok3 ? 1 : 0) + StringLen(sub) + StringLen(printed) + (int)named;
+}
+"#,
+    );
+    assert!(accepted.is_ok(), "{}", render(&accepted));
+    // The four in-place global string transforms return their measured types.
+    let types = check_source(
+        r#"
+void Types()
+{
+    string a = "  X  ";
+    int t = StringTrimLeft(a);
+    string b = "  X  ";
+    int t2 = StringTrimRight(b);
+    string c = "AbC";
+    bool ok1 = StringToLower(c);
+    bool ok2 = StringToUpper(c);
+    string parts[];
+    int count = StringSplit("a,b", ',', parts);
+    int cmp = StringCompare("Abc", "abc");
+}
+"#,
+    );
+    assert!(types.is_ok(), "{}", render(&types));
+}

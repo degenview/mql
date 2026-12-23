@@ -94,14 +94,6 @@ pub enum BuiltinId {
     TimeLocal,
     TimeGMT,
     TimeTradeServer,
-    TimeDay,
-    TimeDayOfWeek,
-    TimeHour,
-    TimeMinute,
-    TimeMonth,
-    TimeSeconds,
-    TimeYear,
-    TimeDayOfYear,
     Print,
     PrintFormat,
     Comment,
@@ -206,14 +198,6 @@ impl BuiltinId {
             "TimeLocal" => Self::TimeLocal,
             "TimeGMT" => Self::TimeGMT,
             "TimeTradeServer" => Self::TimeTradeServer,
-            "TimeDay" => Self::TimeDay,
-            "TimeDayOfWeek" => Self::TimeDayOfWeek,
-            "TimeHour" => Self::TimeHour,
-            "TimeMinute" => Self::TimeMinute,
-            "TimeMonth" => Self::TimeMonth,
-            "TimeSeconds" => Self::TimeSeconds,
-            "TimeYear" => Self::TimeYear,
-            "TimeDayOfYear" => Self::TimeDayOfYear,
             "Print" => Self::Print,
             "PrintFormat" => Self::PrintFormat,
             "Comment" => Self::Comment,
@@ -238,37 +222,33 @@ impl BuiltinId {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub enum StringMethodId {
-    Len,
+    Length,
     Substr,
     Find,
     Replace,
     Split,
-    ToLower,
-    ToUpper,
-    Trim,
     TrimLeft,
     TrimRight,
-    Double,
-    Integer,
-    Time,
+    Init,
+    Fill,
+    Reserve,
+    Compare,
 }
 
 impl StringMethodId {
     pub fn from_name(name: &str) -> Option<Self> {
         Some(match name {
-            "Len" => Self::Len,
+            "Length" => Self::Length,
             "Substr" => Self::Substr,
             "Find" => Self::Find,
             "Replace" => Self::Replace,
             "Split" => Self::Split,
-            "ToLower" => Self::ToLower,
-            "ToUpper" => Self::ToUpper,
-            "Trim" => Self::Trim,
             "TrimLeft" => Self::TrimLeft,
             "TrimRight" => Self::TrimRight,
-            "Double" => Self::Double,
-            "Integer" => Self::Integer,
-            "Time" => Self::Time,
+            "Init" => Self::Init,
+            "Fill" => Self::Fill,
+            "Reserve" => Self::Reserve,
+            "Compare" => Self::Compare,
             _ => return None,
         })
     }
@@ -280,6 +260,7 @@ pub enum CallTarget {
     Method(FunctionId),
     Builtin(BuiltinId),
     StringMethod(StringMethodId),
+    ArraySize,
     Unsupported(&'static str),
     Indirect,
 }
@@ -369,10 +350,12 @@ pub fn lower(program: CheckedProgram) -> LoweredProgram {
         let target = match &callee_expr.kind {
             ExprKind::Member { target, name } => {
                 let receiver_type = program.info.expr_types.get(target);
+                let text = program.interner.resolve(*name);
                 if matches!(receiver_type, Some(Type::String)) {
-                    let text = program.interner.resolve(*name);
                     StringMethodId::from_name(text)
                         .map_or(CallTarget::Indirect, CallTarget::StringMethod)
+                } else if matches!(receiver_type, Some(Type::Array(_))) && text == "Size" {
+                    CallTarget::ArraySize
                 } else if let Some(Binding::Function(fid)) = binding_at(expr.span) {
                     CallTarget::Method(fid)
                 } else if let Some(Binding::Function(fid)) = binding_at(callee_expr.span) {

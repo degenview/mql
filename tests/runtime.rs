@@ -112,8 +112,9 @@ string Build(string text)
     string number = IntegerToString(42, 5, 48);
     string formatted = DoubleToString(1.23456, 3);
     double normalized = NormalizeDouble(1.23456, 3);
-    string lower = StringToLower("ABC");
-    return part + "|" + IntegerToString(pos) + "|" + replaced + "|" + number + "|" + formatted + "|" + DoubleToString(normalized, 3) + "|" + lower;
+    string lower = "ABC";
+    bool lower_ok = StringToLower(lower);
+    return part + "|" + IntegerToString(pos) + "|" + replaced + "|" + number + "|" + formatted + "|" + DoubleToString(normalized, 3) + "|" + lower + "|" + (lower_ok ? "1" : "0");
 }
 void PrintValues()
 {
@@ -126,7 +127,7 @@ void PrintValues()
     let (result, outputs) = run(source, "Build", vec![Value::String("abcdef".to_owned())]);
     assert_eq!(
         result.unwrap(),
-        Value::String("bcd|1|aXcdef|00042|1.235|1.235|abc".to_owned())
+        Value::String("bcd|1|aXcdef|00042|1.235|1.235|abc|1".to_owned())
     );
     let (_, outputs2) = run(source, "PrintValues", vec![]);
     assert!(outputs.is_empty());
@@ -141,7 +142,13 @@ fn arrays_series_and_builtins() {
     let source = r#"
 int Arrays()
 {
-    int values[] = {5, 1, 4, 2, 3};
+    int values[];
+    ArrayResize(values, 5);
+    values[0] = 5;
+    values[1] = 1;
+    values[2] = 4;
+    values[3] = 2;
+    values[4] = 3;
     ArrayResize(values, 7);
     values[5] = 9;
     values[6] = 0;
@@ -395,11 +402,21 @@ int DateTime()
 int DateParts()
 {
     datetime value = D'2026.12.23 11:30:59';
-    return TimeYear(value) * 10000 + TimeMonth(value) * 100 + TimeDay(value) + TimeHour(value) + TimeMinute(value) + TimeSeconds(value) + TimeDayOfWeek(value) + TimeDayOfYear(value);
+    MqlDateTime parts;
+    TimeToStruct(value, parts);
+    return parts.year * 10000 + parts.mon * 100 + parts.day + parts.hour + parts.min + parts.sec + parts.day_of_week + parts.day_of_year;
 }
 string FormatTime()
 {
     return TimeToString(D'2026.12.23 11:30:59', 3);
+}
+string FormatTimeSeconds()
+{
+    return TimeToString(D'2026.12.23 11:30:59', 5);
+}
+string FormatTimeEpoch()
+{
+    return TimeToString(D'2026.12.23 11:30:59', 0);
 }
 "#;
     let (result, _) = run(source, "DateTime", vec![]);
@@ -407,8 +424,15 @@ string FormatTime()
     let (result, _) = run(source, "FormatTime", vec![]);
     assert_eq!(
         result.unwrap(),
+        Value::String("2026.12.23 11:30".to_owned())
+    );
+    let (result, _) = run(source, "FormatTimeSeconds", vec![]);
+    assert_eq!(
+        result.unwrap(),
         Value::String("2026.12.23 11:30:59".to_owned())
     );
+    let (result, _) = run(source, "FormatTimeEpoch", vec![]);
+    assert_eq!(result.unwrap(), Value::String("1798025459".to_owned()));
     let (result, _) = run(source, "DateParts", vec![]);
     assert_eq!(result.unwrap(), int(20261223 + 11 + 30 + 59 + 3 + 357));
 }

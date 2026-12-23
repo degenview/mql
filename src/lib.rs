@@ -23,6 +23,7 @@
 )]
 
 pub mod check;
+pub mod colors;
 pub mod diagnostic;
 pub mod intern;
 pub mod limits;
