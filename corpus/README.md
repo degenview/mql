@@ -2,8 +2,10 @@
 
 Original scripts and indicators used by the clean-room MQL5 engine tests. Community scripts are
 never committed; set `MQL_CORPUS_DIR=/path/to/scripts` to make the env-gated test
-`community_corpus_env_scans_without_panics` parse, check and lower every `.mq5` under that folder
-with `Limits::SMALL` (any panic fails the suite).
+`community_corpus_env_scans_without_panics` parse, check, lower and run indicator entry points for
+every `.mq5` under that folder with `Limits::SMALL` (any panic fails the suite). Set
+`MQL_CORPUS_REPORT=/path/report.json` to write parse/check/lower/run rates and error-code
+histograms.
 
 ## Report (2026-12-23)
 

@@ -23,11 +23,10 @@ string, conversion, array, date/time and Print/Alert/Comment built-ins. Fuzz/pro
 cover parsing, checking and lowering; MetaEditor compile-conformance covers syntax and semantic
 accept/reject; original runtime probes on MetaTrader 5 build 6416 pinned numeric, formatting,
 string, colour, array and date/time edges in `tests/oracle_runtime.rs` (measurements and probes
-under `oracle/`). The remaining engine stages (indicator host, app integration, oracle/corpus,
-hardening) land as stacked pull requests; see `docs/design.md` §15 and §4 for the
-supported/refused matrix.
-
-Not yet published to crates.io; publication happens only when the maintainer says so.
+under `oracle/`). Stages 4–7 add the indicator host, chart objects, app-facing inputs/runtime state, the packed
+oracle/corpus corpus and hardening. The crate is published to crates.io as `degenview-mql`;
+DegenView pins the published version. See `docs/design.md` §15 and §4 for the supported/refused
+matrix.
 
 ## Supported subset
 
@@ -55,7 +54,7 @@ and its reason, is in [docs/design.md](docs/design.md):
   built-in families (math, string, conversion, array, date/time, Print/PrintFormat/Comment/
   Alert), with measured terminal oracle coverage for numeric/formatting/string/colour/array/
   date-time edges (`tests/oracle_runtime.rs`, `oracle/measurements/`).
-- **Stage 4 (core in progress, stacked branch):** indicator metadata extraction from
+- **Stage 4 (done):** indicator metadata extraction from
   `#property indicator_*`, host-supplied bars/symbol properties (`Host`), buffers and plots
   (`SetIndexBuffer`, `PlotIndexSet*`/`PlotIndexGetInteger`, `IndicatorSet*`), `OnInit`/
   `OnCalculate` (both signatures)/`OnDeinit` lifecycle (`Interpreter::run_on_init`,
@@ -73,14 +72,18 @@ and its reason, is in [docs/design.md](docs/design.md):
   (`oracle/measurements/indicator_sma_*.csv`), and the built-in indicator handles are pinned to
   an exported MT5 EURUSD H1 fixture (`oracle/measurements/builtin_eurusd_h1.csv`) in
   `tests/indicator.rs`; `CopySeries` and an exact oracle match for `iSAR` remain documented gaps.
-- **Stage 5 (crate core in progress, app integration pending):** neutral chart-object state
+- **Stage 5 (done):** neutral chart-object state
   (`ObjectCreate`, `ObjectDelete`, `ObjectFind`, `ObjectName`, `ObjectsTotal`,
   `ObjectsDeleteAll`, `ObjectMove`, `ObjectSet/GetInteger/Double/String`,
   `ObjectGetTimeByValue`/`ObjectGetValueByTime`), chart properties and redraws
   (`ChartID`, `ChartRedraw`, `ChartWindowFind`, `ChartGet/SetInteger/Double/String`), exposed
   through `Interpreter::chart_objects()`/`chart_state()` and chart output events; unmapped
-  object types/properties emit named `MQL7xxx` warning outputs with a neutral fallback. Mapping
-  to DegenView drawings, app-side UI/MCP integration and paired screenshots are still pending.
+  object types/properties emit named `MQL7xxx` warning outputs with a neutral fallback. DegenView
+  maps the neutral state to its drawings and runs the crate in its Studio, chart host, MCP tools
+  and iCloud sync; paired MT5 screenshots remain a documented verification gap.
+- **Stages 6–7 (done):** oracle fixtures, corpus and hardening tests cover the original
+  indicators and builtins, bounds, fuzzing and deterministic stress runs. Community scripts stay
+  out of git: set `MQL_CORPUS_DIR` to scan them and `MQL_CORPUS_REPORT` to write a JSON report.
 - **Stage 8 (separate effort):** Expert Advisors and MQL4.
 
 Sandbox refusals (`#import`, file I/O, network, resources, blocking/system calls, trading in

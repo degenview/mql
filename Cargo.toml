@@ -1,6 +1,6 @@
 [package]
 name = "degenview-mql"
-version = "0.0.0"
+version = "0.1.0"
 edition = "2024"
 rust-version = "1.95"
 description = "A clean-room MQL5 indicator engine for DegenView: preprocessor, parser, type checker and bounded interpreter"
@@ -9,9 +9,6 @@ repository = "https://github.com/degenview/mql"
 readme = "README.md"
 keywords = ["mql5", "metatrader", "trading", "engine", "degenview"]
 categories = ["parser-implementations", "finance"]
-# Not published yet: the engine stages land here first. Publication happens only when the
-# maintainer says so (README "Status").
-publish = false
 include = ["/src", "/docs", "/README.md", "/LICENSE", "/Cargo.toml"]
 
 [dependencies]
