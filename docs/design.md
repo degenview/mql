@@ -672,11 +672,15 @@ state. Stage 4 builtins in `runtime/builtins.rs` implement buffers/plots/indicat
 series/copy/symbol access and initial built-in indicator handles with handle storage; the
 measured constants probe corrected the period, indicator/plot property, draw-type, init and
 mode constant values (see `oracle/README.md`). `OnTimer`/`OnChartEvent` dispatch with the
-`EventChartCustom` event queue, date-based `CopyBuffer`, and buffer resize protection are
-implemented. The original `SmaSample` indicator matches MT5 buffers on 200 EURUSD H1 and 150
-GBPUSD H4 bars (`oracle/measurements/indicator_sma_*.csv`), checked in `tests/indicator.rs`.
-Still pending for Stage 4 exit: `iCustom` for arbitrary custom indicators, `CopySeries`,
-oracle-pinning the built-in indicator handle formulas across more symbols/timeframes.
+`EventChartCustom` event queue, date-based `CopyBuffer`, buffer resize protection and nested
+`iCustom` execution from host-supplied MQL source are implemented. The original `SmaSample`
+indicator matches MT5 buffers on 200 EURUSD H1 and 150 GBPUSD H4 bars
+(`oracle/measurements/indicator_sma_*.csv`), and the built-in indicator handles (MA families,
+RSI, ATR, StdDev, Momentum, CCI, Bands, MACD, Stochastic, ADX, OBV, Volumes) are compared to
+an exported MT5 EURUSD H1 fixture (`oracle/measurements/builtin_eurusd_h1.csv`) in
+`tests/indicator.rs`. `CopySeries` reports the named unsupported diagnostic (`MQL4007`) until
+measured; `iSAR` uses the standard parabolic algorithm but was not numerically pinned to MT5 in
+the fixture (documented in `known-differences.md`).
 
 ## 13. Builtin glossary by stage
 

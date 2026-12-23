@@ -71,6 +71,12 @@ pub trait Host {
     fn symbol_info_string(&self, _symbol: &str, _property: i32) -> Option<String> {
         None
     }
+
+    /// MQL source text for a custom indicator named by `iCustom` (the application supplies
+    /// sources it is willing to run; the library never reads the filesystem).
+    fn custom_indicator_source(&self, _name: &str) -> Option<&str> {
+        None
+    }
 }
 
 /// Deterministic host for tests: a fixed UTC clock.

@@ -1,6 +1,6 @@
 //! Built-in functions implemented by the stage 3 runtime.
 
-use super::host::Bar;
+use super::host::{Bar, Host};
 use super::indicator::{BufferBinding, IndicatorHandle};
 use super::interpreter::{CallArg, Interpreter, RuntimeOutput, runtime_error};
 use super::value::*;
@@ -8,6 +8,7 @@ use crate::diagnostic::{Code, Diagnostic};
 use crate::lower::{BuiltinId, StringMethodId};
 use crate::runtime::value::patch_exponent;
 use crate::span::Span;
+use crate::{ParseOptions, parse};
 
 pub(crate) fn ref_args(id: BuiltinId) -> &'static [usize] {
     match id {
@@ -1186,7 +1187,6 @@ pub(crate) fn invoke(
             }
             Ok(Value::Int(copied))
         }
-        CopySeries => Ok(Value::Int(-1)),
         ITime | IOpen | IHigh | ILow | IClose | ITickVolume | IRealVolume | IVolume | ISpread => {
             let symbol = string(args, 0, span)?;
             let period = integer(args, 1, span)? as i32;
@@ -1409,7 +1409,7 @@ pub(crate) fn invoke(
             let symbol = string(args, 0, span)?;
             let period = integer(args, 1, span)? as i32;
             let ma_period = optional_integer(args, 2, 14, span)?.max(1) as usize;
-            let method = optional_integer(args, 3, 2, span)? as i32;
+            let method = optional_integer(args, 3, 0, span)? as i32;
             let Some(bars) = bars_for(interp, &symbol, period) else {
                 return Ok(Value::Int(-1));
             };
@@ -1450,12 +1450,12 @@ pub(crate) fn invoke(
             let symbol = string(args, 0, span)?;
             let period = integer(args, 1, span)? as i32;
             let ma_period = optional_integer(args, 2, 20, span)?.max(1) as usize;
-            let deviation = if args.len() > 3 {
-                number(args, 3, span)?
+            let shift = optional_integer(args, 3, 0, span)?;
+            let deviation = if args.len() > 4 {
+                number(args, 4, span)?
             } else {
                 2.0
             };
-            let shift = optional_integer(args, 4, 0, span)?;
             let price = optional_integer(args, 5, 1, span)? as i32;
             let Some(bars) = bars_for(interp, &symbol, period) else {
                 return Ok(Value::Int(-1));
@@ -1504,8 +1504,18 @@ pub(crate) fn invoke(
             let Some(bars) = bars_for(interp, &symbol, period) else {
                 return Ok(Value::Int(-1));
             };
-            let raw = stochastic_raw(&bars, k_period, price_field);
-            let main = moving_average_values(&raw, slowing, 0);
+            let (numerator, denominator) = stochastic_parts(&bars, k_period, price_field);
+            let smooth_num = moving_average_values(&numerator, slowing, method);
+            let smooth_den = moving_average_values(&denominator, slowing, method);
+            let mut main = vec![0.0; bars.len()];
+            for index in 0..bars.len() {
+                let den = smooth_den.get(index).copied().unwrap_or(0.0);
+                if den > 0.0
+                    && let Some(slot) = main.get_mut(index)
+                {
+                    *slot = smooth_num.get(index).copied().unwrap_or(0.0) / den * 100.0;
+                }
+            }
             let signal = moving_average_values(&main, d_period, method);
             Ok(make_indicator_handle(
                 interp,
@@ -1689,8 +1699,66 @@ pub(crate) fn invoke(
             ))
         }
         ICUSTOM => {
-            interp.set_last_error(4802);
-            Ok(Value::Int(-1))
+            let symbol = string(args, 0, span)?;
+            let period = integer(args, 1, span)? as i32;
+            let name = string(args, 2, span)?;
+            let Some(source) = interp
+                .host
+                .custom_indicator_source(&name)
+                .map(str::to_owned)
+            else {
+                interp.set_last_error(4802);
+                return Ok(Value::Int(-1));
+            };
+            let parsed = parse(&source, &ParseOptions::default());
+            if !parsed.is_ok() {
+                interp.set_last_error(4802);
+                return Ok(Value::Int(-1));
+            }
+            let checked = parsed.check();
+            if !checked.is_ok() {
+                interp.set_last_error(4802);
+                return Ok(Value::Int(-1));
+            }
+            let lowered = crate::lower::lower(checked.program);
+            let host = interp.host;
+            let limits = interp.limits.clone();
+            let scoped = ScopedHost {
+                inner: host,
+                symbol: symbol.clone(),
+                period,
+            };
+            let mut nested = Interpreter::new(lowered, &scoped, limits);
+            let inputs = nested.lowered.indicator.inputs.clone();
+            for (index, input_name) in inputs.iter().enumerate() {
+                if let Some(arg) = args.get(index + 3) {
+                    let _ = nested.set_global_by_name(input_name, arg.value.clone());
+                }
+            }
+            if !matches!(nested.run_on_init(), Ok(0)) {
+                interp.set_last_error(4802);
+                return Ok(Value::Int(-1));
+            }
+            let result = match nested.run_on_calculate(0) {
+                Ok(result) => result,
+                Err(_) => {
+                    interp.set_last_error(4802);
+                    return Ok(Value::Int(-1));
+                }
+            };
+            let mut buffers: Vec<Vec<f64>> = Vec::new();
+            for buffer in result.buffers {
+                if buffer.index >= buffers.len() {
+                    buffers.resize(buffer.index + 1, Vec::new());
+                }
+                if let Some(slot) = buffers.get_mut(buffer.index) {
+                    *slot = buffer.values;
+                }
+            }
+            if buffers.is_empty() {
+                buffers.push(Vec::new());
+            }
+            Ok(make_indicator_handle(interp, symbol, period, buffers))
         }
         EventSetTimer => {
             interp.indicator.timer_ms = Some(integer(args, 0, span)?.max(1).saturating_mul(1000));
@@ -2841,10 +2909,11 @@ fn atr_values(bars: &[Bar], period: usize, method: i32) -> Vec<f64> {
     moving_average_values(&tr, period, method)
 }
 
-fn stochastic_raw(bars: &[Bar], period: usize, price_field: i64) -> Vec<f64> {
-    let mut out = vec![0.0; bars.len()];
+fn stochastic_parts(bars: &[Bar], period: usize, price_field: i64) -> (Vec<f64>, Vec<f64>) {
+    let mut numerator = vec![0.0; bars.len()];
+    let mut denominator = vec![0.0; bars.len()];
     if period == 0 {
-        return out;
+        return (numerator, denominator);
     }
     for index in 0..bars.len() {
         if index + 1 < period {
@@ -2865,109 +2934,95 @@ fn stochastic_raw(bars: &[Bar], period: usize, price_field: i64) -> Vec<f64> {
             }
         }
         let close = bars.get(index).map_or(0.0, |bar| bar.close);
-        if highest > lowest
-            && let Some(slot) = out.get_mut(index)
-        {
-            *slot = (close - lowest) / (highest - lowest) * 100.0;
+        if highest > lowest {
+            if let Some(slot) = numerator.get_mut(index) {
+                *slot = close - lowest;
+            }
+            if let Some(slot) = denominator.get_mut(index) {
+                *slot = highest - lowest;
+            }
         }
     }
-    out
+    (numerator, denominator)
 }
 
 fn adx_values(bars: &[Bar], period: usize) -> (Vec<f64>, Vec<f64>, Vec<f64>) {
-    let mut plus_dm = vec![0.0; bars.len()];
-    let mut minus_dm = vec![0.0; bars.len()];
-    let mut tr = vec![0.0; bars.len()];
+    let mut plus_ratio = vec![0.0; bars.len()];
+    let mut minus_ratio = vec![0.0; bars.len()];
     for index in 1..bars.len() {
         if let (Some(bar), Some(prev)) = (bars.get(index), bars.get(index - 1)) {
-            let up = bar.high - prev.high;
-            let down = prev.low - bar.low;
-            if let Some(slot) = plus_dm.get_mut(index) {
-                *slot = if up > down && up > 0.0 { up } else { 0.0 };
-            }
-            if let Some(slot) = minus_dm.get_mut(index) {
-                *slot = if down > up && down > 0.0 { down } else { 0.0 };
-            }
-            let tr_value = (bar.high - bar.low)
+            let tr = (bar.high - bar.low)
                 .max((bar.high - prev.close).abs())
                 .max((bar.low - prev.close).abs());
-            if let Some(slot) = tr.get_mut(index) {
-                *slot = tr_value;
+            if tr > 0.0 {
+                let up = bar.high - prev.high;
+                let down = prev.low - bar.low;
+                let plus = if up > down && up > 0.0 { up } else { 0.0 };
+                let minus = if down > up && down > 0.0 { down } else { 0.0 };
+                if let Some(slot) = plus_ratio.get_mut(index) {
+                    *slot = 100.0 * plus / tr;
+                }
+                if let Some(slot) = minus_ratio.get_mut(index) {
+                    *slot = 100.0 * minus / tr;
+                }
             }
         }
     }
-    let tr_s = smma_values(&tr, period);
-    let plus_s = smma_values(&plus_dm, period);
-    let minus_s = smma_values(&minus_dm, period);
-    let mut plus_di = vec![0.0; bars.len()];
-    let mut minus_di = vec![0.0; bars.len()];
+    let plus_di = ema_values(&plus_ratio, period);
+    let minus_di = ema_values(&minus_ratio, period);
     let mut dx = vec![0.0; bars.len()];
     for index in 0..bars.len() {
-        let tr_value = tr_s.get(index).copied().unwrap_or(0.0);
-        if tr_value > 0.0 {
-            let p = 100.0 * plus_s.get(index).copied().unwrap_or(0.0) / tr_value;
-            let m = 100.0 * minus_s.get(index).copied().unwrap_or(0.0) / tr_value;
-            if let Some(slot) = plus_di.get_mut(index) {
-                *slot = p;
-            }
-            if let Some(slot) = minus_di.get_mut(index) {
-                *slot = m;
-            }
-            if p + m > 0.0
-                && let Some(slot) = dx.get_mut(index)
-            {
-                *slot = 100.0 * (p - m).abs() / (p + m);
-            }
+        let p = plus_di.get(index).copied().unwrap_or(0.0);
+        let m = minus_di.get(index).copied().unwrap_or(0.0);
+        if p + m > 0.0
+            && let Some(slot) = dx.get_mut(index)
+        {
+            *slot = 100.0 * (p - m).abs() / (p + m);
         }
     }
-    let adx = smma_values(&dx, period);
+    let adx = ema_values(&dx, period);
     (adx, plus_di, minus_di)
 }
 
 fn sar_values(bars: &[Bar], step: f64, maximum: f64) -> Vec<f64> {
     let mut out = vec![0.0; bars.len()];
-    if bars.is_empty() {
+    let Some(first) = bars.first().copied() else {
         return out;
-    }
+    };
     let step = if step > 0.0 { step } else { 0.02 };
     let maximum = if maximum > step { maximum } else { 0.2 };
-    let mut bullish = bars.len() >= 2
-        && bars
-            .get(1)
-            .zip(bars.first())
-            .is_some_and(|(a, b)| a.close >= b.close);
+    let mut bullish = bars
+        .get(1)
+        .is_some_and(|second| second.close >= first.close);
     let mut af = step;
-    let mut ep = bars.first().map_or(0.0, |bar| bar.close);
-    let mut sar = ep;
-    for index in 0..bars.len() {
-        let Some(bar) = bars.get(index) else { continue };
-        if index == 0 {
-            sar = if bullish { bar.low } else { bar.high };
-        } else {
-            sar = sar + af * (ep - sar);
-            if bullish {
-                sar = sar.min(bar.low);
-                if bar.low < sar {
-                    bullish = false;
-                    sar = ep;
-                    ep = bar.low;
-                    af = step;
-                } else if bar.high > ep {
-                    ep = bar.high;
-                    af = (af + step).min(maximum);
-                }
-            } else {
-                sar = sar.max(bar.high);
-                if bar.high > sar {
-                    bullish = true;
-                    sar = ep;
-                    ep = bar.high;
-                    af = step;
-                } else if bar.low < ep {
-                    ep = bar.low;
-                    af = (af + step).min(maximum);
-                }
+    let mut ep = if bullish { first.high } else { first.low };
+    let mut sar = if bullish { first.low } else { first.high };
+    if let Some(slot) = out.first_mut() {
+        *slot = sar;
+    }
+    for index in 1..bars.len() {
+        let Some(bar) = bars.get(index) else {
+            continue;
+        };
+        sar += af * (ep - sar);
+        if bullish {
+            if bar.low < sar {
+                bullish = false;
+                sar = ep;
+                ep = bar.low;
+                af = step;
+            } else if bar.high > ep {
+                ep = bar.high;
+                af = (af + step).min(maximum);
             }
+        } else if bar.high > sar {
+            bullish = true;
+            sar = ep;
+            ep = bar.high;
+            af = step;
+        } else if bar.low < ep {
+            ep = bar.low;
+            af = (af + step).min(maximum);
         }
         if let Some(slot) = out.get_mut(index) {
             *slot = sar;
@@ -3027,4 +3082,52 @@ fn select_handle_values(
             .collect();
     }
     select_values(values, start_value, count)
+}
+
+struct ScopedHost<'a> {
+    inner: &'a dyn Host,
+    symbol: String,
+    period: i32,
+}
+
+impl Host for ScopedHost<'_> {
+    fn now_ms(&self) -> i64 {
+        self.inner.now_ms()
+    }
+    fn tick_ms(&self) -> i64 {
+        self.inner.tick_ms()
+    }
+    fn microsecond_count(&self) -> u64 {
+        self.inner.microsecond_count()
+    }
+    fn is_stopped(&self) -> bool {
+        self.inner.is_stopped()
+    }
+    fn symbol(&self) -> &str {
+        &self.symbol
+    }
+    fn period(&self) -> i32 {
+        self.period
+    }
+    fn digits(&self) -> i32 {
+        self.inner.digits()
+    }
+    fn point(&self) -> f64 {
+        self.inner.point()
+    }
+    fn bars(&self, symbol: &str, period: i32) -> Option<&[Bar]> {
+        self.inner.bars(symbol, period)
+    }
+    fn symbol_info_double(&self, symbol: &str, property: i32) -> Option<f64> {
+        self.inner.symbol_info_double(symbol, property)
+    }
+    fn symbol_info_integer(&self, symbol: &str, property: i32) -> Option<i64> {
+        self.inner.symbol_info_integer(symbol, property)
+    }
+    fn symbol_info_string(&self, symbol: &str, property: i32) -> Option<String> {
+        self.inner.symbol_info_string(symbol, property)
+    }
+    fn custom_indicator_source(&self, name: &str) -> Option<&str> {
+        self.inner.custom_indicator_source(name)
+    }
 }

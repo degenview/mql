@@ -158,3 +158,11 @@ outputs are `oracle/measurements/indicator_sma_eurusd_h1.csv` (200 bars) and
 `oracle/measurements/indicator_sma_gbpusd_h4.csv` (150 bars; same probe with GBPUSD/H4). The
 Rust `tests/indicator.rs` runs the original MQL source through the engine and checks every
 computed bar after the 14-bar warm-up against MT5 (tolerance 1e-6).
+
+`oracle/scripts/DumpBuiltins.mq5` exports EURUSD H1 bars together with the buffer values of
+the built-in indicator handles (`iMA` SMA/EMA/SMMA/LWMA, `iRSI`, `iATR`, `iStdDev`, `iMomentum`,
+`iCCI`, `iBands`, `iMACD`, `iStochastic`, `iADX`, `iOBV`, `iVolumes`, `iSAR`) to
+`oracle/measurements/builtin_eurusd_h1.csv`. `oracle/indicators/BuiltinHandles.mq5` is the
+original test indicator that calls those handles and copies their buffers; `tests/indicator.rs`
+compares every pinned buffer against the fixture (with warm-up/history tolerances for recursive
+averages). `iSAR` remains an unpinned approximation.

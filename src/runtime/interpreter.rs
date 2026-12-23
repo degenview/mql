@@ -2505,6 +2505,26 @@ impl<'a> Interpreter<'a> {
             .collect()
     }
 
+    /// Sets a named global (used for `iCustom` input overrides after globals are initialised).
+    pub fn set_global_by_name(&mut self, name: &str, value: Value) -> bool {
+        if self.ensure_globals().is_err() {
+            return false;
+        }
+        for (index, global) in self.lowered.program.table.globals.iter().enumerate() {
+            if self.lowered.program.interner.resolve(global.name) == name {
+                let Ok(coerced) = coerce(value, &global.type_) else {
+                    return false;
+                };
+                if let Some(slot) = self.globals.get(index) {
+                    *slot.borrow_mut() = coerced;
+                    return true;
+                }
+                return false;
+            }
+        }
+        false
+    }
+
     /// Runs `OnInit`, returning its integer result (`0` = INIT_SUCCEEDED when absent).
     pub fn run_on_init(&mut self) -> Result<i64, Diagnostic> {
         self.ensure_globals()?;

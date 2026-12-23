@@ -65,10 +65,12 @@ and its reason, is in [docs/design.md](docs/design.md):
   indicator handles (`iMA`, `iRSI`, `iATR`, `iMACD`, `iBands`, `iStochastic`, `iADX`, `iCCI`,
   `iStdDev`, `iMomentum`, `iOBV`, `iVolumes`, `iSAR`, `CopyBuffer`, `BarsCalculated`,
   `IndicatorRelease`), plus `OnTimer`/`OnChartEvent` dispatch (`OnTimer`, `OnChartEvent`,
-  `EventChartCustom` queue), date-range `CopyBuffer`, and buffer resize protection. The original
-  `SmaSample` indicator matches MetaTrader 5 buffers on exported EURUSD H1 and GBPUSD H4 fixtures
-  (`oracle/measurements/indicator_sma_*.csv`, `tests/indicator.rs`); `iCustom` and oracle-pinning
-  the built-in handle formulas remain pending (`docs/known-differences.md`).
+  `EventChartCustom` queue), date-range `CopyBuffer`, buffer resize protection and nested
+  `iCustom` execution from host-supplied MQL source. The original `SmaSample` indicator matches
+  MetaTrader 5 buffers on exported EURUSD H1 and GBPUSD H4 fixtures
+  (`oracle/measurements/indicator_sma_*.csv`), and the built-in indicator handles are pinned to
+  an exported MT5 EURUSD H1 fixture (`oracle/measurements/builtin_eurusd_h1.csv`) in
+  `tests/indicator.rs`; `CopySeries` and an exact oracle match for `iSAR` remain documented gaps.
 - **Stage 5 (planned):** chart objects mapped to DegenView drawings and app integration.
 - **Stage 8 (separate effort):** Expert Advisors and MQL4.
 
