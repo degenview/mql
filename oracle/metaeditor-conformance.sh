@@ -32,11 +32,14 @@ STAMP="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
 "${SSH[@]}" "powershell -NoProfile -Command \"Set-Content -Path '${VM_LOCK}' -Value 'mql-conformance | MetaEditor run | ${STAMP}'\"" >/dev/null
 
 REMOTE_ROOT="${VM_WIN}\\conformance"
-"${SSH[@]}" "mkdir \"${REMOTE_ROOT}\\valid\" \"${REMOTE_ROOT}\\invalid\" \"${REMOTE_ROOT}\\logs\" 2>nul & del /q \"${REMOTE_ROOT}\\valid\\*.mq5\" 2>nul & del /q \"${REMOTE_ROOT}\\invalid\\*.mq5\" 2>nul & del /q \"${REMOTE_ROOT}\\logs\\*.log\" 2>nul & echo ok" >/dev/null
+"${SSH[@]}" "mkdir \"${REMOTE_ROOT}\\valid\" \"${REMOTE_ROOT}\\invalid\" \"${REMOTE_ROOT}\\semantic_valid\" \"${REMOTE_ROOT}\\semantic_invalid\" \"${REMOTE_ROOT}\\logs\" 2>nul & del /q \"${REMOTE_ROOT}\\valid\\*.mq5\" 2>nul & del /q \"${REMOTE_ROOT}\\invalid\\*.mq5\" 2>nul & del /q \"${REMOTE_ROOT}\\semantic_valid\\*.mq5\" 2>nul & del /q \"${REMOTE_ROOT}\\semantic_invalid\\*.mq5\" 2>nul & del /q \"${REMOTE_ROOT}\\logs\\*.log\" 2>nul & echo ok" >/dev/null
 
 "${SCP[@]}" oracle/metaeditor-conformance.ps1 "${VM_HOST}:${VM_DIR}/metaeditor-conformance.ps1" >/dev/null
-"${SCP[@]}" conformance/valid/*.mq5 "${VM_HOST}:${VM_DIR}/conformance/valid/" >/dev/null
-"${SCP[@]}" conformance/invalid/*.mq5 "${VM_HOST}:${VM_DIR}/conformance/invalid/" >/dev/null
+for dir in valid invalid semantic_valid semantic_invalid; do
+    if [ -d "conformance/$dir" ]; then
+        "${SCP[@]}" conformance/"$dir"/*.mq5 "${VM_HOST}:${VM_DIR}/conformance/$dir/" >/dev/null
+    fi
+done
 
 echo "Compiling conformance corpus on ${VM_HOST}..."
 "${SSH[@]}" "powershell -NoProfile -ExecutionPolicy Bypass -File \"${VM_WIN}\\metaeditor-conformance.ps1\" -Root \"${REMOTE_ROOT}\"" 2>&1 | tail -5

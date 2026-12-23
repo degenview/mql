@@ -38,6 +38,18 @@ fn exercise(source: &str) {
     assert!(second.diagnostics.len() < 2_000);
     let _ = pretty_print(&second.tree, &second.interner);
     let _ = result.symbol_catalog();
+
+    let checked = result.check();
+    assert!(
+        checked.diagnostics.len() < 1_000,
+        "too many check diagnostics"
+    );
+    for diagnostic in &checked.diagnostics {
+        let _ = diagnostic.render(&result.source_map);
+    }
+    let checked_printed = second.check();
+    assert!(checked_printed.diagnostics.len() < 1_000);
+    let _ = checked.program.info.expr_types.len();
 }
 
 fn corpus_valid_sources() -> Vec<&'static str> {

@@ -36,4 +36,4 @@ C:\dv\mql\conformance\valid\script_preprocessor.mq5 : information: compiling C:\
  : information: generating code 95%
  : information: generating code 100%
  : information: code generated
-Result: 0 errors, 0 warnings, 2084 ms elapsed, cpu='X64 Regular'
+Result: 0 errors, 0 warnings, 2109 ms elapsed, cpu='X64 Regular'

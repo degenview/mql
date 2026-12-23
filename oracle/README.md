@@ -4,12 +4,17 @@ Original MQL5 helper scripts and harnesses that run on the Windows VM with MetaT
 MetaEditor and measure the behaviour this crate must reproduce. All code here is original;
 never copy MetaQuotes examples, documentation or `.mqh` sources into this repository.
 
-## MetaEditor compile conformance (stage 1)
+## MetaEditor compile conformance (stages 1–2)
 
-`metaeditor-conformance.sh` copies `conformance/valid` and `conformance/invalid` to the VM
+`metaeditor-conformance.sh` copies `conformance/valid`, `conformance/invalid`,
+`conformance/semantic_valid` and `conformance/semantic_invalid` to the VM
 (`C:\dv\mql\conformance`), runs `MetaEditor64.exe /compile` on each file, fetches the logs and
-writes `conformance/metaeditor.json` plus UTF-8 log copies under `conformance/logs/`. The Rust
-test `metaeditor_agrees_with_parser_accept_reject` checks our parser against it.
+writes `conformance/metaeditor.json` plus UTF-8 log copies under `conformance/logs/`. The corpus
+currently has 48 original scripts: 9 valid syntax, 14 invalid syntax, 6 semantic-valid (including
+diagnostics/warnings cases) and 19 semantic-invalid. Rust tests check parser accept/reject on the
+syntax folders, checker accept/reject on the semantic folders, first-error line agreement for
+semantic errors, and warning-line agreement on semantic-valid scripts. Diagnostic column
+differences and the syntax warnings not yet emitted are listed in `docs/known-differences.md`.
 
 Usage (from the repository root):
 

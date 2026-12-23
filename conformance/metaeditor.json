@@ -361,6 +361,489 @@
       ]
     },
     {
+      "path": "semantic_invalid/access_private.mq5",
+      "accept": false,
+      "errors": 1,
+      "warnings": 0,
+      "diagnostics": [
+        {
+          "line": 11,
+          "column": 12,
+          "severity": "error",
+          "code": 211,
+          "message": "cannot access to private member 'hidden' declared in class 'Secret'"
+        }
+      ]
+    },
+    {
+      "path": "semantic_invalid/assignment_to_const.mq5",
+      "accept": false,
+      "errors": 1,
+      "warnings": 0,
+      "diagnostics": [
+        {
+          "line": 4,
+          "column": 4,
+          "severity": "error",
+          "code": 189,
+          "message": "'Limit' - constant cannot be modified"
+        }
+      ]
+    },
+    {
+      "path": "semantic_invalid/break_outside.mq5",
+      "accept": false,
+      "errors": 1,
+      "warnings": 0,
+      "diagnostics": [
+        {
+          "line": 4,
+          "column": 4,
+          "severity": "error",
+          "code": 153,
+          "message": "'break' must be used within some loop or switch statement"
+        }
+      ]
+    },
+    {
+      "path": "semantic_invalid/const_not_initialized.mq5",
+      "accept": false,
+      "errors": 1,
+      "warnings": 0,
+      "diagnostics": [
+        {
+          "line": 3,
+          "column": 14,
+          "severity": "error",
+          "code": 389,
+          "message": "'Value' - 'const' variable must be initialized"
+        }
+      ]
+    },
+    {
+      "path": "semantic_invalid/constant_division_by_zero.mq5",
+      "accept": false,
+      "errors": 1,
+      "warnings": 0,
+      "diagnostics": [
+        {
+          "line": 3,
+          "column": 17,
+          "severity": "error",
+          "code": 198,
+          "message": "division by zero in the constant expression"
+        }
+      ]
+    },
+    {
+      "path": "semantic_invalid/delete_non_object.mq5",
+      "accept": false,
+      "errors": 1,
+      "warnings": 0,
+      "diagnostics": [
+        {
+          "line": 4,
+          "column": 11,
+          "severity": "error",
+          "code": 237,
+          "message": "'x' - object pointer expected"
+        }
+      ]
+    },
+    {
+      "path": "semantic_invalid/duplicate_local.mq5",
+      "accept": false,
+      "errors": 1,
+      "warnings": 0,
+      "diagnostics": [
+        {
+          "line": 4,
+          "column": 8,
+          "severity": "error",
+          "code": 125,
+          "message": "variable already defined"
+        }
+      ]
+    },
+    {
+      "path": "semantic_invalid/invalid_array_size.mq5",
+      "accept": false,
+      "errors": 1,
+      "warnings": 0,
+      "diagnostics": [
+        {
+          "line": 3,
+          "column": 14,
+          "severity": "error",
+          "code": 203,
+          "message": "invalid index value"
+        }
+      ]
+    },
+    {
+      "path": "semantic_invalid/member_not_found.mq5",
+      "accept": false,
+      "errors": 1,
+      "warnings": 0,
+      "diagnostics": [
+        {
+          "line": 9,
+          "column": 12,
+          "severity": "error",
+          "code": 256,
+          "message": "undeclared identifier 'missing'"
+        }
+      ]
+    },
+    {
+      "path": "semantic_invalid/no_overload.mq5",
+      "accept": false,
+      "errors": 1,
+      "warnings": 0,
+      "diagnostics": [
+        {
+          "line": 5,
+          "column": 12,
+          "severity": "error",
+          "code": 182,
+          "message": "ambiguous call to overloaded function"
+        }
+      ]
+    },
+    {
+      "path": "semantic_invalid/not_an_array.mq5",
+      "accept": false,
+      "errors": 1,
+      "warnings": 0,
+      "diagnostics": [
+        {
+          "line": 4,
+          "column": 13,
+          "severity": "error",
+          "code": 241,
+          "message": "'[' - array required"
+        }
+      ]
+    },
+    {
+      "path": "semantic_invalid/reserved_type_name.mq5",
+      "accept": false,
+      "errors": 9,
+      "warnings": 0,
+      "diagnostics": [
+        {
+          "line": 1,
+          "column": 8,
+          "severity": "error",
+          "code": 282,
+          "message": "idenfitier 'Point' already used"
+        },
+        {
+          "line": 8,
+          "column": 10,
+          "severity": "error",
+          "code": 132,
+          "message": "open parenthesis expected"
+        },
+        {
+          "line": 8,
+          "column": 10,
+          "severity": "error",
+          "code": 256,
+          "message": "undeclared identifier 'p'"
+        },
+        {
+          "line": 8,
+          "column": 10,
+          "severity": "error",
+          "code": 152,
+          "message": "'p' - some operator expected"
+        },
+        {
+          "line": 9,
+          "column": 4,
+          "severity": "error",
+          "code": 256,
+          "message": "undeclared identifier 'p'"
+        },
+        {
+          "line": 10,
+          "column": 10,
+          "severity": "error",
+          "code": 256,
+          "message": "undeclared identifier 'p'"
+        },
+        {
+          "line": 10,
+          "column": 18,
+          "severity": "error",
+          "code": 149,
+          "message": "';' - unexpected token"
+        },
+        {
+          "line": 10,
+          "column": 18,
+          "severity": "error",
+          "code": 149,
+          "message": "';' - unexpected token"
+        },
+        {
+          "line": 0,
+          "column": 0,
+          "severity": "error",
+          "code": 161,
+          "message": "unexpected end of program"
+        }
+      ]
+    },
+    {
+      "path": "semantic_invalid/return_type_mismatch.mq5",
+      "accept": false,
+      "errors": 1,
+      "warnings": 0,
+      "diagnostics": [
+        {
+          "line": 4,
+          "column": 11,
+          "severity": "error",
+          "code": 120,
+          "message": "'values' - invalid array access"
+        }
+      ]
+    },
+    {
+      "path": "semantic_invalid/string_multiply.mq5",
+      "accept": false,
+      "errors": 1,
+      "warnings": 2,
+      "diagnostics": [
+        {
+          "line": 4,
+          "column": 17,
+          "severity": "error",
+          "code": 150,
+          "message": "'*' - illegal operation use"
+        },
+        {
+          "line": 4,
+          "column": 19,
+          "severity": "warning",
+          "code": 94,
+          "message": "implicit conversion from 'int' to 'string'"
+        },
+        {
+          "line": 4,
+          "column": 17,
+          "severity": "warning",
+          "code": 93,
+          "message": "implicit conversion from 'string' to 'int'"
+        }
+      ]
+    },
+    {
+      "path": "semantic_invalid/undeclared_identifier.mq5",
+      "accept": false,
+      "errors": 1,
+      "warnings": 0,
+      "diagnostics": [
+        {
+          "line": 3,
+          "column": 12,
+          "severity": "error",
+          "code": 256,
+          "message": "undeclared identifier 'missing_value'"
+        }
+      ]
+    },
+    {
+      "path": "semantic_invalid/undeclared_type.mq5",
+      "accept": false,
+      "errors": 6,
+      "warnings": 0,
+      "diagnostics": [
+        {
+          "line": 1,
+          "column": 1,
+          "severity": "error",
+          "code": 149,
+          "message": "'MissingType' - unexpected token, probably type is missing?"
+        },
+        {
+          "line": 1,
+          "column": 13,
+          "severity": "error",
+          "code": 154,
+          "message": "'g_value' - semicolon expected"
+        },
+        {
+          "line": 4,
+          "column": 4,
+          "severity": "error",
+          "code": 256,
+          "message": "undeclared identifier 'MissingType'"
+        },
+        {
+          "line": 4,
+          "column": 16,
+          "severity": "error",
+          "code": 256,
+          "message": "undeclared identifier 'local_value'"
+        },
+        {
+          "line": 4,
+          "column": 16,
+          "severity": "error",
+          "code": 152,
+          "message": "'local_value' - some operator expected"
+        },
+        {
+          "line": 5,
+          "column": 10,
+          "severity": "error",
+          "code": 256,
+          "message": "undeclared identifier 'g_value'"
+        }
+      ]
+    },
+    {
+      "path": "semantic_invalid/void_returns_value.mq5",
+      "accept": false,
+      "errors": 1,
+      "warnings": 0,
+      "diagnostics": [
+        {
+          "line": 3,
+          "column": 4,
+          "severity": "error",
+          "code": 167,
+          "message": "'void' function returns a value"
+        }
+      ]
+    },
+    {
+      "path": "semantic_invalid/wrong_argument_count.mq5",
+      "accept": false,
+      "errors": 1,
+      "warnings": 0,
+      "diagnostics": [
+        {
+          "line": 7,
+          "column": 12,
+          "severity": "error",
+          "code": 199,
+          "message": "wrong parameters count, 0 passed, but 1 requires"
+        }
+      ]
+    },
+    {
+      "path": "semantic_invalid/wrong_argument_type.mq5",
+      "accept": false,
+      "errors": 1,
+      "warnings": 0,
+      "diagnostics": [
+        {
+          "line": 13,
+          "column": 19,
+          "severity": "error",
+          "code": 246,
+          "message": "cannot convert parameter 'Sample' to 'int'"
+        }
+      ]
+    },
+    {
+      "path": "semantic_valid/class_template.mq5",
+      "accept": true,
+      "errors": 0,
+      "warnings": 0,
+      "diagnostics": []
+    },
+    {
+      "path": "semantic_valid/const_folding.mq5",
+      "accept": true,
+      "errors": 0,
+      "warnings": 0,
+      "diagnostics": []
+    },
+    {
+      "path": "semantic_valid/implicit_conversions.mq5",
+      "accept": true,
+      "errors": 0,
+      "warnings": 3,
+      "diagnostics": [
+        {
+          "line": 6,
+          "column": 18,
+          "severity": "warning",
+          "code": 93,
+          "message": "implicit conversion from 'string' to 'int'"
+        },
+        {
+          "line": 7,
+          "column": 18,
+          "severity": "warning",
+          "code": 94,
+          "message": "implicit conversion from 'int' to 'string'"
+        },
+        {
+          "line": 8,
+          "column": 20,
+          "severity": "warning",
+          "code": 93,
+          "message": "implicit conversion from 'string' to 'double'"
+        }
+      ]
+    },
+    {
+      "path": "semantic_valid/overloads_templates.mq5",
+      "accept": true,
+      "errors": 0,
+      "warnings": 0,
+      "diagnostics": []
+    },
+    {
+      "path": "semantic_valid/shadowing_warnings.mq5",
+      "accept": true,
+      "errors": 0,
+      "warnings": 4,
+      "diagnostics": [
+        {
+          "line": 13,
+          "column": 8,
+          "severity": "warning",
+          "code": 62,
+          "message": "declaration of 'GlobalValue' hides global variable"
+        },
+        {
+          "line": 15,
+          "column": 11,
+          "severity": "warning",
+          "code": 62,
+          "message": "declaration of 'GlobalValue' hides global variable"
+        },
+        {
+          "line": 6,
+          "column": 17,
+          "severity": "warning",
+          "code": 62,
+          "message": "declaration of 'GlobalValue' hides global variable"
+        },
+        {
+          "line": 29,
+          "column": 8,
+          "severity": "warning",
+          "code": 64,
+          "message": "declaration of '_Digits' hides predefined variable"
+        }
+      ]
+    },
+    {
+      "path": "semantic_valid/structs_arrays.mq5",
+      "accept": true,
+      "errors": 0,
+      "warnings": 0,
+      "diagnostics": []
+    },
+    {
       "path": "valid/hex_incomplete_warning.mq5",
       "accept": true,
       "errors": 0,

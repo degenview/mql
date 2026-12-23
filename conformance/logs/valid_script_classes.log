@@ -36,4 +36,4 @@ C:\dv\mql\conformance\valid\script_classes.mq5 : information: compiling C:\dv\mq
  : information: generating code 95%
  : information: generating code 100%
  : information: code generated
-Result: 0 errors, 0 warnings, 1969 ms elapsed, cpu='X64 Regular'
+Result: 0 errors, 0 warnings, 2583 ms elapsed, cpu='X64 Regular'
