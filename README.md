@@ -71,7 +71,14 @@ and its reason, is in [docs/design.md](docs/design.md):
   (`oracle/measurements/indicator_sma_*.csv`), and the built-in indicator handles are pinned to
   an exported MT5 EURUSD H1 fixture (`oracle/measurements/builtin_eurusd_h1.csv`) in
   `tests/indicator.rs`; `CopySeries` and an exact oracle match for `iSAR` remain documented gaps.
-- **Stage 5 (planned):** chart objects mapped to DegenView drawings and app integration.
+- **Stage 5 (crate core in progress, app integration pending):** neutral chart-object state
+  (`ObjectCreate`, `ObjectDelete`, `ObjectFind`, `ObjectName`, `ObjectsTotal`,
+  `ObjectsDeleteAll`, `ObjectMove`, `ObjectSet/GetInteger/Double/String`,
+  `ObjectGetTimeByValue`/`ObjectGetValueByTime`), chart properties and redraws
+  (`ChartID`, `ChartRedraw`, `ChartWindowFind`, `ChartGet/SetInteger/Double/String`), exposed
+  through `Interpreter::chart_objects()`/`chart_state()` and chart output events; unmapped
+  object types/properties emit named `MQL7xxx` warning outputs with a neutral fallback. Mapping
+  to DegenView drawings, app-side UI/MCP integration and paired screenshots are still pending.
 - **Stage 8 (separate effort):** Expert Advisors and MQL4.
 
 Sandbox refusals (`#import`, file I/O, network, resources, blocking/system calls, trading in

@@ -31,6 +31,11 @@ pub trait Host {
         false
     }
 
+    /// Current chart identifier (`ChartID`).
+    fn chart_id(&self) -> i64 {
+        0
+    }
+
     /// Current chart symbol name (`_Symbol` / `Symbol()`).
     fn symbol(&self) -> &str {
         ""

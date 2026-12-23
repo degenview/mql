@@ -682,6 +682,20 @@ an exported MT5 EURUSD H1 fixture (`oracle/measurements/builtin_eurusd_h1.csv`) 
 measured; `iSAR` uses the standard parabolic algorithm but was not numerically pinned to MT5 in
 the fixture (documented in `known-differences.md`).
 
+**Stage 5 crate core (in progress, 2026-12-23).** `runtime::chart` holds neutral
+`ChartObject` records (name, chart id, subwindow, object type, anchor points, integer/double/
+string property maps) and `ChartState` (chart property maps and redraw counter). Builtins
+implement the object lifecycle/property functions (`ObjectCreate` preserves up to all supplied
+anchor pairs, `ObjectMove` updates/extends points, `ObjectsDeleteAll` filters by chart id,
+prefix and optional type, property get returns `0`/`0.0`/`""` when unset) and
+`ChartGet/SetInteger/Double/String`, `ChartID`, `ChartWindowFind`, `ChartRedraw`. `RuntimeOutput`
+adds `ChartRedraw`, `ChartObjectChanged`, `ChartObjectDeleted`; the application reads
+`Interpreter::chart_objects()`/`chart_state()`. `tests/chart_objects.rs` covers lifecycle,
+duplicate/invalid names, property modifiers, interpolation (`ObjectGetTimeByValue`/
+`ObjectGetValueByTime`), deletion prefixes, chart properties and `MQL7xxx` warning outputs for
+unmapped object types/properties (stored in the neutral fallback maps). Mapping objects to DegenView
+drawings, UI/MCP integration and paired screenshots remain Stage 5 work in the application repo.
+
 ## 13. Builtin glossary by stage
 
 Only names in this glossary plus whatever later corpus work adds are accepted; any other MQL5
