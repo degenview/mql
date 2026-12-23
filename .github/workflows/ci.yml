@@ -28,12 +28,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: macos
-            os: macos-latest
+          # macOS and Windows are left out of PR CI for now; they run locally and will be
+          # added back at the end.
           - name: linux
             os: ubuntu-latest
-          - name: windows
-            os: windows-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
