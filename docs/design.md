@@ -692,7 +692,8 @@ prefix and optional type, property get returns `0`/`0.0`/`""` when unset) and
 adds `ChartRedraw`, `ChartObjectChanged`, `ChartObjectDeleted`; the application reads
 `Interpreter::chart_objects()`/`chart_state()`. `tests/chart_objects.rs` covers lifecycle,
 duplicate/invalid names, property modifiers, interpolation (`ObjectGetTimeByValue`/
-`ObjectGetValueByTime`), deletion prefixes and chart properties. Mapping objects to DegenView
+`ObjectGetValueByTime`), deletion prefixes, chart properties and `MQL7xxx` warning outputs for
+unmapped object types/properties (stored in the neutral fallback maps). Mapping objects to DegenView
 drawings, UI/MCP integration and paired screenshots remain Stage 5 work in the application repo.
 
 ## 13. Builtin glossary by stage

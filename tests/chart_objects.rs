@@ -1,5 +1,6 @@
 //! Stage 5 chart-object and chart-property neutral state tests.
 
+use degenview_mql::Diagnostic;
 use degenview_mql::runtime::{ChartObject, Host, RuntimeOutput};
 use degenview_mql::{Interpreter, Limits, ParseOptions, Value, lower, parse};
 
@@ -163,4 +164,45 @@ int Validate()
     assert_eq!(value, Value::Int(10));
     assert_eq!(objects.len(), 1);
     assert_eq!(objects[0].name, "Good");
+}
+
+#[test]
+fn unmapped_objects_and_properties_emit_named_warnings_with_fallback() {
+    let source = r#"
+void Build()
+{
+    ObjectCreate(123, "Mapped", OBJ_TREND, 0, 1000, 1.2, 2000, 1.3);
+    ObjectCreate(123, "Unmapped", OBJ_BUTTON, 0, 0, 1.0);
+    ObjectSetInteger(123, "Unmapped", 9999, 7);
+    int value = (int)ObjectGetInteger(123, "Unmapped", 9999);
+    ObjectSetInteger(123, "Unmapped", OBJPROP_WIDTH, 2);
+}
+"#;
+    let (_, outputs, objects, _) = run(source, "Build");
+    assert_eq!(objects.len(), 2);
+    assert_eq!(objects[1].name, "Unmapped");
+    assert_eq!(objects[1].object_type, 103);
+    assert_eq!(objects[1].integer_property(9999, 0), Some(7));
+    assert_eq!(objects[1].integer_property(2, 0), Some(2));
+    let warnings: Vec<&Diagnostic> = outputs
+        .iter()
+        .filter_map(|output| match output {
+            RuntimeOutput::Warning(diagnostic) => Some(diagnostic),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(warnings.len(), 3);
+    assert!(
+        warnings
+            .iter()
+            .all(|warning| warning.code.id().starts_with("MQL7"))
+    );
+    assert!(warnings[0].message.contains("OBJ_BUTTON"));
+    assert!(warnings[1].message.contains("OBJPROP_OTHER"));
+    assert!(warnings[2].message.contains("OBJPROP_OTHER"));
+    assert!(
+        outputs
+            .iter()
+            .any(|output| matches!(output, RuntimeOutput::Warning(_)))
+    );
 }

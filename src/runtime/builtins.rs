@@ -1,6 +1,9 @@
 //! Built-in functions implemented by the stage 3 runtime.
 
-use super::chart::ChartObject;
+use super::chart::{
+    ChartObject, object_property_name, object_property_supported, object_type_name,
+    object_type_supported,
+};
 use super::host::{Bar, Host};
 use super::indicator::{BufferBinding, IndicatorHandle};
 use super::interpreter::{CallArg, Interpreter, RuntimeOutput, runtime_error};
@@ -1799,6 +1802,17 @@ pub(crate) fn invoke(
         ObjectCreate => {
             let (chart_id, name, mut idx) = parse_chart_and_name(interp, args, span)?;
             let object_type = integer(args, idx, span)? as i32;
+            if !object_type_supported(object_type) {
+                push_chart_warning(
+                    interp,
+                    span,
+                    format!(
+                        "object type {} ({}) is not mapped to a DegenView drawing; stored as a neutral chart object",
+                        object_type_name(object_type),
+                        object_type
+                    ),
+                );
+            }
             idx += 1;
             let window = optional_integer(args, idx, 0, span)? as i32;
             idx += 1;
@@ -3494,6 +3508,17 @@ fn set_object_property(
 ) -> Result<bool, Diagnostic> {
     let (chart_id, name, idx) = parse_chart_and_name(interp, args, span)?;
     let property = integer(args, idx, span)? as i32;
+    if !object_property_supported(property) {
+        push_chart_warning(
+            interp,
+            span,
+            format!(
+                "object property {} ({}) is not mapped; stored in the neutral property map",
+                object_property_name(property),
+                property
+            ),
+        );
+    }
     let remaining = args.len().saturating_sub(idx + 1);
     let (modifier, value_index) = if remaining >= 2 {
         (integer(args, idx + 1, span)? as i32, idx + 2)
@@ -3522,13 +3547,24 @@ fn set_object_property(
 }
 
 fn get_object_property(
-    interp: &Interpreter<'_>,
+    interp: &mut Interpreter<'_>,
     args: &[CallArg],
     span: Span,
     kind: PropertyKind,
 ) -> Result<Value, Diagnostic> {
     let (chart_id, name, idx) = parse_chart_and_name(interp, args, span)?;
     let property = integer(args, idx, span)? as i32;
+    if !object_property_supported(property) {
+        push_chart_warning(
+            interp,
+            span,
+            format!(
+                "object property {} ({}) is not mapped; returning the neutral fallback value",
+                object_property_name(property),
+                property
+            ),
+        );
+    }
     let modifier = if args.len() > idx + 1 {
         integer(args, idx + 1, span)? as i32
     } else {
@@ -3592,4 +3628,9 @@ fn chart_property_head(
     let chart_id = normalize_chart_id(interp, integer(args, 0, span)?);
     let property = integer(args, 1, span)? as i32;
     Ok((chart_id, property))
+}
+
+fn push_chart_warning(interp: &mut Interpreter<'_>, span: Span, message: String) {
+    let diagnostic = Diagnostic::warning(Code::UnsupportedFeature, span, message);
+    interp.push_output(RuntimeOutput::Warning(diagnostic));
 }

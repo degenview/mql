@@ -76,8 +76,9 @@ and its reason, is in [docs/design.md](docs/design.md):
   `ObjectsDeleteAll`, `ObjectMove`, `ObjectSet/GetInteger/Double/String`,
   `ObjectGetTimeByValue`/`ObjectGetValueByTime`), chart properties and redraws
   (`ChartID`, `ChartRedraw`, `ChartWindowFind`, `ChartGet/SetInteger/Double/String`), exposed
-  through `Interpreter::chart_objects()`/`chart_state()` and chart output events. Mapping to
-  DegenView drawings, app-side UI/MCP integration and paired screenshots are still pending.
+  through `Interpreter::chart_objects()`/`chart_state()` and chart output events; unmapped
+  object types/properties emit named `MQL7xxx` warning outputs with a neutral fallback. Mapping
+  to DegenView drawings, app-side UI/MCP integration and paired screenshots are still pending.
 - **Stage 8 (separate effort):** Expert Advisors and MQL4.
 
 Sandbox refusals (`#import`, file I/O, network, resources, blocking/system calls, trading in

@@ -28,6 +28,7 @@ pub enum RuntimeOutput {
     ChartRedraw,
     ChartObjectChanged(String),
     ChartObjectDeleted(String),
+    Warning(Diagnostic),
 }
 
 #[derive(Clone, Debug)]
