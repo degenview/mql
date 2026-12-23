@@ -579,6 +579,84 @@ void OnChartEvent(const int id, const long &lparam, const double &dparam, const 
 }
 
 #[test]
+fn copy_series_and_rates_copy_selected_fields_in_rates_order() {
+    let source = r#"
+#property indicator_chart_window
+#property indicator_buffers 1
+#property indicator_plots 1
+double Out[];
+int OnInit() { SetIndexBuffer(0, Out, INDICATOR_DATA); return INIT_SUCCEEDED; }
+int OnCalculate(const int rates_total, const int prev_calculated, const datetime &time[], const double &open[], const double &high[], const double &low[], const double &close[], const long &tick_volume[], const long &volume[], const int &spread[])
+{
+    datetime times[];
+    double closes[];
+    long ticks[];
+    int spreads[];
+    long reals[];
+    int n = CopySeries(_Symbol, _Period, 0, 3,
+        COPY_RATES_CLOSE | COPY_RATES_TIME | COPY_RATES_VOLUME_TICK | COPY_RATES_VOLUME_REAL | COPY_RATES_SPREAD,
+        times, closes, ticks, spreads, reals);
+    Out[0] = n;
+    Out[1] = n > 0 ? closes[0] : -1.0;
+    Out[2] = n > 0 ? (double)times[0] : -1.0;
+    Out[3] = n > 0 ? (double)ticks[0] : -1.0;
+    Out[4] = n > 0 ? (double)reals[0] : -1.0;
+    Out[5] = n > 0 ? (double)spreads[0] : -1.0;
+    Out[6] = n > 0 ? closes[2] : -1.0;
+    Out[7] = n > 0 ? (double)times[2] : -1.0;
+    double rv[];
+    int rn = CopyRealVolume(_Symbol, _Period, 0, 1, rv);
+    Out[8] = rn;
+    Out[9] = rn > 0 ? rv[0] : -1.0;
+    Out[10] = (double)iRealVolume(_Symbol, _Period, 0);
+    Out[11] = (double)iVolume(_Symbol, _Period, 0);
+    MqlRates rates[];
+    int rn2 = CopyRates(_Symbol, _Period, 0, 1, rates);
+    Out[12] = rn2;
+    Out[13] = rn2 > 0 ? (double)rates[0].spread : -1.0;
+    Out[14] = rn2 > 0 ? (double)rates[0].real_volume : -1.0;
+    Out[15] = rn2 > 0 ? (double)rates[0].tick_volume : -1.0;
+    Out[16] = rn2 > 0 ? (double)rates[0].time : -1.0;
+    double missing[];
+    Out[17] = CopySeries("MISSING", _Period, 0, 3, COPY_RATES_CLOSE, missing);
+    return rates_total;
+}
+"#;
+    let parsed = parse(source, &ParseOptions::default());
+    assert!(
+        parsed.diagnostics.is_empty(),
+        "{}",
+        parsed.render_diagnostics()
+    );
+    let checked = parsed.check();
+    assert!(checked.is_ok(), "{:?}", checked.diagnostics);
+    let lowered = lower(checked.program);
+    let host = TestHost::new(make_bars(25));
+    let mut interp = Interpreter::new(lowered, &host, Limits::default());
+    assert_eq!(interp.run_on_init().unwrap(), 0);
+    let result = interp.run_on_calculate(0).unwrap();
+    let out = &result.buffers[0].values;
+    assert_eq!(out[0], 3.0);
+    assert_eq!(out[1], 23.0);
+    assert_eq!(out[2], 1_700_000_000.0 + 22.0 * 3600.0);
+    assert_eq!(out[3], 122.0);
+    assert_eq!(out[4], 222.0);
+    assert_eq!(out[5], 2.0);
+    assert_eq!(out[6], 25.0);
+    assert_eq!(out[7], 1_700_000_000.0 + 24.0 * 3600.0);
+    assert_eq!(out[8], 1.0);
+    assert_eq!(out[9], 224.0);
+    assert_eq!(out[10], 224.0);
+    assert_eq!(out[11], 124.0);
+    assert_eq!(out[12], 1.0);
+    assert_eq!(out[13], 2.0);
+    assert_eq!(out[14], 224.0);
+    assert_eq!(out[15], 124.0);
+    assert_eq!(out[16], 1_700_000_000.0 + 24.0 * 3600.0);
+    assert_eq!(out[17], -1.0);
+}
+
+#[test]
 fn icustom_runs_nested_indicator_from_host_source() {
     let csv = include_str!("../oracle/measurements/indicator_sma_eurusd_h1.csv");
     let mut lines = csv.lines();

@@ -356,6 +356,17 @@ pub const BUILTIN_CONSTANTS: &[&str] = &[
     "clrBlack",
     "clrYellow",
     "clrGray",
+    "SERIES_BARS_COUNT",
+    "COPY_RATES_OPEN",
+    "COPY_RATES_HIGH",
+    "COPY_RATES_LOW",
+    "COPY_RATES_CLOSE",
+    "COPY_RATES_TIME",
+    "COPY_RATES_VOLUME_TICK",
+    "COPY_RATES_VOLUME_REAL",
+    "COPY_RATES_SPREAD",
+    "COPY_RATES_OHLC",
+    "COPY_RATES_OHLCT",
 ];
 
 /// Names a parsed syntax tree declares, plus the static keyword/builtin lists.

@@ -73,7 +73,7 @@ and its reason, is in [docs/design.md](docs/design.md):
   (`oracle/measurements/indicator_sma_*.csv`), and the built-in indicator handles are pinned to
   an exported MT5 EURUSD H1 fixture (`oracle/measurements/builtin_eurusd_h1.csv`) in
   `tests/indicator.rs`; `iSAR` matches MT5 from its first reversal after warm-up, and
-  `CopySeries` remains a documented gap.
+  `CopySeries` copies the selected `MqlRates` fields in struct order.
 - **Stage 5 (done):** neutral chart-object state
   (`ObjectCreate`, `ObjectDelete`, `ObjectFind`, `ObjectName`, `ObjectsTotal`,
   `ObjectsDeleteAll`, `ObjectMove`, `ObjectSet/GetInteger/Double/String`,

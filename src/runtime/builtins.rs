@@ -45,6 +45,7 @@ pub(crate) fn ref_args(id: BuiltinId) -> &'static [usize] {
         BuiltinId::SetIndexBuffer => &[1],
         BuiltinId::SymbolInfoTick => &[1],
         BuiltinId::SeriesInfoInteger => &[3],
+        BuiltinId::CopySeries => &[5, 6, 7, 8, 9, 10, 11, 12],
         BuiltinId::CopyRates
         | BuiltinId::CopyTime
         | BuiltinId::CopyOpen
@@ -1168,6 +1169,102 @@ pub(crate) fn invoke(
                 Ok(Value::Int(value))
             }
         }
+        CopySeries => {
+            let symbol = string(args, 0, span)?;
+            let period = integer(args, 1, span)? as i32;
+            let start = integer(args, 2, span)?;
+            let count = integer(args, 3, span)?;
+            let mask = integer(args, 4, span)?;
+            if !(0..=0xFF).contains(&mask) {
+                return Err(invalid(
+                    span,
+                    "CopySeries rates_mask must be a combination of COPY_RATES_* flags",
+                ));
+            }
+            let field_count = mask.count_ones() as usize;
+            if field_count == 0 || args.len() != 5 + field_count {
+                return Err(invalid(
+                    span,
+                    "CopySeries needs one output array per flag in rates_mask",
+                ));
+            }
+            let Some(bars) = interp
+                .host_ref()
+                .bars(&symbol, period)
+                .map(|bars| bars.to_vec())
+            else {
+                return Ok(Value::Int(-1));
+            };
+            let selected = select_bars(&bars, &Value::Int(start), count);
+            let mut fields: Vec<(Vec<Value>, Value)> = Vec::with_capacity(field_count);
+            let mut push = |values: Vec<Value>, default: Value| fields.push((values, default));
+            // Array order follows the MqlRates fields, independent of the mask's bit order.
+            if mask & 16 != 0 {
+                push(
+                    selected
+                        .iter()
+                        .map(|bar| Value::Datetime(bar.time))
+                        .collect(),
+                    Value::Datetime(0),
+                );
+            }
+            if mask & 1 != 0 {
+                push(
+                    selected.iter().map(|bar| Value::Float(bar.open)).collect(),
+                    Value::Float(0.0),
+                );
+            }
+            if mask & 2 != 0 {
+                push(
+                    selected.iter().map(|bar| Value::Float(bar.high)).collect(),
+                    Value::Float(0.0),
+                );
+            }
+            if mask & 4 != 0 {
+                push(
+                    selected.iter().map(|bar| Value::Float(bar.low)).collect(),
+                    Value::Float(0.0),
+                );
+            }
+            if mask & 8 != 0 {
+                push(
+                    selected.iter().map(|bar| Value::Float(bar.close)).collect(),
+                    Value::Float(0.0),
+                );
+            }
+            if mask & 32 != 0 {
+                push(
+                    selected
+                        .iter()
+                        .map(|bar| Value::Int(bar.tick_volume))
+                        .collect(),
+                    Value::Int(0),
+                );
+            }
+            if mask & 128 != 0 {
+                push(
+                    selected
+                        .iter()
+                        .map(|bar| Value::Int(i64::from(bar.spread)))
+                        .collect(),
+                    Value::Int(0),
+                );
+            }
+            if mask & 64 != 0 {
+                push(
+                    selected
+                        .iter()
+                        .map(|bar| Value::Int(bar.real_volume))
+                        .collect(),
+                    Value::Int(0),
+                );
+            }
+            for (offset, (elements, default)) in fields.into_iter().enumerate() {
+                let target = value_mut(args, 5 + offset, span)?;
+                set_series_array(target, elements, default);
+            }
+            Ok(Value::Int(selected.len() as i64))
+        }
         CopyRates | CopyTime | CopyOpen | CopyHigh | CopyLow | CopyClose | CopyTickVolume
         | CopyRealVolume | CopySpread => {
             let symbol = string(args, 0, span)?;
@@ -1195,8 +1292,8 @@ pub(crate) fn invoke(
                             Value::Float(bar.low),
                             Value::Float(bar.close),
                             Value::Int(bar.tick_volume),
-                            Value::Int(bar.real_volume),
                             Value::Int(i64::from(bar.spread)),
+                            Value::Int(bar.real_volume),
                         ],
                     ),
                     CopyTime => Value::Datetime(bar.time),
@@ -1204,7 +1301,8 @@ pub(crate) fn invoke(
                     CopyHigh => Value::Float(bar.high),
                     CopyLow => Value::Float(bar.low),
                     CopyClose => Value::Float(bar.close),
-                    CopyTickVolume | CopyRealVolume => Value::Int(bar.tick_volume),
+                    CopyTickVolume => Value::Int(bar.tick_volume),
+                    CopyRealVolume => Value::Int(bar.real_volume),
                     CopySpread => Value::Int(i64::from(bar.spread)),
                     _ => Value::Float(0.0),
                 })
@@ -1240,7 +1338,8 @@ pub(crate) fn invoke(
                 IHigh => Value::Float(bar.high),
                 ILow => Value::Float(bar.low),
                 IClose => Value::Float(bar.close),
-                ITickVolume | IRealVolume | IVolume => Value::Int(bar.tick_volume),
+                ITickVolume | IVolume => Value::Int(bar.tick_volume),
+                IRealVolume => Value::Int(bar.real_volume),
                 ISpread => Value::Int(i64::from(bar.spread)),
                 _ => Value::Float(0.0),
             };
