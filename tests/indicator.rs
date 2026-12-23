@@ -269,3 +269,197 @@ int OnCalculate(const int rates_total, const int prev_calculated, const datetime
     assert_eq!(out[7], 1.0);
     assert_eq!(out[8], 100.0);
 }
+
+struct CsvHost {
+    symbol: String,
+    period: i32,
+    digits: i32,
+    point: f64,
+    bars: Vec<Bar>,
+    clock: FixedHost,
+}
+
+impl Host for CsvHost {
+    fn now_ms(&self) -> i64 {
+        self.clock.now_ms()
+    }
+    fn symbol(&self) -> &str {
+        &self.symbol
+    }
+    fn period(&self) -> i32 {
+        self.period
+    }
+    fn digits(&self) -> i32 {
+        self.digits
+    }
+    fn point(&self) -> f64 {
+        self.point
+    }
+    fn bars(&self, symbol: &str, period: i32) -> Option<&[Bar]> {
+        if symbol == self.symbol && period == self.period {
+            Some(&self.bars)
+        } else {
+            None
+        }
+    }
+}
+
+fn compare_sma_fixture(symbol: &str, period: i32, csv: &str, bar_count: usize) {
+    let mut lines = csv.lines();
+    let header = lines.next().unwrap_or("");
+    assert!(header.contains("values="));
+    let mut bars = Vec::new();
+    let mut expected = Vec::new();
+    for line in lines {
+        let fields: Vec<&str> = line.split(',').collect();
+        if fields.len() != 9 {
+            continue;
+        }
+        bars.push(Bar {
+            time: fields[0].parse().unwrap(),
+            open: fields[1].parse().unwrap(),
+            high: fields[2].parse().unwrap(),
+            low: fields[3].parse().unwrap(),
+            close: fields[4].parse().unwrap(),
+            tick_volume: fields[5].parse().unwrap(),
+            real_volume: fields[6].parse().unwrap(),
+            spread: fields[7].parse().unwrap(),
+        });
+        expected.push(fields[8].parse::<f64>().unwrap());
+    }
+    assert_eq!(bars.len(), bar_count);
+    let host = CsvHost {
+        symbol: symbol.to_owned(),
+        period,
+        digits: 5,
+        point: 0.00001,
+        bars,
+        clock: FixedHost::default(),
+    };
+    let parsed = parse(
+        include_str!("../oracle/indicators/SmaSample.mq5"),
+        &ParseOptions::default(),
+    );
+    assert!(
+        parsed.diagnostics.is_empty(),
+        "{}",
+        parsed.render_diagnostics()
+    );
+    let checked = parsed.check();
+    assert!(checked.is_ok(), "{:?}", checked.diagnostics);
+    let lowered = lower(checked.program);
+    let mut interp = Interpreter::new(lowered, &host, Limits::default());
+    assert_eq!(interp.run_on_init().unwrap(), 0);
+    let result = interp.run_on_calculate(0).unwrap();
+    assert_eq!(result.return_value, bar_count as i64);
+    assert_eq!(interp.indicator_metadata().short_name, "SMA(14)");
+    assert_eq!(interp.indicator_metadata().plots[0].draw_begin, 14);
+    let values = &result.buffers[0].values;
+    assert_eq!(values.len(), bar_count);
+    let mut compared = 0usize;
+    for (index, (got, want)) in values.iter().zip(expected.iter()).enumerate().skip(13) {
+        assert!(
+            (got - want).abs() < 1e-6,
+            "bar {index}: ours {got} mt5 {want}"
+        );
+        compared += 1;
+    }
+    assert_eq!(compared, bar_count - 13);
+}
+
+#[test]
+fn oracle_indicator_sma_eurusd_h1_matches_mt5_buffer() {
+    compare_sma_fixture(
+        "EURUSD",
+        16385,
+        include_str!("../oracle/measurements/indicator_sma_eurusd_h1.csv"),
+        200,
+    );
+}
+
+#[test]
+fn oracle_indicator_sma_gbpusd_h4_matches_mt5_buffer() {
+    compare_sma_fixture(
+        "GBPUSD",
+        16388,
+        include_str!("../oracle/measurements/indicator_sma_gbpusd_h4.csv"),
+        150,
+    );
+}
+
+#[test]
+fn events_and_buffer_resize_protection() {
+    let source = r#"
+#property indicator_chart_window
+#property indicator_buffers 1
+#property indicator_plots 1
+double Out[];
+int g_timer_ticks = 0;
+long g_event_id = 0;
+long g_event_lparam = 0;
+double g_event_dparam = 0.0;
+string g_event_sparam = "";
+int OnInit()
+{
+    SetIndexBuffer(0, Out, INDICATOR_DATA);
+    EventSetMillisecondTimer(250);
+    EventChartCustom(7, 3, 1.5, "payload");
+    return INIT_SUCCEEDED;
+}
+int OnCalculate(const int rates_total, const int prev_calculated, const datetime &time[], const double &open[], const double &high[], const double &low[], const double &close[], const long &tick_volume[], const long &volume[], const int &spread[])
+{
+    ResetLastError();
+    Out[0] = g_timer_ticks;
+    Out[1] = (double)g_event_id;
+    Out[2] = (double)g_event_lparam;
+    Out[3] = g_event_dparam;
+    Out[4] = (double)StringLen(g_event_sparam);
+    Out[5] = (double)ArrayResize(Out, 10);
+    Out[6] = (double)GetLastError();
+    return rates_total;
+}
+void OnTimer() { g_timer_ticks++; }
+void OnChartEvent(const int id, const long &lparam, const double &dparam, const string &sparam)
+{
+    g_event_id = id;
+    g_event_lparam = lparam;
+    g_event_dparam = dparam;
+    g_event_sparam = sparam;
+}
+"#;
+    let parsed = parse(source, &ParseOptions::default());
+    assert!(
+        parsed.diagnostics.is_empty(),
+        "{}",
+        parsed.render_diagnostics()
+    );
+    let checked = parsed.check();
+    assert!(checked.is_ok(), "{:?}", checked.diagnostics);
+    let lowered = lower(checked.program);
+    let host = TestHost::new(make_bars(50));
+    let mut interp = Interpreter::new(lowered, &host, Limits::default());
+    assert_eq!(interp.run_on_init().unwrap(), 0);
+    assert_eq!(interp.timer_interval_ms(), Some(250));
+    assert!(interp.timer_is_millisecond());
+    interp.run_on_timer().unwrap();
+    interp.run_on_timer().unwrap();
+    let event = interp
+        .take_chart_custom_event()
+        .expect("custom event queued");
+    assert_eq!(event.0, 1007);
+    assert_eq!(event.1, 3);
+    assert_eq!(event.2, 1.5);
+    assert_eq!(event.3, "payload");
+    interp
+        .run_on_chart_event(event.0, event.1, event.2, &event.3)
+        .unwrap();
+    let result = interp.run_on_calculate(0).unwrap();
+    let out = &result.buffers[0].values;
+    assert_eq!(out[0], 2.0);
+    assert_eq!(out[1], 1007.0);
+    assert_eq!(out[2], 3.0);
+    assert_eq!(out[3], 1.5);
+    assert_eq!(out[4], 7.0);
+    assert_eq!(out[5], -1.0);
+    assert_eq!(out[6], 4007.0);
+}

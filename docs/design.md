@@ -671,9 +671,12 @@ call and returns oldest-first buffer snapshots) and `run_on_deinit(reason)`; pre
 state. Stage 4 builtins in `runtime/builtins.rs` implement buffers/plots/indicator properties,
 series/copy/symbol access and initial built-in indicator handles with handle storage; the
 measured constants probe corrected the period, indicator/plot property, draw-type, init and
-mode constant values (see `oracle/README.md`). Still pending for Stage 4 exit: MT5 buffer-value
-comparison on own-original indicators, `iCustom`, `CopySeries`/date-based `CopyBuffer`,
-`OnTimer`/`OnChartEvent` dispatch and oracle-pinning the built-in indicator formulas.
+mode constant values (see `oracle/README.md`). `OnTimer`/`OnChartEvent` dispatch with the
+`EventChartCustom` event queue, date-based `CopyBuffer`, and buffer resize protection are
+implemented. The original `SmaSample` indicator matches MT5 buffers on 200 EURUSD H1 and 150
+GBPUSD H4 bars (`oracle/measurements/indicator_sma_*.csv`), checked in `tests/indicator.rs`.
+Still pending for Stage 4 exit: `iCustom` for arbitrary custom indicators, `CopySeries`,
+oracle-pinning the built-in indicator handle formulas across more symbols/timeframes.
 
 ## 13. Builtin glossary by stage
 

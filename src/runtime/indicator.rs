@@ -29,6 +29,7 @@ pub struct IndicatorState {
     pub timer_millisecond: bool,
     pub handles: HashMap<i64, IndicatorHandle>,
     pub next_handle: i64,
+    pub custom_events: Vec<(i64, i64, f64, String)>,
 }
 
 impl IndicatorState {
@@ -43,6 +44,7 @@ impl IndicatorState {
             timer_millisecond: false,
             handles: HashMap::new(),
             next_handle: 10,
+            custom_events: Vec::new(),
         }
     }
 

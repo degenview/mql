@@ -127,31 +127,34 @@ fn array_ref(args: &[CallArg], index: usize, span: Span) -> Result<&ArrayValue, 
 }
 
 fn set_array_value(target: &mut Value, elements: Vec<Value>) {
-    let (dynamic, as_series, default_element) = match target {
+    let (dynamic, as_series, is_buffer, default_element) = match target {
         Value::Array(array) => (
             array.dynamic,
             array.as_series,
+            array.is_buffer,
             (*array.default_element).clone(),
         ),
-        _ => (true, false, Value::String(String::new())),
+        _ => (true, false, false, Value::String(String::new())),
     };
     *target = Value::Array(ArrayValue {
         elements,
         as_series,
         dynamic,
+        is_buffer,
         default_element: Box::new(default_element),
     });
 }
 
 fn set_series_array(target: &mut Value, elements: Vec<Value>, default: Value) {
-    let (dynamic, as_series) = match target {
-        Value::Array(array) => (array.dynamic, array.as_series),
-        _ => (true, false),
+    let (dynamic, as_series, is_buffer) = match target {
+        Value::Array(array) => (array.dynamic, array.as_series, array.is_buffer),
+        _ => (true, false, false),
     };
     *target = Value::Array(ArrayValue {
         elements,
         as_series,
         dynamic,
+        is_buffer,
         default_element: Box::new(default),
     });
 }
@@ -614,7 +617,7 @@ pub(crate) fn invoke(
         ArrayResize => {
             let new_size = integer(args, 1, span)?;
             let array = array_mut(args, 0, span)?;
-            if !array.dynamic {
+            if !array.dynamic || array.is_buffer {
                 interp.set_last_error(4007);
                 return Ok(Value::Int(-1));
             }
@@ -866,6 +869,7 @@ pub(crate) fn invoke(
             }
             if let Some(Value::Array(array)) = args.get_mut(1).map(|arg| &mut arg.value) {
                 array.as_series = false;
+                array.is_buffer = true;
             }
             let kind = if args.len() > 2 {
                 integer(args, 2, span)?
@@ -1085,7 +1089,11 @@ pub(crate) fn invoke(
             let Some(buffer) = handle_data.buffers.get(buffer_number as usize) else {
                 return Ok(Value::Int(-1));
             };
-            let values = select_values(buffer, &start, count);
+            let bars = interp
+                .host
+                .bars(&handle_data.symbol, handle_data.period)
+                .map(|bars| bars.to_vec());
+            let values = select_handle_values(buffer, bars.as_deref(), &start, count);
             let copied = values.len() as i64;
             let elements: Vec<Value> = values.into_iter().map(Value::Float).collect();
             if args.len() > 4 {
@@ -1698,7 +1706,25 @@ pub(crate) fn invoke(
             interp.indicator.timer_ms = None;
             Ok(Value::Bool(true))
         }
-        EventChartCustom => Ok(Value::Bool(true)),
+        EventChartCustom => {
+            let id = integer(args, 0, span)?.clamp(0, 65_535);
+            let lparam = optional_integer(args, 1, 0, span)?;
+            let dparam = if args.len() > 2 {
+                number(args, 2, span)?
+            } else {
+                0.0
+            };
+            let sparam = if args.len() > 3 {
+                string(args, 3, span)?
+            } else {
+                String::new()
+            };
+            interp
+                .indicator
+                .custom_events
+                .push((1000 + id, lparam, dparam, sparam));
+            Ok(Value::Bool(true))
+        }
 
         // ------------------------------------------------------------------ common
         Print => {
@@ -2975,4 +3001,30 @@ fn select_values(values: &[f64], start_value: &Value, count: i64) -> Vec<f64> {
                 .collect()
         }
     }
+}
+
+fn select_handle_values(
+    values: &[f64],
+    bars: Option<&[Bar]>,
+    start_value: &Value,
+    count: i64,
+) -> Vec<f64> {
+    if let Value::Datetime(start_time) = start_value {
+        let Some(bars) = bars else {
+            return Vec::new();
+        };
+        if bars.len() != values.len() || count <= 0 {
+            return Vec::new();
+        }
+        let Some(index) = bars.iter().position(|bar| bar.time >= *start_time) else {
+            return Vec::new();
+        };
+        return values
+            .iter()
+            .skip(index)
+            .take(count as usize)
+            .copied()
+            .collect();
+    }
+    select_values(values, start_value, count)
 }

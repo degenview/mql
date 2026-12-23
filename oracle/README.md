@@ -148,3 +148,13 @@ property ids differ from a sequential guess, `DRAW_SECTION=4`/`DRAW_HISTOGRAM=2`
 are not sequential, `EMPTY_VALUE=DBL_MAX`, and `MODE_OPEN=0`, `MODE_LOW=1`, `MODE_HIGH=2`,
 `MODE_CLOSE=3`, `MODE_VOLUME=4`, `MODE_SPREAD=6`, `MODE_REAL_VOLUME=7`. Nonexistent constants
 (`SHRT_MIN`, `ERR_NO_ERROR`, `CHART_CHANGE`, `OBJ_POINT`, ...) were removed from the catalogue.
+
+### Indicator buffer fixture
+
+`oracle/indicators/SmaSample.mq5` is an original simple moving-average indicator used to measure
+real `OnCalculate` buffer data. `oracle/scripts/DumpIndicator.mq5` loads it via `iCustom`, copies
+bars and buffer values over the same positions, and writes `indicator_case.csv`; the measured
+outputs are `oracle/measurements/indicator_sma_eurusd_h1.csv` (200 bars) and
+`oracle/measurements/indicator_sma_gbpusd_h4.csv` (150 bars; same probe with GBPUSD/H4). The
+Rust `tests/indicator.rs` runs the original MQL source through the engine and checks every
+computed bar after the 14-bar warm-up against MT5 (tolerance 1e-6).

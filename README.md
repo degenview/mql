@@ -64,9 +64,11 @@ and its reason, is in [docs/design.md](docs/design.md):
   `iBarShift`, `iHighest/iLowest`, `Symbol*`, `Digits`, `Period`, `Point`), and initial built-in
   indicator handles (`iMA`, `iRSI`, `iATR`, `iMACD`, `iBands`, `iStochastic`, `iADX`, `iCCI`,
   `iStdDev`, `iMomentum`, `iOBV`, `iVolumes`, `iSAR`, `CopyBuffer`, `BarsCalculated`,
-  `IndicatorRelease`). The MT5 indicator-buffer comparison, `iCustom`, `OnTimer`/`OnChartEvent`
-  dispatch and remaining Stage 4 exit checks are still pending; formulas for built-in handles are
-  standard implementations not yet oracle-pinned (`docs/known-differences.md`).
+  `IndicatorRelease`), plus `OnTimer`/`OnChartEvent` dispatch (`OnTimer`, `OnChartEvent`,
+  `EventChartCustom` queue), date-range `CopyBuffer`, and buffer resize protection. The original
+  `SmaSample` indicator matches MetaTrader 5 buffers on exported EURUSD H1 and GBPUSD H4 fixtures
+  (`oracle/measurements/indicator_sma_*.csv`, `tests/indicator.rs`); `iCustom` and oracle-pinning
+  the built-in handle formulas remain pending (`docs/known-differences.md`).
 - **Stage 5 (planned):** chart objects mapped to DegenView drawings and app integration.
 - **Stage 8 (separate effort):** Expert Advisors and MQL4.
 

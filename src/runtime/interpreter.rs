@@ -2452,7 +2452,13 @@ impl<'a> Interpreter<'a> {
             .collect();
         for binding in bindings {
             let elements = vec![Value::Float(0.0); rates_total];
-            let array = Value::array_with_default(elements, true, Value::Float(0.0));
+            let array = Value::Array(super::value::ArrayValue {
+                elements,
+                as_series: false,
+                dynamic: true,
+                is_buffer: true,
+                default_element: Box::new(Value::Float(0.0)),
+            });
             self.write_lvalue(&binding.lvalue, array, Span::dummy())?;
         }
         Ok(())
@@ -2507,6 +2513,69 @@ impl<'a> Interpreter<'a> {
         };
         let value = self.invoke_user(function, Vec::new(), None, Span::dummy())?;
         Ok(value.as_i64().unwrap_or(0))
+    }
+
+    /// Runs `OnTimer` if the program defines it.
+    pub fn run_on_timer(&mut self) -> Result<(), Diagnostic> {
+        self.ensure_globals()?;
+        let Some(function) = self.lowered.indicator.on_timer else {
+            return Ok(());
+        };
+        let _ = self.invoke_user(function, Vec::new(), None, Span::dummy())?;
+        Ok(())
+    }
+
+    /// Runs `OnChartEvent(id, lparam, dparam, sparam)` if defined.
+    pub fn run_on_chart_event(
+        &mut self,
+        id: i64,
+        lparam: i64,
+        dparam: f64,
+        sparam: &str,
+    ) -> Result<(), Diagnostic> {
+        self.ensure_globals()?;
+        let Some(function) = self.lowered.indicator.on_chart_event else {
+            return Ok(());
+        };
+        let args = vec![
+            CallArg {
+                value: Value::Int(id),
+                lvalue: None,
+            },
+            CallArg {
+                value: Value::Int(lparam),
+                lvalue: None,
+            },
+            CallArg {
+                value: Value::Float(dparam),
+                lvalue: None,
+            },
+            CallArg {
+                value: Value::String(sparam.to_owned()),
+                lvalue: None,
+            },
+        ];
+        let _ = self.invoke_user(function, args, None, Span::dummy())?;
+        Ok(())
+    }
+
+    /// Pops the next queued `EventChartCustom` callback (id `CHARTEVENT_CUSTOM + custom_id`).
+    pub fn take_chart_custom_event(&mut self) -> Option<(i64, i64, f64, String)> {
+        if self.indicator.custom_events.is_empty() {
+            None
+        } else {
+            Some(self.indicator.custom_events.remove(0))
+        }
+    }
+
+    /// Configured timer interval in milliseconds (set by EventSetTimer/EventSetMillisecondTimer).
+    pub fn timer_interval_ms(&self) -> Option<i64> {
+        self.indicator.timer_ms
+    }
+
+    /// True when the current timer was created by EventSetMillisecondTimer.
+    pub fn timer_is_millisecond(&self) -> bool {
+        self.indicator.timer_millisecond
     }
 
     /// Runs `OnDeinit(reason)` after setting `_UninitReason`.
