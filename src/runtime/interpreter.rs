@@ -15,6 +15,7 @@ use crate::span::Span;
 use crate::syntax::ast::*;
 
 use super::builtins;
+use super::chart::ChartState;
 use super::host::{Bar, Host};
 use super::indicator::{BufferBinding, IndicatorBuffer, IndicatorResult, IndicatorState};
 use super::value::*;
@@ -24,6 +25,9 @@ pub enum RuntimeOutput {
     Print(String),
     Alert(String),
     Comment(String),
+    ChartRedraw,
+    ChartObjectChanged(String),
+    ChartObjectDeleted(String),
 }
 
 #[derive(Clone, Debug)]
@@ -59,6 +63,7 @@ pub struct Interpreter<'a> {
     pub(crate) rng: u64,
     globals_initialized: bool,
     pub(crate) indicator: IndicatorState,
+    pub(crate) chart: ChartState,
 }
 
 pub fn runtime_error(code: Code, span: Span, message: impl Into<String>) -> Diagnostic {
@@ -83,6 +88,7 @@ impl<'a> Interpreter<'a> {
             rng: 0x1234_5678_9ABC_DEF0,
             globals_initialized: false,
             indicator: IndicatorState::new(indicator_metadata),
+            chart: ChartState::default(),
         };
         for index in 0..count {
             let (ty, dims) = default_interp
@@ -116,6 +122,16 @@ impl<'a> Interpreter<'a> {
             .iter()
             .map(|binding| binding.as_ref().map(|binding| binding.kind))
             .collect()
+    }
+
+    /// Current neutral chart objects (for the application adapter).
+    pub fn chart_objects(&self) -> &[crate::runtime::chart::ChartObject] {
+        &self.chart.objects
+    }
+
+    /// Current chart-property/redraw state.
+    pub fn chart_state(&self) -> &crate::runtime::chart::ChartState {
+        &self.chart
     }
 
     pub fn take_outputs(&mut self) -> Vec<RuntimeOutput> {
