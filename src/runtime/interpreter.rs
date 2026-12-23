@@ -125,6 +125,11 @@ impl<'a> Interpreter<'a> {
             .collect()
     }
 
+    /// True when the lowered program declares a free function with this name.
+    pub fn lowered_free_function_exists(&self, name: &str) -> bool {
+        self.lowered.free_functions.contains_key(name)
+    }
+
     /// Current neutral chart objects (for the application adapter).
     pub fn chart_objects(&self) -> &[crate::runtime::chart::ChartObject] {
         &self.chart.objects

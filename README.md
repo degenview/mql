@@ -103,6 +103,10 @@ cached outside git and pointed to by `MQL_CORPUS_DIR`.
 
 The stage 3 runtime probes and measured outputs live in `oracle/probes/` and
 `oracle/measurements/`; `oracle/README.md` lists what each probe measured on build 6416.
+Corpus scripts, fixture coverage and the current corpus report are in
+[`corpus/README.md`](corpus/README.md). Set `MQL_CORPUS_DIR` to a folder of community `.mq5`
+scripts to run the env-gated parse/check/lower scan (`tests/community_corpus.rs`); community
+sources are never committed.
 
 The compile-conformance harness is `oracle/metaeditor-conformance.sh` (MetaEditor 5.0.0.6416
 on the Windows VM): it runs `/compile` over the four `conformance/` corpus folders (48 scripts),

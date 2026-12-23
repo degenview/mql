@@ -696,6 +696,16 @@ duplicate/invalid names, property modifiers, interpolation (`ObjectGetTimeByValu
 unmapped object types/properties (stored in the neutral fallback maps). Mapping objects to DegenView
 drawings, UI/MCP integration and paired screenshots remain Stage 5 work in the application repo.
 
+**Stage 6 corpus and oracle harness (2026-12-23).** The oracle directory holds the original
+MetaEditor conformance harness (`metaeditor-conformance.sh/.ps1/.py`), the Stage 3/4 runtime and
+indicator probes (`oracle/probes/`, `oracle/scripts/`, `oracle/indicators/`) and all measured
+outputs under `oracle/measurements/`; CI compares against the checked-in fixtures without MT5.
+`corpus/valid/` holds original scripts and indicators, `tests/corpus_run.rs` executes every
+valid corpus script (indicators run one deterministic `OnInit`/`OnCalculate` pass) and
+`tests/community_corpus.rs` scans an optional `MQL_CORPUS_DIR` with small limits. The report and
+known gaps live in `corpus/README.md` and `docs/known-differences.md`. Community fetches are
+external and never committed.
+
 ## 13. Builtin glossary by stage
 
 Only names in this glossary plus whatever later corpus work adds are accepted; any other MQL5
