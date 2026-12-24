@@ -476,6 +476,45 @@ int OnCalculate(const int rates_total, const int prev_calculated, const datetime
 }
 
 #[test]
+fn negative_property_bounds_and_levels_are_parsed() {
+    let source = r#"
+#property indicator_separate_window
+#property indicator_buffers 1
+#property indicator_plots 1
+#property indicator_type1 DRAW_LINE
+#property indicator_minimum -100
+#property indicator_maximum 100
+#property indicator_level1 -50
+#property indicator_level2 0
+#property indicator_level3 50
+double Out[];
+int OnInit()
+{
+    SetIndexBuffer(0, Out, INDICATOR_DATA);
+    return INIT_SUCCEEDED;
+}
+int OnCalculate(const int rates_total, const int prev_calculated, const datetime &time[], const double &open[], const double &high[], const double &low[], const double &close[], const long &tick_volume[], const long &volume[], const int &spread[])
+{
+    return rates_total;
+}
+"#;
+    let parsed = parse(source, &ParseOptions::default());
+    assert!(
+        parsed.diagnostics.is_empty(),
+        "{}",
+        parsed.render_diagnostics()
+    );
+    let checked = parsed.check();
+    assert!(checked.is_ok(), "{:?}", checked.diagnostics);
+    let lowered = lower(checked.program);
+    let metadata = &lowered.indicator;
+    assert_eq!(metadata.minimum, Some(-100.0));
+    assert_eq!(metadata.maximum, Some(100.0));
+    let levels: Vec<f64> = metadata.levels.iter().map(|level| level.value).collect();
+    assert_eq!(levels, vec![-50.0, 0.0, 50.0]);
+}
+
+#[test]
 fn builtin_ma_handle_and_copy_buffer() {
     let source = r#"
 #property indicator_chart_window

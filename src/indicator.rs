@@ -173,6 +173,21 @@ fn token_float(token: &crate::syntax::token::Token, program: &CheckedProgram) ->
     }
 }
 
+/// A numeric property value, including a leading unary sign (`#property indicator_minimum -100`).
+fn tokens_float(tokens: &[&crate::syntax::token::Token], program: &CheckedProgram) -> Option<f64> {
+    use crate::syntax::token::{Punct, TokenKind};
+    match tokens {
+        [sign, value, ..] if sign.kind == TokenKind::Punct(Punct::Minus) => {
+            token_float(value, program).map(|v| -v)
+        }
+        [sign, value, ..] if sign.kind == TokenKind::Punct(Punct::Plus) => {
+            token_float(value, program)
+        }
+        [value, ..] => token_float(value, program),
+        [] => None,
+    }
+}
+
 fn token_string(token: &crate::syntax::token::Token, interner: &Interner) -> Option<String> {
     use crate::syntax::token::TokenKind;
     match token.kind {
@@ -372,10 +387,10 @@ impl IndicatorMetadata {
                     }
                 }
                 "indicator_minimum" => {
-                    metadata.minimum = first.and_then(|t| token_float(t, program));
+                    metadata.minimum = tokens_float(&tokens, program);
                 }
                 "indicator_maximum" => {
-                    metadata.maximum = first.and_then(|t| token_float(t, program));
+                    metadata.maximum = tokens_float(&tokens, program);
                 }
                 "indicator_height" => {
                     metadata.height = first
@@ -470,7 +485,7 @@ impl IndicatorMetadata {
                             plot.labels = text.split(';').map(str::to_owned).collect();
                         }
                     } else if let Some(index) = property_suffix(name, "indicator_level") {
-                        let value = first.and_then(|t| token_float(t, program)).unwrap_or(0.0);
+                        let value = tokens_float(&tokens, program).unwrap_or(0.0);
                         let color = metadata.level_color;
                         let style = metadata.level_style;
                         let width = metadata.level_width;
