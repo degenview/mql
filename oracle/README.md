@@ -120,14 +120,26 @@ settings for `TimeCurrent`/`TimeLocal`/`TimeTradeServer`.
 
 ## Buffers, objects and screenshots (stages 4-5)
 
-Planned original helpers (each lands with its stage and records the MT5 build it was measured
-on):
+Original helpers:
 
-- `ExportBars.mq5` — export a symbol/timeframe window as CSV for DegenView's custom data source.
-- `DumpBuffers.mq5` — attach an indicator via `iCustom`, dump every buffer with `CopyBuffer`.
-- `DumpObjects.mq5` — dump every chart object, its properties and anchor points.
-- `PlotStyle.mq5` — dump plot/indicator properties as MT5 resolves them.
-- `Shot.mq5` — fixed-size `ChartScreenShot` for paired visual comparison.
+- `oracle/scripts/Shot.mq5` — fixed-size `ChartScreenShot` for paired visual comparison.
+- `oracle/indicators/PairedEmas.mq5` — original three-EMA chart-window indicator used for paired
+  screenshots; draws Fast/Slow/Trend EMA lines (12/26/50) in Aqua/Orange/Yellow.
+- `oracle/scripts/PairedShot.mq5` — attaches `PairedEmas` to the active chart, removes other
+  indicators, sets the view to the chart end and writes `MQL5/Files/paired_mt5.png` (1200×700).
+
+### Paired screenshot: EURUSD H1 (2026-12-24)
+
+MetaTrader 5 build 6416 (MetaQuotes-Demo, EURUSD H1, 1200×700 chart-only shot) and DegenView
+reading the same live MetaTrader 5 terminal feed with `PairedEmas.mq5` from the Scripts folder:
+
+- MT5: `oracle/screenshots/paired_eurusd_h1_mt5.png`
+- DegenView: `oracle/screenshots/paired_eurusd_h1_degenview.png`
+
+Both screenshots show the same three EMAs over the same candles around 18–23 December 2026;
+the user docs page shows the pair side by side. Other planned helpers (`ExportBars.mq5`,
+`DumpBuffers.mq5`, `DumpObjects.mq5`, `PlotStyle.mq5`) were not needed for this pair and remain
+future work.
 
 ## VM hygiene
 

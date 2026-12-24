@@ -696,7 +696,8 @@ adds `ChartRedraw`, `ChartObjectChanged`, `ChartObjectDeleted`; the application 
 duplicate/invalid names, property modifiers, interpolation (`ObjectGetTimeByValue`/
 `ObjectGetValueByTime`), deletion prefixes, chart properties and `MQL7xxx` warning outputs for
 unmapped object types/properties (stored in the neutral fallback maps). Mapping objects to DegenView
-drawings, UI/MCP integration and paired screenshots remain Stage 5 work in the application repo.
+drawings and UI/MCP integration live in the application repo; paired MT5-vs-DegenView EURUSD H1
+screenshots are checked in under `oracle/screenshots/` (2026-12-24).
 
 **Stage 6 corpus and oracle harness (2026-12-23).** The oracle directory holds the original
 MetaEditor conformance harness (`metaeditor-conformance.sh/.ps1/.py`), the Stage 3/4 runtime and

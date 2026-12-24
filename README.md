@@ -82,7 +82,8 @@ and its reason, is in [docs/design.md](docs/design.md):
   through `Interpreter::chart_objects()`/`chart_state()` and chart output events; unmapped
   object types/properties emit named `MQL7xxx` warning outputs with a neutral fallback. DegenView
   maps the neutral state to its drawings and runs the crate in its Studio, chart host, MCP tools
-  and iCloud sync; paired MT5 screenshots remain a documented verification gap.
+  and iCloud sync; paired MT5-vs-DegenView EURUSD H1 screenshots are in `oracle/screenshots/`
+  (2026-12-24).
 - **Stages 6–7 (done):** oracle fixtures, corpus and hardening tests cover the original
   indicators and builtins, bounds, fuzzing and deterministic stress runs. Community scripts stay
   out of git: set `MQL_CORPUS_DIR` to scan them and `MQL_CORPUS_REPORT` to write a JSON report.
