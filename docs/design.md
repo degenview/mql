@@ -302,9 +302,9 @@ mixed expressions. Stage 3 measures each on MT5 and records the result.
   `ArrayIsSeries` is true only for dynamic one-dimensional arrays flagged as series.
 - `ArraySetAsSeries(array, flag)` makes index 0 the newest element for dynamic non-multidim
   arrays; `ArrayGetAsSeries` queries it. Input arrays of `OnCalculate` and indicator buffers
-  are **not** guaranteed to be series-indexed; scripts call `ArraySetAsSeries` explicitly.
-  Binding via `SetIndexBuffer` resets the array to common (non-series) indexing; the series
-  flag set afterwards on an indicator buffer persists across `OnCalculate` calls.
+  are **not** guaranteed to be series-indexed; scripts call `ArraySetAsSeries` explicitly
+  (before or after `SetIndexBuffer`). Binding via `SetIndexBuffer` keeps the array's series
+  flag, and the flag persists across `OnCalculate` calls.
 - `Copy*` series functions write results oldest-at-start in memory. The target's series flag
   changes which physical element is index 0 for the script, not the order in memory:
   with series indexing, `out[0]` is the newest copied value; without it, `out[0]` is the oldest.

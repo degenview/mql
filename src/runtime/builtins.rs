@@ -894,7 +894,6 @@ pub(crate) fn invoke(
                 return Ok(Value::Bool(false));
             }
             if let Some(Value::Array(array)) = args.get_mut(1).map(|arg| &mut arg.value) {
-                array.as_series = false;
                 array.is_buffer = true;
             }
             let kind = if args.len() > 2 {

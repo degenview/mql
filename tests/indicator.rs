@@ -388,6 +388,44 @@ int OnCalculate(const int rates_total, const int prev_calculated, const datetime
 }
 
 #[test]
+fn indicator_buffer_series_flag_set_before_binding_is_kept() {
+    let source = r#"
+#property indicator_chart_window
+#property indicator_buffers 1
+#property indicator_plots 1
+#property indicator_type1 DRAW_LINE
+double Out[];
+int OnInit()
+{
+    ArraySetAsSeries(Out, true);
+    SetIndexBuffer(0, Out, INDICATOR_DATA);
+    return INIT_SUCCEEDED;
+}
+int OnCalculate(const int rates_total, const int prev_calculated, const datetime &time[], const double &open[], const double &high[], const double &low[], const double &close[], const long &tick_volume[], const long &volume[], const int &spread[])
+{
+    Out[0] = 123.0;
+    return rates_total;
+}
+"#;
+    let parsed = parse(source, &ParseOptions::default());
+    assert!(
+        parsed.diagnostics.is_empty(),
+        "{}",
+        parsed.render_diagnostics()
+    );
+    let checked = parsed.check();
+    assert!(checked.is_ok(), "{:?}", checked.diagnostics);
+    let lowered = lower(checked.program);
+    let host = TestHost::new(make_bars(100));
+    let mut interp = Interpreter::new(lowered, &host, Limits::default());
+    assert_eq!(interp.run_on_init().unwrap(), 0);
+    let result = interp.run_on_calculate(0).unwrap();
+    let out = &result.buffers[0].values;
+    assert_eq!(out[99], 123.0);
+    assert_eq!(out[0], 0.0);
+}
+
+#[test]
 fn indicator_functions_accept_null_symbol_and_current_period() {
     let source = r#"
 #property indicator_chart_window
