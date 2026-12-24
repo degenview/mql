@@ -1,7 +1,7 @@
 // Original test indicator: exercise Stage 4 built-in indicator handles on host bars.
 #property indicator_chart_window
-#property indicator_buffers 22
-#property indicator_plots 22
+#property indicator_buffers 24
+#property indicator_plots 24
 double B0[];
 double B1[];
 double B2[];
@@ -24,6 +24,8 @@ double B18[];
 double B19[];
 double B20[];
 double B21[];
+double B22[];
+double B23[];
 void CopyInto(const int handle, const int buffer, const int n, double &dst[])
 {
    double tmp[];
@@ -55,6 +57,8 @@ int OnInit()
    SetIndexBuffer(19, B19, INDICATOR_CALCULATIONS);
    SetIndexBuffer(20, B20, INDICATOR_CALCULATIONS);
    SetIndexBuffer(21, B21, INDICATOR_CALCULATIONS);
+   SetIndexBuffer(22, B22, INDICATOR_CALCULATIONS);
+   SetIndexBuffer(23, B23, INDICATOR_CALCULATIONS);
    return INIT_SUCCEEDED;
 }
 int OnCalculate(const int rates_total, const int prev_calculated, const datetime &time[], const double &open[], const double &high[], const double &low[], const double &close[], const long &tick_volume[], const long &volume[], const int &spread[])
@@ -97,5 +101,9 @@ int OnCalculate(const int rates_total, const int prev_calculated, const datetime
    CopyInto(h14, 2, rates_total, B20);
    int h15 = iSAR(_Symbol, _Period, 0.02, 0.2);
    CopyInto(h15, 0, rates_total, B21);
+   int h16 = iWPR(_Symbol, _Period, 14);
+   CopyInto(h16, 0, rates_total, B22);
+   int h17 = iDeMarker(_Symbol, _Period, 14);
+   CopyInto(h17, 0, rates_total, B23);
    return rates_total;
 }

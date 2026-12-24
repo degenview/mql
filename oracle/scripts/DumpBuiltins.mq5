@@ -30,12 +30,14 @@ void OnStart()
    int h_macd = iMACD(symbol, tf, 12, 26, 9, PRICE_CLOSE);
    int h_stoch = iStochastic(symbol, tf, 5, 3, 3, MODE_SMA, 0);
    int h_adx = iADX(symbol, tf, 14);
+   int h_wpr = iWPR(symbol, tf, 14);
+   int h_dm = iDeMarker(symbol, tf, 14);
    int h_obv = iOBV(symbol, tf, 0);
    int h_vol = iVolumes(symbol, tf, 0);
    int h_sar = iSAR(symbol, tf, 0.02, 0.2);
    MqlRates rates[];
    int nr = CopyRates(symbol, tf, 1, count, rates);
-   double ma_sma[], ma_ema[], ma_smma[], ma_lwma[], rsi[], atr[], stdv[], mom[], cci[], bands_mid[], bands_up[], bands_lo[], macd_main[], macd_sig[], stoch_main[], stoch_sig[], adx_main[], adx_plus[], adx_minus[], obv[], vol[], sar[];
+   double ma_sma[], ma_ema[], ma_smma[], ma_lwma[], rsi[], atr[], stdv[], mom[], cci[], bands_mid[], bands_up[], bands_lo[], macd_main[], macd_sig[], stoch_main[], stoch_sig[], adx_main[], adx_plus[], adx_minus[], wpr[], dm[], obv[], vol[], sar[];
    int n_ma_sma = GetBuf(h_ma_sma, 0, count, ma_sma);
    int n_ma_ema = GetBuf(h_ma_ema, 0, count, ma_ema);
    int n_ma_smma = GetBuf(h_ma_smma, 0, count, ma_smma);
@@ -49,12 +51,14 @@ void OnStart()
    int n_macd = GetBuf(h_macd, 0, count, macd_main) == count && GetBuf(h_macd, 1, count, macd_sig) == count ? count : 0;
    int n_stoch = GetBuf(h_stoch, 0, count, stoch_main) == count && GetBuf(h_stoch, 1, count, stoch_sig) == count ? count : 0;
    int n_adx = GetBuf(h_adx, 0, count, adx_main) == count && GetBuf(h_adx, 1, count, adx_plus) == count && GetBuf(h_adx, 2, count, adx_minus) == count ? count : 0;
+   int n_wpr = GetBuf(h_wpr, 0, count, wpr);
+   int n_dm = GetBuf(h_dm, 0, count, dm);
    int n_obv = GetBuf(h_obv, 0, count, obv);
    int n_vol = GetBuf(h_vol, 0, count, vol);
    int n_sar = GetBuf(h_sar, 0, count, sar);
    int f = FileOpen("builtin_case.csv", FILE_WRITE | FILE_TXT | FILE_ANSI);
    if(f == INVALID_HANDLE) { Print("open failed ", GetLastError()); return; }
-   FileWriteString(f, "bars=" + IntegerToString(nr) + " ma=" + IntegerToString(n_ma_sma) + "," + IntegerToString(n_ma_ema) + "," + IntegerToString(n_ma_smma) + "," + IntegerToString(n_ma_lwma) + " rsi=" + IntegerToString(n_rsi) + " atr=" + IntegerToString(n_atr) + " std=" + IntegerToString(n_std) + " mom=" + IntegerToString(n_mom) + " cci=" + IntegerToString(n_cci) + " bands=" + IntegerToString(n_bands) + " macd=" + IntegerToString(n_macd) + " stoch=" + IntegerToString(n_stoch) + " adx=" + IntegerToString(n_adx) + " obv=" + IntegerToString(n_obv) + " vol=" + IntegerToString(n_vol) + " sar=" + IntegerToString(n_sar) + "\r\n");
+   FileWriteString(f, "bars=" + IntegerToString(nr) + " ma=" + IntegerToString(n_ma_sma) + "," + IntegerToString(n_ma_ema) + "," + IntegerToString(n_ma_smma) + "," + IntegerToString(n_ma_lwma) + " rsi=" + IntegerToString(n_rsi) + " atr=" + IntegerToString(n_atr) + " std=" + IntegerToString(n_std) + " mom=" + IntegerToString(n_mom) + " cci=" + IntegerToString(n_cci) + " bands=" + IntegerToString(n_bands) + " macd=" + IntegerToString(n_macd) + " stoch=" + IntegerToString(n_stoch) + " adx=" + IntegerToString(n_adx) + " wpr=" + IntegerToString(n_wpr) + " dm=" + IntegerToString(n_dm) + " obv=" + IntegerToString(n_obv) + " vol=" + IntegerToString(n_vol) + " sar=" + IntegerToString(n_sar) + "\r\n");
    int n = MathMin(nr, count);
    for(int i = 0; i < n; i++)
    {
@@ -65,7 +69,7 @@ void OnStart()
       line += "," + DoubleToString(macd_main[i], 8) + "," + DoubleToString(macd_sig[i], 8);
       line += "," + DoubleToString(stoch_main[i], 8) + "," + DoubleToString(stoch_sig[i], 8);
       line += "," + DoubleToString(adx_main[i], 8) + "," + DoubleToString(adx_plus[i], 8) + "," + DoubleToString(adx_minus[i], 8);
-      line += "," + DoubleToString(obv[i], 8) + "," + DoubleToString(vol[i], 8) + "," + DoubleToString(sar[i], 8);
+      line += "," + DoubleToString(obv[i], 8) + "," + DoubleToString(vol[i], 8) + "," + DoubleToString(sar[i], 8) + "," + DoubleToString(wpr[i], 8) + "," + DoubleToString(dm[i], 8);
       FileWriteString(f, line + "\r\n");
    }
    FileClose(f);

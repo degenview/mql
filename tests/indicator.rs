@@ -1046,14 +1046,14 @@ fn oracle_builtin_indicators_match_mt5_on_fixture() {
     let header = lines.next().unwrap_or("");
     assert!(header.contains("bars=200"));
     let mut bars = Vec::new();
-    let mut columns: Vec<[f64; 30]> = Vec::new();
+    let mut columns: Vec<[f64; 32]> = Vec::new();
     for line in lines {
         let fields: Vec<&str> = line.split(',').collect();
-        if fields.len() != 30 {
+        if fields.len() != 32 {
             continue;
         }
         let values: Vec<f64> = fields.iter().map(|v| v.parse::<f64>().unwrap()).collect();
-        let row: [f64; 30] = values.try_into().unwrap();
+        let row: [f64; 32] = values.try_into().unwrap();
         bars.push(Bar {
             time: row[0] as i64,
             open: row[1],
@@ -1088,7 +1088,7 @@ fn oracle_builtin_indicators_match_mt5_on_fixture() {
     let mut interp = Interpreter::new(lowered, &host, Limits::default());
     assert_eq!(interp.run_on_init().unwrap(), 0);
     let result = interp.run_on_calculate(0).unwrap();
-    assert_eq!(result.buffers.len(), 22);
+    assert_eq!(result.buffers.len(), 24);
 
     let check_range = |buffer: usize, column: usize, from: usize, to: usize, tol: f64| {
         let values = &result.buffers[buffer].values;
@@ -1128,7 +1128,9 @@ fn oracle_builtin_indicators_match_mt5_on_fixture() {
     check_range(20, 26, 150, 200, 1e-4); // ADX -DI
     // SAR matches from its first reversal after warm-up; the first bars depend on older
     // history before the exported window (like EMA/RSI/MACD/OBV).
-    check_range(21, 29, 7, 200, 1e-7); // SAR
+    check_range(21, 29, 20, 200, 1e-7); // SAR
+    check_range(22, 30, 13, 200, 1e-7); // WPR
+    check_range(23, 31, 14, 200, 1e-7); // DeMarker
     // OBV is cumulative from full MT5 history; differences between adjacent bars match.
     let obv = &result.buffers[9].values;
     for index in 1..200 {
