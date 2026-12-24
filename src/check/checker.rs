@@ -539,6 +539,21 @@ impl Checker<'_> {
             }
 
             let init = decl.init;
+            // A non-pointer class variable with no initializer is constructed automatically by
+            // its default constructor (or the implicit constructor when none are declared).
+            if init.is_none()
+                && !decl.is_pointer
+                && (is_local || owner.is_none())
+                && !decl.dims.iter().any(|dim| dim.size.is_none())
+                && let Type::Struct(class_id) = base
+                && self
+                    .table
+                    .type_defs
+                    .get(class_id as usize)
+                    .is_some_and(TypeDef::is_class)
+            {
+                self.check_default_constructor(class_id, decl.span);
+            }
             if let (Some(init_expr), Some(limit)) = (init, first_dim_size)
                 && let Some(Expr {
                     kind: ExprKind::InitList(items),
@@ -630,6 +645,34 @@ impl Checker<'_> {
                 }
             }
         }
+    }
+
+    fn check_default_constructor(&mut self, class_id: TypeDefId, span: Span) {
+        let constructors = self.table.lookup_constructors(class_id);
+        if constructors.is_empty() {
+            return;
+        }
+        let has_zero_arg = constructors.iter().any(|fid| {
+            self.table
+                .functions
+                .get(*fid as usize)
+                .is_some_and(|func| func.required_params() == 0)
+        });
+        if !has_zero_arg {
+            let name = self
+                .table
+                .type_defs
+                .get(class_id as usize)
+                .map(|def| self.interner.resolve(def.name).to_owned())
+                .unwrap_or_else(|| "class".to_owned());
+            self.report(
+                Code::WrongArgumentCount,
+                span,
+                format!("class '{name}' has no default constructor"),
+            );
+            return;
+        }
+        let _ = self.resolve_overload_single(constructors, &[], span, Some(class_id));
     }
 
     fn check_stmt(&mut self, id: StmtId) {

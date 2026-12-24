@@ -276,6 +276,49 @@ void F()
 }
 
 #[test]
+fn automatic_class_object_requires_default_constructor() {
+    let result = check_source(
+        r#"
+class NeedsArgument
+{
+public:
+    NeedsArgument(int value) {}
+};
+class Implicit
+{
+    int value;
+};
+class UsesImplicit
+{
+    Implicit field;
+};
+void Bad()
+{
+    NeedsArgument missing;
+    NeedsArgument values[2];
+}
+void Good()
+{
+    NeedsArgument *pointer;
+    NeedsArgument *created = new NeedsArgument(1);
+    Implicit value;
+    UsesImplicit nested;
+}
+"#,
+    );
+    assert_eq!(
+        result
+            .diagnostics
+            .iter()
+            .filter(|d| d.is_error() && d.code == Code::WrongArgumentCount)
+            .count(),
+        2,
+        "{}",
+        render(&result)
+    );
+}
+
+#[test]
 fn const_and_references() {
     let result = check_source(
         r#"

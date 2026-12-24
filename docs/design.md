@@ -137,7 +137,7 @@ Reason is shown for every `R`/`W` and for deferred items.
 | `string` | S1–S3 | Unicode; indexing/`StringLen` width measured (UTF-16 code units or code points). |
 | `datetime`, `color` | S1–S3 | 64-bit seconds since 1970-01-01; colour as integer RGB bytes. |
 | `enum` (including built-in enums) | S1–S3 | Integer-backed; member names and values. |
-| `struct`, `class` | S1–S3 | Value structs; class objects by pointer with `new`/`delete`. |
+| `struct`, `class` | S1–S3 | Value structs; automatic class objects (default/implicit constructors) and pointer objects with `new`/`delete`. |
 | Inheritance, `virtual`/`override`/`final`, `this`, abstract classes/interfaces, `dynamic_cast` | S1–S3 | Single inheritance, as documented. `virtual` only on classes. |
 | Constructors/destructors, copy constructors, member access specifiers | S1–S3 | Invocation order measured. |
 | Operator overloading (`operator@`) | S2/S3 | Only the documented allowed operator set; edge cases measured. |
@@ -603,7 +603,8 @@ short-circuit logical operators, assignments/compound assignments, pre/post incr
 casts, `sizeof` (primitive/layout), ternaries, `new` with constructor selection and member/base
 initializer lists, `delete` invalidating objects, references and array aliasing, function
 pointers, overload/template calls, operator overloading, virtual override dispatch on the actual
-object class, globals initialized before the first call, static locals initialized once,
+object class, automatic class objects (locals, globals, static arrays and class-typed fields) with
+default-constructor dispatch, globals initialized before the first call, static locals initialized once,
 `switch` fallthrough, loops/break/continue, arrays (static vs dynamic allocation, resize/
 copy/sort/search/fill/insert/remove/reverse/swap/free, series indexing, `.Size()`), the measured
 string methods (`Length`, `Substr`, `Find`, `Replace`, `Split`, `TrimLeft`, `TrimRight`, `Init`,

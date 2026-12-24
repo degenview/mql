@@ -26,6 +26,7 @@ pub enum FunctionKind {
 pub struct FieldDef {
     pub name: Symbol,
     pub type_: Type,
+    pub is_pointer: bool,
     pub modifiers: Modifiers,
     pub access: Access,
     pub span: Span,
@@ -152,6 +153,7 @@ pub struct GlobalDef {
     pub name: Symbol,
     pub namespace: NamespacePath,
     pub type_: Type,
+    pub is_pointer: bool,
     pub modifiers: Modifiers,
     pub span: Span,
     pub init: Option<ExprId>,
@@ -584,6 +586,7 @@ impl SymbolTable {
                         let field = FieldDef {
                             name: decl.name,
                             type_: field_type,
+                            is_pointer: decl.is_pointer,
                             modifiers: var.modifiers,
                             access,
                             span: decl.span,
@@ -961,6 +964,7 @@ impl SymbolTable {
                 name: decl.name,
                 namespace: namespace.to_vec(),
                 type_,
+                is_pointer: decl.is_pointer,
                 modifiers: var.modifiers,
                 span: decl.span,
                 init: decl.init,
