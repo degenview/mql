@@ -141,6 +141,30 @@ the user docs page shows the pair side by side. Other planned helpers (`ExportBa
 `DumpBuffers.mq5`, `DumpObjects.mq5`, `PlotStyle.mq5`) were not needed for this pair and remain
 future work.
 
+### Visual QA screenshots: EURUSD H1 (2026-12-24)
+
+Two original indicators exercise drawing paths not covered by `PairedEmas`:
+
+- `oracle/indicators/VisualSuite.mq5` — `DRAW_COLOR_LINE`, `DRAW_LINE`, two `DRAW_ARROW`
+  plots, automatic class global, and `OBJ_RECTANGLE`/`OBJ_TREND`/`OBJ_HLINE`/`OBJ_TEXT` chart
+  objects.
+- `oracle/indicators/VisualOscillator.mq5` — separate-window `DRAW_COLOR_HISTOGRAM`, signal
+  line, levels and minimum/maximum.
+
+Each was rendered on MetaTrader 5 build 6416 and in DegenView reading the same live terminal
+feed; the paired chart-only screenshots are:
+
+- `oracle/screenshots/visual_qa_suite_{mt5,degenview}.png`
+- `oracle/screenshots/visual_qa_oscillator_{mt5,degenview}.png`
+
+The same visual campaign also ran four out-of-tree community indicators (SuperTrend,
+Williams Fractals, Traders Dynamic Index and MA-Candlesticks) against MetaTrader 5 and
+DegenView; their sources and images are not kept in this repository. It exposed and fixed
+engine issues around comma expressions, partial `CopyBuffer` writes into bound indicator
+buffers, `NULL`/period-0 current-series handles, `PeriodSeconds`, indicator-buffer series-flag
+persistence, and DegenView mapping of color palettes, `DRAW_FILLING` colors, arrow markers and
+stale worker results.
+
 ## VM hygiene
 
 - Coordinate through `C:\dv\VM-LOCK.txt`: check it before any build or GUI run, write
