@@ -31,5 +31,7 @@ skipping, `D'dd.mm.yyyy'` date literals, `TimeCurrent(MqlDateTime&)`, three-argu
 object / chart / colour constants, `clrNONE`, recognized-but-runtime-unsupported sound and chart
 helpers, and built-in `iWPR` / `iDeMarker` handles.
 
-Known gaps and untested behaviours are in `../docs/known-differences.md`. The test suite runs
-without MetaTrader; oracle fixtures live under `../oracle/measurements/`.
+MetaEditor 5.0.0.6416 compiled 24 of the 26 cleanly; one references an `#property icon` file
+not present in its repository and one uses `Period` as an input name, which MetaEditor rejects and
+our engine accepts. Known gaps and untested behaviours are in `../docs/known-differences.md`. The
+test suite runs without MetaTrader; oracle fixtures live under `../oracle/measurements/`.

@@ -58,5 +58,7 @@ and app tests or the external scan exercise it.
 Twenty-two public EarnForex MQL5 indicator repositories (Apache-2.0; cached outside git with
 source/licence index) plus four public visual-QA indicators were scanned. With default limits and
 engine 0.1.7 all 26 files parse, type-check and run one deterministic `OnInit`/`OnCalculate` pass
-(`tests/community_corpus.rs`, `corpus/README.md`). This sample does not include EAs, MQL4,
-protected/compiled-only scripts or exhaustive feature coverage.
+(`tests/community_corpus.rs`, `corpus/README.md`). MetaEditor 5.0.0.6416 compiled 24 of the 26
+cleanly; one needs an `#property icon` file that is not in its repository and one uses `Period` as
+an input name, which MetaEditor rejects while our engine accepts it. This sample does not include
+EAs, MQL4, protected/compiled-only scripts or exhaustive feature coverage.
