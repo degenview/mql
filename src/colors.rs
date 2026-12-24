@@ -143,6 +143,7 @@ pub const NAMED_COLORS: &[(&str, u32)] = &[
     ("clrYellowGreen", 0x32CD9A),
     ("clrCyan", 0xFFFF00),
     ("clrMagenta", 0xFF00FF),
+    ("clrNONE", 0xFFFFFFFF),
 ];
 
 /// Packed RGB components (r low byte, g middle, b high) into a colour value.

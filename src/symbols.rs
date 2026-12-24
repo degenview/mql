@@ -173,6 +173,7 @@ pub const BUILTIN_FUNCTIONS: &[&str] = &[
     "MQLInfoString",
     "SendMail",
     "SendNotification",
+    "PlaySound",
     // Buffers, plots, series and symbol info (stage 4)
     "SetIndexBuffer",
     "PlotIndexSetInteger",
@@ -218,6 +219,8 @@ pub const BUILTIN_FUNCTIONS: &[&str] = &[
     "iBands",
     "iStochastic",
     "iADX",
+    "iWPR",
+    "iDeMarker",
     "iCCI",
     "iStdDev",
     "iMomentum",
@@ -262,6 +265,11 @@ pub const BUILTIN_FUNCTIONS: &[&str] = &[
     "ChartSetInteger",
     "ChartSetDouble",
     "ChartSetString",
+    "ChartSetSymbolPeriod",
+    "ChartTimePriceToXY",
+    "ChartXYToTimePrice",
+    "TextSetFont",
+    "TextGetSize",
 ];
 
 /// Predefined variables, constants and enums the editor highlights and completes.

@@ -99,7 +99,7 @@ fn scan(files: &[PathBuf], tally: &mut Tally) {
         };
         tally.files += 1;
         let options = ParseOptions {
-            limits: Limits::SMALL,
+            limits: Limits::default(),
             ..ParseOptions::default()
         };
         let parsed = parse(&source, &options);
@@ -121,7 +121,7 @@ fn scan(files: &[PathBuf], tally: &mut Tally) {
         }
         tally.indicators += 1;
         let host = CorpusHost { bars: bars(60) };
-        let mut interp = Interpreter::new(lowered, &host, Limits::SMALL);
+        let mut interp = Interpreter::new(lowered, &host, Limits::default());
         let initialized = interp
             .run_on_init()
             .map(|code| code == 0)

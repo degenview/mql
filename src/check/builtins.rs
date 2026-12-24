@@ -236,7 +236,8 @@ pub fn builtin_functions() -> HashMap<&'static str, BuiltinFunction> {
     add("ArrayFree", &[Any], 1, false, Ret::Void);
 
     // ---- Date and time ----
-    for name in ["TimeCurrent", "TimeLocal", "TimeGMT", "TimeTradeServer"] {
+    add("TimeCurrent", &[Any], 0, false, Ret::Datetime);
+    for name in ["TimeLocal", "TimeGMT", "TimeTradeServer"] {
         add(name, &[], 0, false, Ret::Datetime);
     }
 
@@ -297,10 +298,16 @@ pub fn builtin_functions() -> HashMap<&'static str, BuiltinFunction> {
         false,
         Ret::Long,
     );
-    add("IndicatorSetInteger", &[Integer, Any], 2, false, Ret::Bool);
+    add(
+        "IndicatorSetInteger",
+        &[Integer, Any, Any],
+        2,
+        false,
+        Ret::Bool,
+    );
     add(
         "IndicatorSetDouble",
-        &[Integer, Number],
+        &[Integer, Any, Number],
         2,
         false,
         Ret::Bool,
@@ -366,6 +373,8 @@ pub fn builtin_functions() -> HashMap<&'static str, BuiltinFunction> {
         "iBands",
         "iStochastic",
         "iADX",
+        "iWPR",
+        "iDeMarker",
         "iCCI",
         "iStdDev",
         "iMomentum",
@@ -408,8 +417,14 @@ pub fn builtin_functions() -> HashMap<&'static str, BuiltinFunction> {
     add("ObjectCreate", &[], 0, true, Ret::Bool);
     add("ObjectDelete", &[], 0, true, Ret::Bool);
     add("ObjectFind", &[Any], 1, true, Ret::Int);
-    add("ObjectName", &[Any, Integer], 1, false, Ret::String);
-    add("ObjectsTotal", &[Any, Integer], 0, false, Ret::Int);
+    add(
+        "ObjectName",
+        &[Any, Integer, Integer, Integer],
+        1,
+        false,
+        Ret::String,
+    );
+    add("ObjectsTotal", &[Any, Integer, Integer], 0, false, Ret::Int);
     add("ObjectsDeleteAll", &[], 0, true, Ret::Int);
     for name in [
         "ObjectSetInteger",
@@ -529,6 +544,8 @@ pub fn builtin_type(name: &str) -> Option<Type> {
         "ENUM_CALENDAR_EVENT_IMPORTANCE",
         "ENUM_TIMEFRAME_MODE",
         "ENUM_ARROW_ANCHOR",
+        "ENUM_BASE_CORNER",
+        "ENUM_ANCHOR_POINT",
     ];
     if enum_names.contains(&name) {
         return Some(Type::Int);
@@ -761,6 +778,12 @@ pub fn builtin_values() -> Vec<(&'static str, Type, ConstValue)> {
         ("ANCHOR_CENTER", 8),
         ("ANCHOR_TOP", 0),
         ("ANCHOR_BOTTOM", 1),
+        ("STO_CLOSECLOSE", 1),
+        ("MAIN_LINE", 0),
+        ("PLUSDI_LINE", 1),
+        ("MINUSDI_LINE", 2),
+        ("OBJ_ARROW_THUMB_UP", 23),
+        ("OBJ_ARROW_THUMB_DOWN", 24),
         ("ALIGN_LEFT", 1),
         ("ALIGN_CENTER", 2),
         ("ALIGN_RIGHT", 0),
@@ -802,7 +825,10 @@ pub fn builtin_values() -> Vec<(&'static str, Type, ConstValue)> {
         ("OBJ_STDDEVCHANNEL", 6),
         ("OBJPROP_TIME", 8),
         ("OBJPROP_PRICE", 9),
+        ("OBJPROP_TIMEFRAMES", 12),
         ("OBJPROP_ARROWCODE", 14),
+        ("OBJ_ALL_PERIODS", 2097151),
+        ("OBJ_NO_PERIODS", 0),
         ("OBJPROP_COLOR", 0),
         ("OBJPROP_STYLE", 1),
         ("OBJPROP_WIDTH", 2),
@@ -846,6 +872,8 @@ pub fn builtin_values() -> Vec<(&'static str, Type, ConstValue)> {
         ("CHART_FIRST_VISIBLE_BAR", 104),
         ("CHART_VISIBLE_BARS", 100),
         ("CHART_WIDTH_IN_BARS", 105),
+        ("CHART_WIDTH_IN_PIXELS", 106),
+        ("TERMINAL_KEYSTATE_SHIFT", 1016),
         ("CHART_EVENT_OBJECT_CREATE", 38),
         ("CHART_EVENT_OBJECT_DELETE", 39),
         ("CHART_EVENT_MOUSE_MOVE", 40),
@@ -959,6 +987,12 @@ fn common_builtin_constant_names() -> &'static [&'static str] {
         "ANCHOR_CENTER",
         "ANCHOR_TOP",
         "ANCHOR_BOTTOM",
+        "STO_CLOSECLOSE",
+        "MAIN_LINE",
+        "PLUSDI_LINE",
+        "MINUSDI_LINE",
+        "OBJ_ARROW_THUMB_UP",
+        "OBJ_ARROW_THUMB_DOWN",
         "ALIGN_LEFT",
         "ALIGN_CENTER",
         "ALIGN_RIGHT",
@@ -1000,6 +1034,9 @@ fn common_builtin_constant_names() -> &'static [&'static str] {
         "OBJ_STDDEVCHANNEL",
         "OBJPROP_TIME",
         "OBJPROP_PRICE",
+        "OBJPROP_TIMEFRAMES",
+        "OBJ_ALL_PERIODS",
+        "OBJ_NO_PERIODS",
         "OBJPROP_ARROWCODE",
         "OBJPROP_COLOR",
         "OBJPROP_STYLE",
@@ -1044,6 +1081,8 @@ fn common_builtin_constant_names() -> &'static [&'static str] {
         "CHART_FIRST_VISIBLE_BAR",
         "CHART_VISIBLE_BARS",
         "CHART_WIDTH_IN_BARS",
+        "CHART_WIDTH_IN_PIXELS",
+        "TERMINAL_KEYSTATE_SHIFT",
         "CHART_EVENT_OBJECT_CREATE",
         "CHART_EVENT_OBJECT_DELETE",
         "CHART_EVENT_MOUSE_MOVE",

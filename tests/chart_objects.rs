@@ -112,6 +112,27 @@ int Objects()
 }
 
 #[test]
+fn objects_total_and_name_filter_by_type_with_optional_window() {
+    let source = r#"
+int Filter()
+{
+    long chart = ChartID();
+    ObjectCreate(chart, "Trend", OBJ_TREND, 0, 1000, 1.2, 2000, 1.3);
+    ObjectCreate(chart, "Arrow", OBJ_ARROW, 0, 1000, 1.2);
+    int all = ObjectsTotal(chart, -1, -1);
+    int trends = ObjectsTotal(chart, -1, OBJ_TREND);
+    int arrows = ObjectsTotal(chart, -1, OBJ_ARROW);
+    string trend_name = ObjectName(chart, 0, -1, OBJ_TREND);
+    string arrow_name = ObjectName(chart, 0, -1, OBJ_ARROW);
+    if(all == 2 && trends == 1 && arrows == 1 && trend_name == "Trend" && arrow_name == "Arrow") return 7;
+    return 0;
+}
+"#;
+    let (value, _, _, _) = run(source, "Filter");
+    assert_eq!(value, Value::Int(7));
+}
+
+#[test]
 fn object_properties_are_stored_and_modifiable() {
     let source = r#"
 void Setup()

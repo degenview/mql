@@ -769,8 +769,8 @@ returns and `_LastError` effects are tested per function when implemented.
   `iTime`, `iOpen`, `iHigh`, `iLow`, `iClose`, `iTickVolume`, `iRealVolume`, `iVolume`,
   `iSpread`, `iBars`, `iBarShift`, `iHighest`, `iLowest`.
 - **Built-in indicator handles:** `iMA`, `iRSI`, `iATR`, `iMACD`, `iBands`, `iStochastic`,
-  `iADX`, `iCCI`, `iStdDev`, `iMomentum`, `iOBV`, `iVolumes`, `iSAR`, `iCustom`
-  (further built-ins added from corpus frequency, each measured against MT5).
+  `iADX`, `iWPR`, `iDeMarker`, `iCCI`, `iStdDev`, `iMomentum`, `iOBV`, `iVolumes`, `iSAR`,
+  `iCustom` (further built-ins added from corpus frequency, each measured against MT5).
 - **Symbol/timeframe:** `Symbol`, `Period`, `Digits`, `Point`, `SymbolInfoDouble`,
   `SymbolInfoInteger`, `SymbolInfoString`, `SymbolInfoTick`.
 - **Events:** `OnInit`, `OnCalculate` (both signatures), `OnDeinit`, `OnTimer`,

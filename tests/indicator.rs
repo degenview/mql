@@ -388,6 +388,97 @@ int OnCalculate(const int rates_total, const int prev_calculated, const datetime
 }
 
 #[test]
+fn wpr_and_demarker_handles_copy_values() {
+    let source = r#"
+#property indicator_chart_window
+#property indicator_buffers 2
+#property indicator_plots 2
+double W[];
+double D[];
+int OnInit()
+{
+    SetIndexBuffer(0, W, INDICATOR_DATA);
+    SetIndexBuffer(1, D, INDICATOR_DATA);
+    return INIT_SUCCEEDED;
+}
+int OnCalculate(const int rates_total, const int prev_calculated, const datetime &time[], const double &open[], const double &high[], const double &low[], const double &close[], const long &tick_volume[], const long &volume[], const int &spread[])
+{
+    int hw = iWPR(_Symbol, _Period, 5);
+    int hd = iDeMarker(_Symbol, _Period, 5);
+    double w[2];
+    double d[2];
+    int cw = CopyBuffer(hw, 0, 0, 2, w);
+    int cd = CopyBuffer(hd, 0, 0, 2, d);
+    W[0] = hw >= 0 ? 1.0 : 0.0;
+    W[1] = cw;
+    W[2] = w[0];
+    W[3] = w[1];
+    D[0] = hd >= 0 ? 1.0 : 0.0;
+    D[1] = cd;
+    D[2] = d[1];
+    return rates_total;
+}
+"#;
+    let parsed = parse(source, &ParseOptions::default());
+    assert!(
+        parsed.diagnostics.is_empty(),
+        "{}",
+        parsed.render_diagnostics()
+    );
+    let checked = parsed.check();
+    assert!(checked.is_ok(), "{:?}", checked.diagnostics);
+    let lowered = lower(checked.program);
+    let host = TestHost::new(make_bars(30));
+    let mut interp = Interpreter::new(lowered, &host, Limits::default());
+    assert_eq!(interp.run_on_init().unwrap(), 0);
+    let result = interp.run_on_calculate(0).unwrap();
+    let w = &result.buffers[0].values;
+    let d = &result.buffers[1].values;
+    assert_eq!(w[0], 1.0);
+    assert_eq!(w[1], 2.0);
+    assert!((-100.0..=0.0).contains(&w[2]));
+    assert!((-100.0..=0.0).contains(&w[3]));
+    assert_eq!(d[0], 1.0);
+    assert_eq!(d[1], 2.0);
+    assert!((0.0..=1.0).contains(&d[2]));
+}
+
+#[test]
+fn indicator_set_double_accepts_a_level_modifier() {
+    let source = r#"
+#property indicator_separate_window
+#property indicator_buffers 1
+#property indicator_plots 1
+#property indicator_type1 DRAW_LINE
+#property indicator_level1 10.0
+double Out[];
+int OnInit()
+{
+    SetIndexBuffer(0, Out, INDICATOR_DATA);
+    IndicatorSetDouble(INDICATOR_LEVELVALUE, 0, 42.5);
+    return INIT_SUCCEEDED;
+}
+int OnCalculate(const int rates_total, const int prev_calculated, const datetime &time[], const double &open[], const double &high[], const double &low[], const double &close[], const long &tick_volume[], const long &volume[], const int &spread[])
+{
+    return rates_total;
+}
+"#;
+    let parsed = parse(source, &ParseOptions::default());
+    assert!(
+        parsed.diagnostics.is_empty(),
+        "{}",
+        parsed.render_diagnostics()
+    );
+    let checked = parsed.check();
+    assert!(checked.is_ok(), "{:?}", checked.diagnostics);
+    let lowered = lower(checked.program);
+    let host = TestHost::new(make_bars(10));
+    let mut interp = Interpreter::new(lowered, &host, Limits::default());
+    assert_eq!(interp.run_on_init().unwrap(), 0);
+    assert_eq!(interp.indicator_metadata().levels[0].value, 42.5);
+}
+
+#[test]
 fn indicator_buffer_series_flag_set_before_binding_is_kept() {
     let source = r#"
 #property indicator_chart_window

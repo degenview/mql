@@ -472,6 +472,29 @@ int Loops()
 }
 
 #[test]
+fn time_current_can_fill_mql_datetime() {
+    let source = r#"
+int CurrentParts()
+{
+    MqlDateTime parts;
+    datetime now = TimeCurrent(parts);
+    MqlDateTime check;
+    TimeToStruct(now, check);
+    bool same = parts.year == check.year && parts.mon == check.mon && parts.day == check.day
+        && parts.hour == check.hour && parts.min == check.min && parts.sec == check.sec;
+    return same ? 1 : 0;
+}
+int QuietPlaySound()
+{
+    if(false) PlaySound("alert.wav");
+    return 7;
+}
+"#;
+    assert_eq!(run(source, "CurrentParts", vec![]).0.unwrap(), int(1));
+    assert_eq!(run(source, "QuietPlaySound", vec![]).0.unwrap(), int(7));
+}
+
+#[test]
 fn datetime_and_date_functions() {
     let source = r#"
 int DateTime()

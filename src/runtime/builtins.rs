@@ -41,6 +41,7 @@ pub(crate) fn ref_args(id: BuiltinId) -> &'static [usize] {
             &[1]
         }
         BuiltinId::CharArrayToString | BuiltinId::ShortArrayToString => &[],
+        BuiltinId::TimeCurrent => &[0],
         BuiltinId::ColorToPRGB => &[1, 2, 3],
         BuiltinId::SetIndexBuffer => &[1],
         BuiltinId::SymbolInfoTick => &[1],
@@ -864,7 +865,15 @@ pub(crate) fn invoke(
         }
 
         // ------------------------------------------------------------------ date and time
-        TimeCurrent | TimeLocal | TimeGMT | TimeTradeServer => {
+        TimeCurrent => {
+            let seconds = interp.host_now_ms().div_euclid(1000);
+            if !args.is_empty() {
+                let fields = time_struct_values(seconds);
+                *value_mut(args, 0, span)? = Value::Struct(0, fields);
+            }
+            Ok(Value::Datetime(seconds))
+        }
+        TimeLocal | TimeGMT | TimeTradeServer => {
             Ok(Value::Datetime(interp.host_now_ms().div_euclid(1000)))
         }
         PeriodSeconds => {
@@ -1673,6 +1682,34 @@ pub(crate) fn invoke(
                 vec![main, plus, minus],
             ))
         }
+        IWPR => {
+            let symbol = string(args, 0, span)?;
+            let period = integer(args, 1, span)? as i32;
+            let wpr_period = optional_integer(args, 2, 14, span)?.max(1) as usize;
+            let Some(bars) = bars_for(interp, &symbol, period) else {
+                return Ok(Value::Int(-1));
+            };
+            Ok(make_indicator_handle(
+                interp,
+                symbol,
+                period,
+                vec![wpr_values(&bars, wpr_period)],
+            ))
+        }
+        IDEMARKER => {
+            let symbol = string(args, 0, span)?;
+            let period = integer(args, 1, span)? as i32;
+            let ma_period = optional_integer(args, 2, 14, span)?.max(1) as usize;
+            let Some(bars) = bars_for(interp, &symbol, period) else {
+                return Ok(Value::Int(-1));
+            };
+            Ok(make_indicator_handle(
+                interp,
+                symbol,
+                period,
+                vec![demarker_values(&bars, ma_period)],
+            ))
+        }
         ICCI => {
             let symbol = string(args, 0, span)?;
             let period = integer(args, 1, span)? as i32;
@@ -2002,22 +2039,30 @@ pub(crate) fn invoke(
             ))
         }
         ObjectName => {
-            let (chart_id, position) = if args.len() >= 2
+            let (chart_id, position, type_filter) = if args.len() >= 2
                 && !matches!(args.first().map(|a| &a.value), Some(Value::String(_)))
             {
+                let filter = if args.len() >= 4 {
+                    integer(args, 3, span)? as i32
+                } else {
+                    -1
+                };
                 (
                     normalize_chart_id(interp, integer(args, 0, span)?),
                     integer(args, 1, span)?,
+                    filter,
                 )
             } else {
-                (interp.host_ref().chart_id(), integer(args, 0, span)?)
+                (interp.host_ref().chart_id(), integer(args, 0, span)?, -1)
             };
             if position < 0 {
                 return Ok(Value::String(String::new()));
             }
             let mut current = 0i64;
             for object in &interp.chart.objects {
-                if object.chart_id == chart_id || chart_id == -1 {
+                if (object.chart_id == chart_id || chart_id == -1)
+                    && (type_filter == -1 || object.object_type == type_filter)
+                {
                     if current == position {
                         return Ok(Value::String(object.name.clone()));
                     }
@@ -3440,6 +3485,64 @@ fn atr_values(bars: &[Bar], period: usize, method: i32) -> Vec<f64> {
     moving_average_values(&tr, period, method)
 }
 
+fn wpr_values(bars: &[Bar], period: usize) -> Vec<f64> {
+    let mut out = vec![0.0; bars.len()];
+    if period == 0 {
+        return out;
+    }
+    for index in 0..bars.len() {
+        if index + 1 < period {
+            continue;
+        }
+        let start = index + 1 - period;
+        let mut highest = f64::NEG_INFINITY;
+        let mut lowest = f64::INFINITY;
+        for bar in bars.iter().skip(start).take(period) {
+            highest = highest.max(bar.high);
+            lowest = lowest.min(bar.low);
+        }
+        let close = bars.get(index).map_or(0.0, |bar| bar.close);
+        if highest > lowest
+            && let Some(slot) = out.get_mut(index)
+        {
+            *slot = -100.0 * (highest - close) / (highest - lowest);
+        }
+    }
+    out
+}
+
+fn demarker_values(bars: &[Bar], period: usize) -> Vec<f64> {
+    let mut out = vec![0.0; bars.len()];
+    let mut max_ma = vec![0.0; bars.len()];
+    let mut min_ma = vec![0.0; bars.len()];
+    for index in 1..bars.len() {
+        let (Some(bar), Some(prev)) = (bars.get(index), bars.get(index - 1)) else {
+            continue;
+        };
+        let de_max = (bar.high - prev.high).max(0.0);
+        let de_min = (prev.low - bar.low).max(0.0);
+        if let Some(slot) = max_ma.get_mut(index) {
+            *slot = de_max;
+        }
+        if let Some(slot) = min_ma.get_mut(index) {
+            *slot = de_min;
+        }
+    }
+    let max_sma = sma_values(&max_ma, period);
+    let min_sma = sma_values(&min_ma, period);
+    for index in 0..bars.len() {
+        let max_part = max_sma.get(index).copied().unwrap_or(0.0);
+        let min_part = min_sma.get(index).copied().unwrap_or(0.0);
+        let total = max_part + min_part;
+        if total > 0.0
+            && let Some(slot) = out.get_mut(index)
+        {
+            *slot = max_part / total;
+        }
+    }
+    out
+}
+
 fn stochastic_parts(bars: &[Bar], period: usize, price_field: i64) -> (Vec<f64>, Vec<f64>) {
     let mut numerator = vec![0.0; bars.len()];
     let mut denominator = vec![0.0; bars.len()];
@@ -3730,10 +3833,16 @@ fn parse_chart_filter(
     if args.is_empty() {
         return Ok((interp.host_ref().chart_id(), -1));
     }
-    if args.len() >= 2 {
+    if args.len() >= 3 {
         let chart_id = normalize_chart_id(interp, integer(args, 0, span)?);
-        let type_filter = integer(args, 1, span)? as i32;
+        let _sub_window = integer(args, 1, span)?;
+        let type_filter = integer(args, 2, span)? as i32;
         return Ok((chart_id, type_filter));
+    }
+    if args.len() == 2 {
+        let chart_id = normalize_chart_id(interp, integer(args, 0, span)?);
+        let _sub_window = integer(args, 1, span)?;
+        return Ok((chart_id, -1));
     }
     let first = integer(args, 0, span)?;
     if first < 0 {

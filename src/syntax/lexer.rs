@@ -18,11 +18,13 @@ pub struct Lexer<'a> {
 
 impl<'a> Lexer<'a> {
     pub fn new(source: &'a str, file: FileId) -> Self {
+        // A UTF-8 byte-order mark is not MQL5 source; start after it when present.
+        let pos = usize::from(source.starts_with('\u{feff}')) * '\u{feff}'.len_utf8();
         Self {
             source,
             bytes: source.as_bytes(),
             file,
-            pos: 0,
+            pos,
         }
     }
 
@@ -889,12 +891,18 @@ fn parse_date_literal(content: &str) -> Option<i64> {
     let date = parts.next()?;
     let time = parts.next();
     let mut pieces = date.split('.');
-    let year: i64 = pieces.next()?.parse().ok()?;
-    let month: i64 = pieces.next()?.parse().ok()?;
-    let day: i64 = pieces.next()?.parse().ok()?;
+    let first: i64 = pieces.next()?.parse().ok()?;
+    let middle: i64 = pieces.next()?.parse().ok()?;
+    let last: i64 = pieces.next()?.parse().ok()?;
     if pieces.next().is_some() {
         return None;
     }
+    // MetaTrader accepts both `yyyy.mm.dd` and `dd.mm.yyyy` in D'...' literals.
+    let (year, month, day) = if (1970..=3000).contains(&first) {
+        (first, middle, last)
+    } else {
+        (last, middle, first)
+    };
     let (hour, minute, second) = match time {
         Some(time) => {
             let mut pieces = time.split(':');

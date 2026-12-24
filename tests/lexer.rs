@@ -134,6 +134,23 @@ fn lexes_strings_characters_dates_colors_and_binary() {
 }
 
 #[test]
+fn utf8_bom_is_ignored_and_day_first_dates_lex() {
+    let source = "\u{feff}datetime a = D'01.01.1970'; datetime b = D'31.12.1999 23:59:58'; datetime c = D'1999.12.31 23:59:58';";
+    let (kinds, codes, _) = tokenize(source);
+    assert!(codes.is_empty(), "{codes:?}");
+    let dates: Vec<i64> = kinds
+        .iter()
+        .filter_map(|kind| match kind {
+            TokenKind::DateLit(value) => Some(*value),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(dates.len(), 3);
+    assert_eq!(dates[0], 0);
+    assert_eq!(dates[1], dates[2]);
+}
+
+#[test]
 fn string_escapes_and_unknown_escape_diagnostic() {
     let (kinds, codes, interner) = tokenize(r#""tab\there\\quote\"end\q""#);
     assert!(codes.contains(&Code::InvalidEscape), "{codes:?}");
