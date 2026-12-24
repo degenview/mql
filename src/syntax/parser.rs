@@ -2207,7 +2207,20 @@ impl<'a> Parser<'a> {
     // ---------------------------------------------------------------- expressions
 
     fn parse_expr(&mut self) -> ExprId {
-        self.parse_assignment()
+        self.parse_comma_expr()
+    }
+
+    fn parse_comma_expr(&mut self) -> ExprId {
+        let start = self.peek().map_or(self.eof_span(), |token| token.span);
+        let first = self.parse_assignment();
+        if !self.at_punct(Punct::Comma) {
+            return first;
+        }
+        let mut items = vec![first];
+        while self.eat_punct(Punct::Comma) {
+            items.push(self.parse_assignment());
+        }
+        self.expr_node(ExprKind::Comma(items), start)
     }
 
     fn parse_assignment(&mut self) -> ExprId {
@@ -2669,7 +2682,7 @@ impl<'a> Parser<'a> {
         while !self.at_eof() && !self.at_punct(Punct::RParen) && !self.stopped {
             let before = self.pos;
             let before_pending = self.pending_gt.is_some();
-            let arg = self.parse_expr();
+            let arg = self.parse_assignment();
             args.push(arg);
             if self.eat_punct(Punct::Comma) {
                 continue;

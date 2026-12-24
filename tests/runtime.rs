@@ -249,6 +249,24 @@ int Deleted()
 }
 
 #[test]
+fn comma_operator_and_multiple_for_expressions() {
+    let source = r#"
+int CommaLoops()
+{
+    int sum = 0;
+    for(int i = 0, j = 5; i < j; i++, j--)
+        sum += i * 10 + j;
+    int a = 1, b = 2;
+    a = (a = 3, b = 4);
+    for(a = 1, b = 2; a < 3; a++, b += 2)
+        sum += b;
+    return sum + a * 100;
+}
+"#;
+    assert_eq!(run(source, "CommaLoops", vec![]).0.unwrap(), int(348));
+}
+
+#[test]
 fn automatic_class_objects_construct_without_new() {
     let source = r#"
 class Counter

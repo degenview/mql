@@ -150,7 +150,7 @@ Reason is shown for every `R`/`W` and for deferred items.
 | `static`, `const`, `input`, `input group`, `sinput`, `extern` | S1–S3 | Inputs are read-only and set before `OnInit`; complex/array inputs are compile errors. |
 | Static and dynamic arrays (up to 4 dimensions), `ArraySetAsSeries` | S1–S3 | §8. |
 | Control flow: `if`/`else`, `switch`, `for`, `while`, `do…while`, `break`, `continue`, `return` | S1–S3 | |
-| Operators: arithmetic, comparison, logical, bitwise, shift, ternary, casts, assignment, `++`/`--`, `[]`, `.`, `::` | S1–S3 | Integer division truncates toward zero (documented); overflow and division by zero measured. |
+| Operators: arithmetic, comparison, logical, bitwise, shift, comma, ternary, casts, assignment, `++`/`--`, `[]`, `.`, `::` | S1–S3 | Integer division truncates toward zero (documented); overflow and division by zero measured. |
 | Literals: decimal/hex/binary integers, floats, strings with escapes and adjacent concatenation, chars, `D'…'`, `C'…'`, `NULL`, `true`/`false` | S1–S3 | Non-documented escape/date forms measured. |
 | Object/array values returned from functions | S3 | Arrays cannot be returned; objects returned need a copy constructor (documented). |
 
@@ -303,7 +303,8 @@ mixed expressions. Stage 3 measures each on MT5 and records the result.
 - `ArraySetAsSeries(array, flag)` makes index 0 the newest element for dynamic non-multidim
   arrays; `ArrayGetAsSeries` queries it. Input arrays of `OnCalculate` and indicator buffers
   are **not** guaranteed to be series-indexed; scripts call `ArraySetAsSeries` explicitly.
-  Binding via `SetIndexBuffer` resets the array to common (non-series) indexing.
+  Binding via `SetIndexBuffer` resets the array to common (non-series) indexing; the series
+  flag set afterwards on an indicator buffer persists across `OnCalculate` calls.
 - `Copy*` series functions write results oldest-at-start in memory. The target's series flag
   changes which physical element is index 0 for the script, not the order in memory:
   with series indexing, `out[0]` is the newest copied value; without it, `out[0]` is the oldest.
@@ -745,8 +746,8 @@ returns and `_LastError` effects are tested per function when implemented.
   `ArrayIsSeries`, `ArrayIsDynamic`, `ArrayInitialize`, `ArrayFill`, `ArrayCopy`, `ArraySort`,
   `ArrayBsearch`, `ArrayMaximum`, `ArrayMinimum`, `ArrayInsert`, `ArrayRemove`, `ArrayReverse`,
   `ArraySwap`, `ArrayFree`.
-- **Date/time:** `TimeCurrent`, `TimeLocal`, `TimeGMT`, `TimeTradeServer`, `TimeDay`,
-  `TimeDayOfWeek`, `TimeHour`, `TimeMinute`, `TimeMonth`, `TimeSeconds`, `TimeYear`,
+- **Date/time:** `TimeCurrent`, `TimeLocal`, `TimeGMT`, `TimeTradeServer`, `PeriodSeconds`,
+  `TimeDay`, `TimeDayOfWeek`, `TimeHour`, `TimeMinute`, `TimeMonth`, `TimeSeconds`, `TimeYear`,
   `TimeDayOfYear`.
 - **Common/error:** `Print`, `PrintFormat`, `Comment`, `Alert`, `GetLastError`,
   `ResetLastError`, `SetUserError`, `GetTickCount`, `GetTickCount64`, `GetMicrosecondCount`,
@@ -759,7 +760,10 @@ returns and `_LastError` effects are tested per function when implemented.
 - **Buffers/plots:** `SetIndexBuffer`, `PlotIndexSetInteger`, `PlotIndexSetDouble`,
   `PlotIndexSetString`, `PlotIndexGetInteger`, `PlotIndexGetDouble`, `PlotIndexGetString`,
   `IndicatorSetInteger`, `IndicatorSetDouble`, `IndicatorSetString`, `IndicatorParameters`,
-  `IndicatorRelease`, `CopyBuffer`, `BarsCalculated`.
+  `IndicatorRelease`, `CopyBuffer`, `BarsCalculated`. `CopyBuffer` into a bound indicator
+  buffer writes in place and keeps the full `rates_total` allocation, including partial
+  incremental copies; `iMA`/`iRSI`/etc. treat a `NULL`/empty symbol and period `0` as the
+  current chart series.
 - **Series:** `Bars`, `SeriesInfoInteger`, `CopyRates`, `CopyTime`, `CopyOpen`, `CopyHigh`,
   `CopyLow`, `CopyClose`, `CopyTickVolume`, `CopyRealVolume`, `CopySpread`, `CopySeries`,
   `iTime`, `iOpen`, `iHigh`, `iLow`, `iClose`, `iTickVolume`, `iRealVolume`, `iVolume`,

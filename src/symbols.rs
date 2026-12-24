@@ -152,6 +152,7 @@ pub const BUILTIN_FUNCTIONS: &[&str] = &[
     "TimeLocal",
     "TimeGMT",
     "TimeTradeServer",
+    "PeriodSeconds",
     // Common (stage 3)
     "Print",
     "PrintFormat",
@@ -170,6 +171,8 @@ pub const BUILTIN_FUNCTIONS: &[&str] = &[
     "TerminalInfoString",
     "MQLInfoInteger",
     "MQLInfoString",
+    "SendMail",
+    "SendNotification",
     // Buffers, plots, series and symbol info (stage 4)
     "SetIndexBuffer",
     "PlotIndexSetInteger",
@@ -367,6 +370,9 @@ pub const BUILTIN_CONSTANTS: &[&str] = &[
     "COPY_RATES_SPREAD",
     "COPY_RATES_OHLC",
     "COPY_RATES_OHLCT",
+    "ANCHOR_TOP",
+    "ANCHOR_BOTTOM",
+    "OBJPROP_ARROWCODE",
 ];
 
 /// Names a parsed syntax tree declares, plus the static keyword/builtin lists.

@@ -867,6 +867,14 @@ pub(crate) fn invoke(
         TimeCurrent | TimeLocal | TimeGMT | TimeTradeServer => {
             Ok(Value::Datetime(interp.host_now_ms().div_euclid(1000)))
         }
+        PeriodSeconds => {
+            let period = if args.is_empty() {
+                interp.host_ref().period()
+            } else {
+                integer(args, 0, span)? as i32
+            };
+            Ok(Value::Int(period_seconds(interp, period)))
+        }
         // ------------------------------------------------------------------ indicator host (stage 4)
         SetIndexBuffer => {
             let index = integer(args, 0, span)?;
@@ -1111,11 +1119,22 @@ pub(crate) fn invoke(
                 .host_ref()
                 .bars(&handle_data.symbol, handle_data.period)
                 .map(|bars| bars.to_vec());
-            let values = select_handle_values(buffer, bars.as_deref(), &start, count);
+            let (values, date_start) = select_handle_values(buffer, bars.as_deref(), &start, count);
             let copied = values.len() as i64;
-            let elements: Vec<Value> = values.into_iter().map(Value::Float).collect();
             if args.len() > 4 {
-                set_series_array(value_mut(args, 4, span)?, elements, Value::Float(0.0));
+                let target = value_mut(args, 4, span)?;
+                if matches!(target, Value::Array(array) if array.is_buffer) {
+                    write_indicator_buffer_copy(
+                        target,
+                        &values,
+                        &start,
+                        date_start,
+                        bars.as_deref(),
+                    );
+                } else {
+                    let elements: Vec<Value> = values.into_iter().map(Value::Float).collect();
+                    set_series_array(target, elements, Value::Float(0.0));
+                }
             }
             Ok(Value::Int(copied))
         }
@@ -1138,20 +1157,14 @@ pub(crate) fn invoke(
                     interp.host_ref().period(),
                 )
             };
-            let count = interp
-                .host_ref()
-                .bars(&symbol, period)
-                .map_or(0, |bars| bars.len() as i64);
+            let count = bars_for(interp, &symbol, period).map_or(0, |bars| bars.len() as i64);
             Ok(Value::Int(count))
         }
         SeriesInfoInteger => {
             let symbol = string(args, 0, span)?;
             let period = integer(args, 1, span)? as i32;
             let property = integer(args, 2, span)?;
-            let bars = interp
-                .host_ref()
-                .bars(&symbol, period)
-                .map(|bars| bars.to_vec());
+            let bars = bars_for(interp, &symbol, period);
             let known = matches!(property, 0 | 1 | 2 | 4 | 5) && bars.is_some();
             let value = match (property, bars.as_deref()) {
                 (0, Some(bars)) => bars.len() as i64,
@@ -1188,11 +1201,7 @@ pub(crate) fn invoke(
                     "CopySeries needs one output array per flag in rates_mask",
                 ));
             }
-            let Some(bars) = interp
-                .host_ref()
-                .bars(&symbol, period)
-                .map(|bars| bars.to_vec())
-            else {
+            let Some(bars) = bars_for(interp, &symbol, period) else {
                 return Ok(Value::Int(-1));
             };
             let selected = select_bars(&bars, &Value::Int(start), count);
@@ -1271,11 +1280,7 @@ pub(crate) fn invoke(
             let period = integer(args, 1, span)? as i32;
             let start_value = value_at(args, 2, span)?;
             let count = integer(args, 3, span)?;
-            let Some(bars) = interp
-                .host_ref()
-                .bars(&symbol, period)
-                .map(|bars| bars.to_vec())
-            else {
+            let Some(bars) = bars_for(interp, &symbol, period) else {
                 return Ok(Value::Int(-1));
             };
             let selected = select_bars(&bars, start_value, count);
@@ -1323,7 +1328,7 @@ pub(crate) fn invoke(
             let symbol = string(args, 0, span)?;
             let period = integer(args, 1, span)? as i32;
             let shift = integer(args, 2, span)?;
-            let Some(bars) = interp.host_ref().bars(&symbol, period) else {
+            let Some(bars) = bars_for(interp, &symbol, period) else {
                 return Ok(Value::Int(0));
             };
             if shift < 0 || shift as usize >= bars.len() {
@@ -1350,11 +1355,7 @@ pub(crate) fn invoke(
             let period = integer(args, 1, span)? as i32;
             let target = integer(args, 2, span)?;
             let exact = args.len() > 3 && value_at(args, 3, span)?.truthy();
-            let Some(bars) = interp
-                .host_ref()
-                .bars(&symbol, period)
-                .map(|bars| bars.to_vec())
-            else {
+            let Some(bars) = bars_for(interp, &symbol, period) else {
                 return Ok(Value::Int(-1));
             };
             let mut found: Option<usize> = None;
@@ -1379,11 +1380,7 @@ pub(crate) fn invoke(
             let mode = integer(args, 2, span)?;
             let count = optional_integer(args, 3, -1, span)?;
             let start = optional_integer(args, 4, 0, span)?;
-            let Some(bars) = interp
-                .host_ref()
-                .bars(&symbol, period)
-                .map(|bars| bars.to_vec())
-            else {
+            let Some(bars) = bars_for(interp, &symbol, period) else {
                 return Ok(Value::Int(-1));
             };
             if bars.is_empty() || start < 0 || start as usize >= bars.len() {
@@ -1434,7 +1431,7 @@ pub(crate) fn invoke(
         Digits => Ok(Value::Int(i64::from(interp.host_ref().digits()))),
         Point => Ok(Value::Float(interp.host_ref().point())),
         SymbolInfoDouble => {
-            let symbol = string(args, 0, span)?;
+            let symbol = resolve_series_symbol(interp, &string(args, 0, span)?);
             let property = integer(args, 1, span)?.max(0) as i32;
             let value = interp
                 .host_ref()
@@ -1452,7 +1449,7 @@ pub(crate) fn invoke(
             Ok(Value::Float(value))
         }
         SymbolInfoInteger => {
-            let symbol = string(args, 0, span)?;
+            let symbol = resolve_series_symbol(interp, &string(args, 0, span)?);
             let property = integer(args, 1, span)?.max(0) as i32;
             let value = interp
                 .host_ref()
@@ -1481,7 +1478,7 @@ pub(crate) fn invoke(
             Ok(Value::Int(value))
         }
         SymbolInfoString => {
-            let symbol = string(args, 0, span)?;
+            let symbol = resolve_series_symbol(interp, &string(args, 0, span)?);
             let property = integer(args, 1, span)?.max(0) as i32;
             let value = interp
                 .host_ref()
@@ -1490,12 +1487,9 @@ pub(crate) fn invoke(
             Ok(Value::String(value))
         }
         SymbolInfoTick => {
-            let symbol = string(args, 0, span)?;
-            let last = interp
-                .host_ref()
-                .bars(&symbol, interp.host_ref().period())
-                .and_then(|bars| bars.last())
-                .copied();
+            let symbol = resolve_series_symbol(interp, &string(args, 0, span)?);
+            let last = bars_for(interp, &symbol, interp.host_ref().period())
+                .and_then(|bars| bars.last().copied());
             let fields = if let Some(bar) = last {
                 vec![
                     Value::Datetime(bar.time),
@@ -1840,8 +1834,8 @@ pub(crate) fn invoke(
             ))
         }
         ICUSTOM => {
-            let symbol = string(args, 0, span)?;
-            let period = integer(args, 1, span)? as i32;
+            let symbol = resolve_series_symbol(interp, &string(args, 0, span)?);
+            let period = resolve_series_period(interp, integer(args, 1, span)? as i32);
             let name = string(args, 2, span)?;
             let Some(source) = interp
                 .host_ref()
@@ -3099,11 +3093,93 @@ fn select_bars(bars: &[Bar], start_value: &Value, count: i64) -> Vec<Bar> {
     }
 }
 
+fn resolve_series_symbol(interp: &Interpreter<'_>, symbol: &str) -> String {
+    if symbol.is_empty() {
+        interp.host_ref().symbol().to_owned()
+    } else {
+        symbol.to_owned()
+    }
+}
+
+fn resolve_series_period(interp: &Interpreter<'_>, period: i32) -> i32 {
+    if period == 0 {
+        interp.host_ref().period()
+    } else {
+        period
+    }
+}
+
 fn bars_for(interp: &Interpreter<'_>, symbol: &str, period: i32) -> Option<Vec<Bar>> {
+    let symbol = resolve_series_symbol(interp, symbol);
+    let period = resolve_series_period(interp, period);
     interp
         .host_ref()
-        .bars(symbol, period)
+        .bars(&symbol, period)
         .map(|bars| bars.to_vec())
+}
+
+fn period_seconds(interp: &Interpreter<'_>, period: i32) -> i64 {
+    let period = if period == 0 {
+        interp.host_ref().period()
+    } else {
+        period
+    };
+    match period {
+        1 => 60,
+        2 => 120,
+        3 => 180,
+        4 => 240,
+        5 => 300,
+        6 => 360,
+        10 => 600,
+        12 => 720,
+        15 => 900,
+        20 => 1200,
+        30 => 1800,
+        16385 => 3600,
+        16386 => 7200,
+        16387 => 10800,
+        16388 => 14400,
+        16390 => 21600,
+        16392 => 28800,
+        16396 => 43200,
+        16408 => 86400,
+        32769 => 604800,
+        49153 => 2592000,
+        _ => 0,
+    }
+}
+
+/// Writes a CopyBuffer result into an indicator buffer without changing its length. The buffer
+/// keeps its full rates_total allocation; a partial copy fills only the bars it requested.
+fn write_indicator_buffer_copy(
+    target: &mut Value,
+    values: &[f64],
+    start: &Value,
+    date_start: Option<usize>,
+    source_bars: Option<&[Bar]>,
+) {
+    let Value::Array(array) = target else {
+        return;
+    };
+    let len = array.elements.len();
+    if len == 0 || values.is_empty() {
+        return;
+    }
+    let begin = if let Some(index) = date_start {
+        let source_len = source_bars.map_or(len, |bars| bars.len());
+        let signed = len as isize - source_len as isize + index as isize;
+        signed.max(0) as usize
+    } else {
+        let start_pos = start.as_i64().unwrap_or(0).max(0) as usize;
+        let end = len.saturating_sub(start_pos);
+        end.saturating_sub(values.len())
+    };
+    for (offset, value) in values.iter().enumerate() {
+        if let Some(slot) = array.elements.get_mut(begin.saturating_add(offset)) {
+            *slot = Value::Float(*value);
+        }
+    }
 }
 
 fn make_indicator_handle(
@@ -3112,6 +3188,8 @@ fn make_indicator_handle(
     period: i32,
     buffers: Vec<Vec<f64>>,
 ) -> Value {
+    let symbol = resolve_series_symbol(interp, &symbol);
+    let period = resolve_series_period(interp, period);
     let id = interp.indicator.next_handle;
     interp.indicator.next_handle = id.saturating_add(1);
     interp.indicator.handles.insert(
@@ -3528,25 +3606,26 @@ fn select_handle_values(
     bars: Option<&[Bar]>,
     start_value: &Value,
     count: i64,
-) -> Vec<f64> {
+) -> (Vec<f64>, Option<usize>) {
     if let Value::Datetime(start_time) = start_value {
         let Some(bars) = bars else {
-            return Vec::new();
+            return (Vec::new(), None);
         };
         if bars.len() != values.len() || count <= 0 {
-            return Vec::new();
+            return (Vec::new(), None);
         }
         let Some(index) = bars.iter().position(|bar| bar.time >= *start_time) else {
-            return Vec::new();
+            return (Vec::new(), None);
         };
-        return values
+        let selected = values
             .iter()
             .skip(index)
             .take(count as usize)
             .copied()
             .collect();
+        return (selected, Some(index));
     }
-    select_values(values, start_value, count)
+    (select_values(values, start_value, count), None)
 }
 
 struct ScopedHost<'a> {

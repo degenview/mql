@@ -316,7 +316,7 @@ impl Printer<'_> {
             self.push_symbol(member.name);
             if let Some(value) = member.value {
                 self.out.push_str(" = ");
-                self.expr(value, 0);
+                self.expr(value, 1);
             }
         }
         if !enum_decl.members.is_empty() {
@@ -452,13 +452,13 @@ impl Printer<'_> {
         for dim in &decl.dims {
             self.out.push('[');
             if let Some(size) = dim.size {
-                self.expr(size, 0);
+                self.expr(size, 1);
             }
             self.out.push(']');
         }
         if let Some(init) = decl.init {
             self.out.push_str(" = ");
-            self.expr(init, 0);
+            self.expr(init, 1);
         }
     }
 
@@ -517,13 +517,13 @@ impl Printer<'_> {
             for dim in &param.dims {
                 self.out.push('[');
                 if let Some(size) = dim.size {
-                    self.expr(size, 0);
+                    self.expr(size, 1);
                 }
                 self.out.push(']');
             }
             if let Some(default) = param.default {
                 self.out.push_str(" = ");
-                self.expr(default, 0);
+                self.expr(default, 1);
             }
         }
         self.out.push(')');
@@ -545,14 +545,14 @@ impl Printer<'_> {
                 self.push_symbol(init.name);
                 if let Some(value) = init.value {
                     self.out.push_str(" = ");
-                    self.expr(value, 0);
+                    self.expr(value, 1);
                 } else {
                     self.out.push('(');
                     for (arg_index, arg) in init.args.iter().enumerate() {
                         if arg_index > 0 {
                             self.out.push_str(", ");
                         }
-                        self.expr(*arg, 0);
+                        self.expr(*arg, 1);
                     }
                     self.out.push(')');
                 }
@@ -626,7 +626,7 @@ impl Printer<'_> {
             }
             StmtKind::Switch { value, cases } => {
                 self.out.push_str("switch (");
-                self.expr(*value, 0);
+                self.expr(*value, 1);
                 self.out.push_str(") {\n");
                 self.indent = self.indent.saturating_add(1);
                 for case in cases {
@@ -693,13 +693,13 @@ impl Printer<'_> {
                 self.out.push_str("return");
                 if let Some(value) = value {
                     self.out.push(' ');
-                    self.expr(*value, 0);
+                    self.expr(*value, 1);
                 }
                 self.out.push(';');
             }
             StmtKind::Delete(value) => {
                 self.out.push_str("delete ");
-                self.expr(*value, 0);
+                self.expr(*value, 1);
                 self.out.push(';');
             }
         }
@@ -765,7 +765,7 @@ impl Printer<'_> {
                     _ => false,
                 };
                 if op.is_postfix() {
-                    self.expr(*operand, 15);
+                    self.expr(*operand, 16);
                     self.out.push_str(op.as_str());
                 } else {
                     self.out.push_str(op.as_str());
@@ -774,12 +774,12 @@ impl Printer<'_> {
                         self.expr(*operand, 0);
                         self.out.push(')');
                     } else {
-                        self.expr(*operand, 14);
+                        self.expr(*operand, 15);
                     }
                 }
             }
             ExprKind::Binary { op, lhs, rhs } => {
-                let precedence = op.precedence().saturating_add(2);
+                let precedence = op.precedence().saturating_add(3);
                 self.expr(*lhs, precedence);
                 self.out.push(' ');
                 self.out.push_str(op.as_str());
@@ -787,42 +787,42 @@ impl Printer<'_> {
                 self.expr(*rhs, precedence.saturating_add(1));
             }
             ExprKind::Assign { op, target, value } => {
-                self.expr(*target, 14);
+                self.expr(*target, 16);
                 self.out.push(' ');
                 self.out.push_str(op.as_str());
                 self.out.push(' ');
-                self.expr(*value, 0);
+                self.expr(*value, 1);
             }
             ExprKind::Ternary {
                 condition,
                 then_value,
                 else_value,
             } => {
-                self.expr(*condition, 2);
+                self.expr(*condition, 3);
                 self.out.push_str(" ? ");
                 self.expr(*then_value, 0);
                 self.out.push_str(" : ");
                 self.expr(*else_value, 1);
             }
             ExprKind::Call { callee, args } => {
-                self.expr(*callee, 15);
+                self.expr(*callee, 16);
                 self.out.push('(');
                 for (index, arg) in args.iter().enumerate() {
                     if index > 0 {
                         self.out.push_str(", ");
                     }
-                    self.expr(*arg, 0);
+                    self.expr(*arg, 1);
                 }
                 self.out.push(')');
             }
             ExprKind::Index { target, index } => {
-                self.expr(*target, 15);
+                self.expr(*target, 16);
                 self.out.push('[');
                 self.expr(*index, 0);
                 self.out.push(']');
             }
             ExprKind::Member { target, name } => {
-                self.expr(*target, 15);
+                self.expr(*target, 16);
                 self.out.push('.');
                 self.push_symbol(*name);
             }
@@ -839,13 +839,13 @@ impl Printer<'_> {
                         if index > 0 {
                             self.out.push_str(", ");
                         }
-                        self.expr(*arg, 0);
+                        self.expr(*arg, 1);
                     }
                     self.out.push(')');
                 }
                 for dim in dims {
                     self.out.push('[');
-                    self.expr(*dim, 0);
+                    self.expr(*dim, 1);
                     self.out.push(']');
                 }
             }
@@ -853,7 +853,7 @@ impl Printer<'_> {
                 self.out.push('(');
                 self.type_expr(*type_id);
                 self.out.push(')');
-                self.expr(*value, 14);
+                self.expr(*value, 15);
             }
             ExprKind::SizeofType(type_id) => {
                 self.out.push_str("sizeof(");
@@ -862,7 +862,7 @@ impl Printer<'_> {
             }
             ExprKind::SizeofExpr(value) => {
                 self.out.push_str("sizeof(");
-                self.expr(*value, 0);
+                self.expr(*value, 1);
                 self.out.push(')');
             }
             ExprKind::InitList(items) => {
@@ -871,9 +871,17 @@ impl Printer<'_> {
                     if index > 0 {
                         self.out.push_str(", ");
                     }
-                    self.expr(*item, 0);
+                    self.expr(*item, 1);
                 }
                 self.out.push('}');
+            }
+            ExprKind::Comma(items) => {
+                for (index, item) in items.iter().enumerate() {
+                    if index > 0 {
+                        self.out.push_str(", ");
+                    }
+                    self.expr(*item, 1);
+                }
             }
         }
     }
@@ -881,18 +889,19 @@ impl Printer<'_> {
 
 fn own_precedence(kind: &ExprKind) -> u8 {
     match kind {
-        ExprKind::Assign { .. } => 0,
-        ExprKind::Ternary { .. } => 1,
-        ExprKind::Binary { op, .. } => op.precedence().saturating_add(2),
+        ExprKind::Comma(_) => 0,
+        ExprKind::Assign { .. } => 1,
+        ExprKind::Ternary { .. } => 2,
+        ExprKind::Binary { op, .. } => op.precedence().saturating_add(3),
         ExprKind::Unary { op, .. } => {
             if op.is_postfix() {
-                15
+                16
             } else {
-                14
+                15
             }
         }
-        ExprKind::Call { .. } | ExprKind::Index { .. } | ExprKind::Member { .. } => 15,
-        _ => 16,
+        ExprKind::Call { .. } | ExprKind::Index { .. } | ExprKind::Member { .. } => 16,
+        _ => 17,
     }
 }
 

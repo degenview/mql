@@ -1392,6 +1392,13 @@ impl<'a> Interpreter<'a> {
                 args,
                 dims,
             } => self.eval_new(id, type_id, &args, &dims, span),
+            ExprKind::Comma(items) => {
+                let mut last = Value::Void;
+                for item in items {
+                    last = self.eval_expr(item)?;
+                }
+                Ok(last)
+            }
             ExprKind::Cast { value, .. } => {
                 let value = self.eval_expr(value)?;
                 coerce(value, &result_type)
@@ -2727,12 +2734,16 @@ impl<'a> Interpreter<'a> {
                 .find(|buffer| buffer.index == buffer_index)
                 .map(|buffer| buffer.values.as_slice())
                 .unwrap_or(&[]);
+            let as_series = matches!(
+                self.read_lvalue(&binding.lvalue, Span::dummy()),
+                Ok(Value::Array(array)) if array.as_series
+            );
             let elements: Vec<Value> = (0..rates_total)
                 .map(|index| Value::Float(old.get(index).copied().unwrap_or(0.0)))
                 .collect();
             let array = Value::Array(super::value::ArrayValue {
                 elements,
-                as_series: false,
+                as_series,
                 dynamic: true,
                 is_buffer: true,
                 default_element: Box::new(Value::Float(0.0)),

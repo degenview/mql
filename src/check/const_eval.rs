@@ -184,6 +184,13 @@ fn evaluate_expr(
             // A few pure numeric built-ins fold at compile time.
             fold_builtin_call(tree, *callee, args, resolver)
         }
+        ExprKind::Comma(items) => {
+            let mut last = ConstValue::Null;
+            for item in items {
+                last = evaluate(tree, *item, resolver)?;
+            }
+            Ok(last)
+        }
         _ => Err(ConstError::NotConstant),
     }
 }

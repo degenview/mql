@@ -551,6 +551,11 @@ impl Resolver<'_> {
                     self.resolve_expr(item);
                 }
             }
+            ExprKind::Comma(items) => {
+                for item in items {
+                    self.resolve_expr(item);
+                }
+            }
         }
     }
 

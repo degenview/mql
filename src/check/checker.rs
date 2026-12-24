@@ -1094,6 +1094,13 @@ impl Checker<'_> {
                 let _ = self.check_expr(*value);
                 Type::Int
             }
+            ExprKind::Comma(items) => {
+                let mut last = Type::Void;
+                for item in items {
+                    last = self.check_expr(*item);
+                }
+                last
+            }
             ExprKind::InitList(items) => {
                 for item in items {
                     let _ = self.check_expr(*item);

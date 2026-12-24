@@ -398,6 +398,9 @@ pub fn builtin_functions() -> HashMap<&'static str, BuiltinFunction> {
     add("SymbolInfoTick", &[String, Any], 2, false, Ret::Bool);
     add("EventSetTimer", &[Integer], 1, false, Ret::Bool);
     add("EventSetMillisecondTimer", &[Integer], 1, false, Ret::Bool);
+    add("PeriodSeconds", &[Integer], 0, false, Ret::Int);
+    add("SendMail", &[String, String], 2, false, Ret::Bool);
+    add("SendNotification", &[String], 1, false, Ret::Bool);
     add("EventKillTimer", &[], 0, false, Ret::Bool);
     add("EventChartCustom", &[Any], 1, true, Ret::Bool);
 
@@ -525,6 +528,7 @@ pub fn builtin_type(name: &str) -> Option<Type> {
         "ENUM_LINE_END",
         "ENUM_CALENDAR_EVENT_IMPORTANCE",
         "ENUM_TIMEFRAME_MODE",
+        "ENUM_ARROW_ANCHOR",
     ];
     if enum_names.contains(&name) {
         return Some(Type::Int);
@@ -755,6 +759,8 @@ pub fn builtin_values() -> Vec<(&'static str, Type, ConstValue)> {
         ("ANCHOR_RIGHT_UPPER", 6),
         ("ANCHOR_UPPER", 7),
         ("ANCHOR_CENTER", 8),
+        ("ANCHOR_TOP", 0),
+        ("ANCHOR_BOTTOM", 1),
         ("ALIGN_LEFT", 1),
         ("ALIGN_CENTER", 2),
         ("ALIGN_RIGHT", 0),
@@ -796,6 +802,7 @@ pub fn builtin_values() -> Vec<(&'static str, Type, ConstValue)> {
         ("OBJ_STDDEVCHANNEL", 6),
         ("OBJPROP_TIME", 8),
         ("OBJPROP_PRICE", 9),
+        ("OBJPROP_ARROWCODE", 14),
         ("OBJPROP_COLOR", 0),
         ("OBJPROP_STYLE", 1),
         ("OBJPROP_WIDTH", 2),
@@ -950,6 +957,8 @@ fn common_builtin_constant_names() -> &'static [&'static str] {
         "ANCHOR_RIGHT_UPPER",
         "ANCHOR_UPPER",
         "ANCHOR_CENTER",
+        "ANCHOR_TOP",
+        "ANCHOR_BOTTOM",
         "ALIGN_LEFT",
         "ALIGN_CENTER",
         "ALIGN_RIGHT",
@@ -991,6 +1000,7 @@ fn common_builtin_constant_names() -> &'static [&'static str] {
         "OBJ_STDDEVCHANNEL",
         "OBJPROP_TIME",
         "OBJPROP_PRICE",
+        "OBJPROP_ARROWCODE",
         "OBJPROP_COLOR",
         "OBJPROP_STYLE",
         "OBJPROP_WIDTH",

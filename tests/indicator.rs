@@ -326,6 +326,118 @@ int OnCalculate(const int rates_total, const int prev_calculated, const datetime
 }
 
 #[test]
+fn copy_buffer_into_indicator_buffer_fills_partial_calls_in_place() {
+    let source = r#"
+#property indicator_chart_window
+#property indicator_buffers 3
+#property indicator_plots 1
+#property indicator_type1 DRAW_LINE
+double Out[];
+double Atr[];
+double Rev[];
+int handle;
+int OnInit()
+{
+    SetIndexBuffer(0, Out, INDICATOR_DATA);
+    SetIndexBuffer(1, Atr, INDICATOR_CALCULATIONS);
+    SetIndexBuffer(2, Rev, INDICATOR_CALCULATIONS);
+    ArraySetAsSeries(Rev, true);
+    handle = iATR(_Symbol, _Period, 3);
+    return INIT_SUCCEEDED;
+}
+int OnCalculate(const int rates_total, const int prev_calculated, const datetime &time[], const double &open[], const double &high[], const double &low[], const double &close[], const long &tick_volume[], const long &volume[], const int &spread[])
+{
+    int to_copy = (prev_calculated > rates_total || prev_calculated <= 0) ? rates_total : rates_total - prev_calculated + 1;
+    if(CopyBuffer(handle, 0, 0, to_copy, Atr) <= 0) return 0;
+    if(CopyBuffer(handle, 0, 0, to_copy, Rev) <= 0) return 0;
+    int first = (prev_calculated > rates_total || prev_calculated <= 0) ? 0 : prev_calculated - 1;
+    for(int i = first; i < rates_total; i++)
+        if(i > 0)
+            Out[i] = Atr[i];
+    Out[0] = ArraySize(Atr);
+    Out[1] = Atr[rates_total - 1];
+    Out[2] = ArraySize(Rev);
+    Out[3] = Rev[0];
+    return rates_total;
+}
+"#;
+    let parsed = parse(source, &ParseOptions::default());
+    assert!(
+        parsed.diagnostics.is_empty(),
+        "{}",
+        parsed.render_diagnostics()
+    );
+    let checked = parsed.check();
+    assert!(checked.is_ok(), "{:?}", checked.diagnostics);
+    let lowered = lower(checked.program);
+    let host = TestHost::new(make_bars(100));
+    let mut interp = Interpreter::new(lowered, &host, Limits::default());
+    assert_eq!(interp.run_on_init().unwrap(), 0);
+    let first = interp.run_on_calculate(0).unwrap();
+    let out = &first.buffers[0].values;
+    assert_eq!(out[0], 100.0);
+    assert_eq!(out[2], 100.0);
+    assert_eq!(out[1], out[3]);
+    assert!(out[1] > 0.0);
+    let second = interp.run_on_calculate(100).unwrap();
+    let out = &second.buffers[0].values;
+    assert_eq!(out[0], 100.0);
+    assert_eq!(out[2], 100.0);
+    assert_eq!(out[1], out[3]);
+    assert!(out[1] > 0.0);
+}
+
+#[test]
+fn indicator_functions_accept_null_symbol_and_current_period() {
+    let source = r#"
+#property indicator_chart_window
+#property indicator_buffers 1
+#property indicator_plots 1
+double Out[];
+int OnInit() { SetIndexBuffer(0, Out, INDICATOR_DATA); return INIT_SUCCEEDED; }
+int OnCalculate(const int rates_total, const int prev_calculated, const datetime &time[], const double &open[], const double &high[], const double &low[], const double &close[], const long &tick_volume[], const long &volume[], const int &spread[])
+{
+    int handle = iMA(NULL, PERIOD_CURRENT, 3, 0, MODE_SMA, PRICE_CLOSE);
+    double values[];
+    int copied = CopyBuffer(handle, 0, 0, 2, values);
+    Out[0] = handle >= 0 ? 1.0 : 0.0;
+    Out[1] = copied;
+    Out[2] = values[0];
+    Out[3] = values[1];
+    Out[4] = iClose(NULL, 0, 0);
+    Out[5] = PeriodSeconds();
+    Out[6] = PeriodSeconds(PERIOD_CURRENT);
+    Out[7] = PeriodSeconds(PERIOD_M5);
+    Out[8] = Bars(NULL, 0);
+    return rates_total;
+}
+"#;
+    let parsed = parse(source, &ParseOptions::default());
+    assert!(
+        parsed.diagnostics.is_empty(),
+        "{}",
+        parsed.render_diagnostics()
+    );
+    let checked = parsed.check();
+    assert!(checked.is_ok(), "{:?}", checked.diagnostics);
+    let lowered = lower(checked.program);
+    let host = TestHost::new(make_bars(100));
+    let mut interp = Interpreter::new(lowered, &host, Limits::default());
+    assert_eq!(interp.run_on_init().unwrap(), 0);
+    let result = interp.run_on_calculate(0).unwrap();
+    let out = &result.buffers[0].values;
+    assert_eq!(out[0], 1.0);
+    assert_eq!(out[1], 2.0);
+    assert_eq!(out[2], 98.0);
+    assert_eq!(out[3], 99.0);
+    assert_eq!(out[4], 100.0);
+    assert_eq!(out[5], 3600.0);
+    assert_eq!(out[6], 3600.0);
+    assert_eq!(out[7], 300.0);
+    assert_eq!(out[8], 100.0);
+}
+
+#[test]
 fn builtin_ma_handle_and_copy_buffer() {
     let source = r#"
 #property indicator_chart_window

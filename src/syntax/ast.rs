@@ -515,6 +515,7 @@ pub enum ExprKind {
     SizeofType(TypeId),
     SizeofExpr(ExprId),
     InitList(Vec<ExprId>),
+    Comma(Vec<ExprId>),
 }
 
 #[derive(Clone, Debug, PartialEq)]
