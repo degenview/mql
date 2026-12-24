@@ -112,6 +112,30 @@ int Objects()
 }
 
 #[test]
+fn chart_window_queries_and_measured_constants() {
+    let source = r#"
+int ChartQueries()
+{
+    long first = ChartFirst();
+    long next = ChartNext(first);
+    int windows = (int)ChartGetInteger(first, CHART_WINDOWS_TOTAL);
+    ChartSetInteger(0, CHART_COLOR_BACKGROUND, clrBlack);
+    ObjectCreate(0, "Box", OBJ_RECTANGLE, 0, 1000, 1.2, 2000, 1.3);
+    ObjectSetInteger(0, "Box", OBJPROP_FILL, true);
+    int fill = (int)ObjectGetInteger(0, "Box", OBJPROP_FILL);
+    int measured = (int)CHART_PRICE_MIN == 108 && (int)CHART_PRICE_MAX == 109
+                && (int)CHART_SHOW_ASK_LINE == 14 && (int)CHART_SHOW_BID_LINE == 13
+                && (int)OBJ_ARROW_LEFT_PRICE == 29 && (int)OBJ_ARROW_RIGHT_PRICE == 30;
+    return (first == ChartID() ? 1 : 0) + (next == -1 ? 2 : 0) + windows * 4
+         + fill * 8 + measured * 16;
+}
+"#;
+    let (value, _, _, state) = run(source, "ChartQueries");
+    assert_eq!(value, Value::Int(31));
+    assert_eq!(state.chart_integers.get(&(123, 21, 0)), Some(&0));
+}
+
+#[test]
 fn objects_total_and_name_filter_by_type_with_optional_window() {
     let source = r#"
 int Filter()

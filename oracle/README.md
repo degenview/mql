@@ -56,6 +56,13 @@ Never put real broker credentials on the VM; compilation needs no account.
 The first compile after the VM idles can take ~10-35 s; later files take ~1-3 s. The conformance
 run above recompiled the corpus in under a minute.
 
+Language probes on the same build (2026-12-24) confirmed function-style primitive casts
+(`int(x)`, `string(x)`), `(string)` casts from numbers, C math aliases (`pow`, `log`, `log10`,
+`exp`, `sqrt`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `fabs`, `fmod`, `floor`,
+`ceil`, `round`), two-dimensional arrays with comma indexing (`a[i, j]`) and array-reference
+parameters (`double &a[][2]`). `oracle/probes/ChartConstants.mq5` measured the chart/object
+constants in `oracle/measurements/chart_constants.txt` on the same build.
+
 ## Runtime probes (stage 3)
 
 The stage 3 runtime oracle ran original `.mq5` probes on the logged-in MetaTrader 5 build 6416

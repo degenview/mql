@@ -728,11 +728,12 @@ returns and `_LastError` effects are tested per function when implemented.
 
 ### Stage 3 — core runtime
 
-- **Math:** `MathAbs`, `MathArccos`, `MathArcsin`, `MathArctan`, `MathCeil`, `MathCos`,
-  `MathExp`, `MathFloor`, `MathLog`, `MathLog10`, `MathMax`, `MathMin`, `MathMod`, `MathPow`,
-  `MathRand`, `MathRound`, `MathSin`, `MathSqrt`, `MathSrand`, `MathTan`,
-  `MathIsValidNumber`; constants `M_PI`, `DBL_EPSILON`, `FLT_EPSILON`, `DBL_MAX`, `DBL_MIN`,
-  `DBL_DIG`, etc.
+- **Math:** `MathAbs`, `MathArccos`, `MathArcsin`, `MathArctan`, `MathArctan2`, `MathCeil`,
+  `MathCos`, `MathExp`, `MathFloor`, `MathLog`, `MathLog10`, `MathMax`, `MathMin`, `MathMod`,
+  `MathPow`, `MathRand`, `MathRound`, `MathSin`, `MathSqrt`, `MathSrand`, `MathTan`,
+  `MathIsValidNumber` and measured C aliases (`pow`, `log`, `log10`, `exp`, `sqrt`, `sin`, `cos`,
+  `tan`, `asin`, `acos`, `atan`, `atan2`, `fabs`, `fmod`, `floor`, `ceil`, `round`); constants
+  `M_PI`, `DBL_EPSILON`, `FLT_EPSILON`, `DBL_MAX`, `DBL_MIN`, `DBL_DIG`, etc.
 - **String:** `StringLen`, `StringSubstr`, `StringFind`, `StringReplace`, `StringSplit`,
   `StringFormat`, `StringConcatenate`, `StringTrimLeft`, `StringTrimRight`, `StringToLower`,
   `StringToUpper`, `StringGetCharacter`, `StringSetCharacter`, `StringBufferLen`,
@@ -741,11 +742,14 @@ returns and `_LastError` effects are tested per function when implemented.
 - **Conversion:** `DoubleToString`, `NormalizeDouble`, `IntegerToString`, `StringToInteger`,
   `StringToDouble`, `CharToString`, `StringToCharArray`, `CharArrayToString`, `ShortToString`,
   `ShortArrayToString`, `StringToShortArray`, `ColorToString`, `StringToColor`, `EnumToString`,
-  `TimeToString`, `StringToTime`, `TimeToStruct`, `StructToTime`, `ColorToARGB`, `ColorToPRGB`.
+  `TimeToString`, `StringToTime`, `TimeToStruct`, `StructToTime`, `ColorToARGB`, `ColorToPRGB`;
+  explicit casts include C-style `(type)` and primitive function-style `int(x)`/`string(x)`, with
+  numeric-to-string casts measured on MT5.
 - **Array:** `ArrayResize`, `ArraySize`, `ArrayRange`, `ArrayGetAsSeries`, `ArraySetAsSeries`,
   `ArrayIsSeries`, `ArrayIsDynamic`, `ArrayInitialize`, `ArrayFill`, `ArrayCopy`, `ArraySort`,
   `ArrayBsearch`, `ArrayMaximum`, `ArrayMinimum`, `ArrayInsert`, `ArrayRemove`, `ArrayReverse`,
-  `ArraySwap`, `ArrayFree`.
+  `ArraySwap`, `ArrayFree`; multidimensional arrays with `arr[i][j]` and measured `arr[i, j]`
+  shorthand, and resized global arrays default to scalar element values.
 - **Date/time:** `TimeCurrent`, `TimeLocal`, `TimeGMT`, `TimeTradeServer`, `PeriodSeconds`,
   `TimeDay`, `TimeDayOfWeek`, `TimeHour`, `TimeMinute`, `TimeMonth`, `TimeSeconds`, `TimeYear`,
   `TimeDayOfYear`.
@@ -783,8 +787,10 @@ returns and `_LastError` effects are tested per function when implemented.
   `ObjectsDeleteAll`, `ObjectMove`, `ObjectSetInteger`, `ObjectSetDouble`,
   `ObjectSetString`, `ObjectGetInteger`, `ObjectGetDouble`, `ObjectGetString`,
   `ObjectGetTimeByValue`, `ObjectGetValueByTime`.
-- **Chart:** `ChartRedraw`, `ChartID`, `ChartWindowFind`, `ChartGetInteger`/`Double`/`String`
-  and `ChartSet*` for allow-listed properties; everything else `MQL7xxx`.
+- **Chart:** `ChartRedraw`, `ChartID`, `ChartFirst`, `ChartNext`, `ChartWindowFind`,
+  `ChartGetInteger`/`Double`/`String` and `ChartSet*` for allow-listed properties (including
+  measured `CHART_WINDOWS_TOTAL`, chart color and bid/ask constants); the host exposes one chart,
+  so `ChartFirst` is the current chart id and `ChartNext` returns `-1`; everything else `MQL7xxx`.
 - **Mapped `ENUM_OBJECT`:** `OBJ_HLINE`, `OBJ_VLINE`, `OBJ_TREND`, `OBJ_RECTANGLE`,
   `OBJ_TEXT`, `OBJ_LABEL`, `OBJ_ARROW_UP`, `OBJ_ARROW_DOWN`,
   `OBJ_ARROW`/`OBJ_ARROW_BUY`/`OBJ_ARROW_SELL`, `OBJ_FIBO`, `OBJ_CHANNEL`, `OBJ_TRIANGLE`,

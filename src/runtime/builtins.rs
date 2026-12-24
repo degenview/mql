@@ -233,6 +233,9 @@ pub(crate) fn invoke(
         MathArccos => Ok(Value::Float(number(args, 0, span)?.acos())),
         MathArcsin => Ok(Value::Float(number(args, 0, span)?.asin())),
         MathArctan => Ok(Value::Float(number(args, 0, span)?.atan())),
+        MathArctan2 => Ok(Value::Float(
+            number(args, 0, span)?.atan2(number(args, 1, span)?),
+        )),
         MathCeil => Ok(Value::Float(number(args, 0, span)?.ceil())),
         MathCos => Ok(Value::Float(number(args, 0, span)?.cos())),
         MathExp => Ok(Value::Float(number(args, 0, span)?.exp())),
@@ -2201,6 +2204,8 @@ pub(crate) fn invoke(
             Ok(Value::Float(object_value_for_time(object, time)))
         }
         ChartID => Ok(Value::Int(interp.host_ref().chart_id())),
+        ChartFirst => Ok(Value::Int(interp.host_ref().chart_id())),
+        ChartNext => Ok(Value::Int(-1)),
         ChartRedraw => {
             interp.chart.redraws = interp.chart.redraws.saturating_add(1);
             interp.push_output(RuntimeOutput::ChartRedraw);
@@ -2257,7 +2262,11 @@ pub(crate) fn invoke(
                 .chart_integers
                 .get(&(chart_id, property, modifier))
                 .copied()
-                .unwrap_or(if property == 46 { 1 } else { 0 });
+                .unwrap_or(if property == 46 || property == 101 {
+                    1
+                } else {
+                    0
+                });
             Ok(Value::Int(value))
         }
         ChartGetDouble => {

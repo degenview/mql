@@ -2358,6 +2358,26 @@ impl<'a> Parser<'a> {
             let value = self.parse_unary();
             return self.expr_node(ExprKind::Cast { type_id, value }, start);
         }
+        // MQL5 also accepts a function-style cast for primitive types: `int(x)`, `string(x)`.
+        if let TokenKind::Keyword(keyword) = token.kind
+            && keyword != Keyword::Void
+            && Primitive::from_keyword(keyword).is_some()
+            && self
+                .peek_at(1)
+                .is_some_and(|next| next.is_punct(Punct::LParen))
+        {
+            let Some(type_id) = self.parse_type() else {
+                self.expected("a type in a cast");
+                return self.error_expr(start);
+            };
+            self.skip(); // (
+            let value = self.parse_expr();
+            if !self.expect_punct(Punct::RParen) {
+                self.recover_until(&[Punct::RParen]);
+                self.eat_punct(Punct::RParen);
+            }
+            return self.expr_node(ExprKind::Cast { type_id, value }, start);
+        }
         self.parse_postfix()
     }
 
@@ -2613,16 +2633,22 @@ impl<'a> Parser<'a> {
                 }
                 TokenKind::Punct(Punct::LBracket) => {
                     self.skip();
-                    let index = self.parse_expr();
+                    // MQL5 accepts `arr[i, j]` as shorthand for `arr[i][j]`.
+                    let mut indices = vec![self.parse_assignment()];
+                    while self.eat_punct(Punct::Comma) {
+                        indices.push(self.parse_assignment());
+                    }
                     self.expect_punct(Punct::RBracket);
                     let span = self.finish_span(start);
-                    expr = self.push_expr(Expr {
-                        kind: ExprKind::Index {
-                            target: expr,
-                            index,
-                        },
-                        span,
-                    });
+                    for index in indices {
+                        expr = self.push_expr(Expr {
+                            kind: ExprKind::Index {
+                                target: expr,
+                                index,
+                            },
+                            span,
+                        });
+                    }
                 }
                 TokenKind::Punct(Punct::Dot) => {
                     self.skip();

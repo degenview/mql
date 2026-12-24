@@ -56,6 +56,34 @@ int OnCalculate(const int rates_total,
 }
 
 #[test]
+fn parses_functional_casts_and_comma_multidimensional_index() {
+    let result = ok(r#"
+double grid[][2];
+void SetRow(double &out[][2], int row)
+{
+    out[row, 0] = int(1.9);
+    out[row, 1] = (int)2.9;
+}
+string Text()
+{
+    int value = int(3.7);
+    return string(value) + (string)value;
+}
+"#);
+    assert!(result.tree.items.len() >= 2);
+    let checked = result.check();
+    assert!(
+        checked.is_ok(),
+        "{:?}",
+        checked
+            .diagnostics
+            .iter()
+            .map(|d| format!("{} {}", d.code.id(), d.message))
+            .collect::<Vec<_>>()
+    );
+}
+
+#[test]
 fn parses_classes_inheritance_and_templates() {
     ok(r#"
 class Base

@@ -124,7 +124,12 @@ impl<'a> Interpreter<'a> {
                 .table
                 .globals
                 .get(index)
-                .map(|global| (global.type_.clone(), global.dims_exprs.clone()))
+                .map(|global| {
+                    (
+                        strip_array_dims(global.type_.clone(), global.dims_exprs.len()),
+                        global.dims_exprs.clone(),
+                    )
+                })
                 .unwrap_or((Type::Int, Vec::new()));
             let value = default_interp.default_for_decl(&ty, &dims);
             globals.push(Rc::new(RefCell::new(value)));
@@ -292,8 +297,9 @@ impl<'a> Interpreter<'a> {
                     *slot.borrow_mut() = value;
                 }
             } else {
+                let base = strip_array_dims(global.type_.clone(), global.dims_exprs.len());
                 let value = match self.initial_decl_value(
-                    &global.type_,
+                    &base,
                     &global.dims_exprs,
                     global.is_pointer,
                     global.span,
@@ -314,12 +320,7 @@ impl<'a> Interpreter<'a> {
     }
 
     fn default_for_global(&self, global: &crate::check::table::GlobalDef) -> Value {
-        let mut base = global.type_.clone();
-        for _ in 0..global.dims_exprs.len() {
-            if let Type::Array(inner) = base {
-                base = *inner;
-            }
-        }
+        let base = strip_array_dims(global.type_.clone(), global.dims_exprs.len());
         self.default_for_decl(&base, &global.dims_exprs)
     }
 
@@ -3050,6 +3051,17 @@ impl<'a> Interpreter<'a> {
     pub(crate) fn interner_resolve(&self, symbol: crate::intern::Symbol) -> &str {
         self.lowered.program.interner.resolve(symbol)
     }
+}
+
+fn strip_array_dims(mut ty: Type, dims: usize) -> Type {
+    for _ in 0..dims {
+        if let Type::Array(inner) = ty {
+            ty = *inner;
+        } else {
+            break;
+        }
+    }
+    ty
 }
 
 fn dimensions_unknown(dims_exprs: &[Option<ExprId>]) -> bool {

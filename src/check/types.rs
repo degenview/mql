@@ -259,8 +259,11 @@ impl Type {
         if matches!(self, Self::Struct(_) | Self::Null) && matches!(target, Self::Struct(_)) {
             return true;
         }
-        if matches!(self, Self::String) || matches!(target, Self::String) {
+        if matches!(self, Self::String) {
             return false;
+        }
+        if matches!(target, Self::String) {
+            return self.is_numeric();
         }
         matches!(self, Self::FunctionPointer { .. })
             && matches!(target, Self::FunctionPointer { .. })

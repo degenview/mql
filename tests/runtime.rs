@@ -138,6 +138,56 @@ void PrintValues()
 }
 
 #[test]
+fn functional_casts_c_math_aliases_and_multidimensional_arrays() {
+    let source = r#"
+double global_values[];
+double grid[][2];
+
+void SetRow(double &out[][2], int row)
+{
+    out[row, 0] = 1.5;
+    out[row, 1] = 2.5;
+}
+
+double Aliases()
+{
+    return pow(2.0, 3.0) + log(1.0) + log10(100.0) + exp(0.0) + sqrt(9.0)
+         + sin(0.0) + cos(0.0) + tan(0.0) + asin(0.0) + acos(1.0) + atan(0.0)
+         + atan2(0.0, 1.0) + fabs(-1.0) + fmod(5.0, 2.0) + floor(2.9)
+         + ceil(2.1) + round(2.5) + MathArctan2(0.0, 1.0);
+}
+
+int Casts()
+{
+    int i = int(3.9);
+    string a = string(i);
+    string b = (string)i;
+    return i * 100 + StringLen(a) * 10 + StringLen(b);
+}
+
+int Arrays()
+{
+    ArrayResize(global_values, 2);
+    global_values[1] = 3.0;
+    ArrayResize(grid, 2);
+    SetRow(grid, 1);
+    return (int)(global_values[0] * 100.0)
+         + (int)(global_values[1] * 10.0)
+         + (int)(grid[1, 0] * 10.0)
+         + (int)(grid[1, 1] * 10.0)
+         + (int)(grid[0, 0] * 100.0);
+}
+"#;
+    assert_eq!(
+        run(source, "Aliases", vec![]).0.unwrap(),
+        Value::Float(25.0)
+    );
+    assert_eq!(run(source, "Casts", vec![]).0.unwrap(), int(311));
+    // Defaults in resized global arrays must be scalar zeros, not nested empty arrays.
+    assert_eq!(run(source, "Arrays", vec![]).0.unwrap(), int(70));
+}
+
+#[test]
 fn arrays_series_and_builtins() {
     let source = r#"
 int Arrays()

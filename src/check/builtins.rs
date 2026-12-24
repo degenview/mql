@@ -122,9 +122,20 @@ pub fn builtin_functions() -> HashMap<&'static str, BuiltinFunction> {
         }
         add(name, &[Number, Number], 2, false, Ret::Double);
     }
+    add("MathArctan2", &[Number, Number], 2, false, Ret::Double);
     add("MathRand", &[], 0, false, Ret::Int);
     add("MathSrand", &[Integer], 1, false, Ret::Void);
     add("MathIsValidNumber", &[Number], 1, false, Ret::Bool);
+    // MetaTrader 5 also exposes the C math aliases as built-ins.
+    add("pow", &[Number, Number], 2, false, Ret::Double);
+    add("atan2", &[Number, Number], 2, false, Ret::Double);
+    add("fmod", &[Number, Number], 2, false, Ret::Double);
+    for name in [
+        "log", "log10", "exp", "sqrt", "sin", "cos", "tan", "asin", "acos", "atan", "fabs",
+        "floor", "ceil", "round",
+    ] {
+        add(name, &[Number], 1, false, Ret::Double);
+    }
 
     // ---- Strings ----
     add("StringLen", &[String], 1, false, Ret::Int);
@@ -452,6 +463,8 @@ pub fn builtin_functions() -> HashMap<&'static str, BuiltinFunction> {
     }
     add("ChartRedraw", &[Any], 0, false, Ret::Void);
     add("ChartID", &[], 0, false, Ret::Long);
+    add("ChartFirst", &[], 0, false, Ret::Long);
+    add("ChartNext", &[Integer], 1, false, Ret::Long);
     add("ChartWindowFind", &[], 0, true, Ret::Int);
     for name in [
         "ChartGetInteger",
@@ -862,7 +875,24 @@ pub fn builtin_values() -> Vec<(&'static str, Type, ConstValue)> {
         ("OBJPROP_BGCOLOR", 1025),
         ("OBJPROP_BORDER_TYPE", 1029),
         ("OBJPROP_BORDER_COLOR", 1035),
+        ("OBJPROP_FILL", 1031),
+        ("OBJ_ARROW_LEFT_PRICE", 29),
+        ("OBJ_ARROW_RIGHT_PRICE", 30),
         ("CHART_WINDOW_IS_VISIBLE", 102),
+        ("CHART_WINDOWS_TOTAL", 101),
+        ("CHART_PRICE_MIN", 108),
+        ("CHART_PRICE_MAX", 109),
+        ("CHART_SHOW_BID_LINE", 13),
+        ("CHART_SHOW_ASK_LINE", 14),
+        ("CHART_COLOR_BACKGROUND", 21),
+        ("CHART_COLOR_FOREGROUND", 22),
+        ("CHART_COLOR_GRID", 23),
+        ("CHART_COLOR_CHART_UP", 25),
+        ("CHART_COLOR_CHART_DOWN", 26),
+        ("CHART_COLOR_CHART_LINE", 27),
+        ("CHART_COLOR_CANDLE_BULL", 28),
+        ("CHART_COLOR_CANDLE_BEAR", 29),
+        ("CHART_COLOR_STOP_LEVEL", 33),
         ("CHART_SHOW", 46),
         ("CHART_AUTOSCROLL", 4),
         ("CHART_SHIFT", 2),
@@ -1071,7 +1101,24 @@ fn common_builtin_constant_names() -> &'static [&'static str] {
         "OBJPROP_BGCOLOR",
         "OBJPROP_BORDER_TYPE",
         "OBJPROP_BORDER_COLOR",
+        "OBJPROP_FILL",
+        "OBJ_ARROW_LEFT_PRICE",
+        "OBJ_ARROW_RIGHT_PRICE",
         "CHART_WINDOW_IS_VISIBLE",
+        "CHART_WINDOWS_TOTAL",
+        "CHART_PRICE_MIN",
+        "CHART_PRICE_MAX",
+        "CHART_SHOW_BID_LINE",
+        "CHART_SHOW_ASK_LINE",
+        "CHART_COLOR_BACKGROUND",
+        "CHART_COLOR_FOREGROUND",
+        "CHART_COLOR_GRID",
+        "CHART_COLOR_CHART_UP",
+        "CHART_COLOR_CHART_DOWN",
+        "CHART_COLOR_CHART_LINE",
+        "CHART_COLOR_CANDLE_BULL",
+        "CHART_COLOR_CANDLE_BEAR",
+        "CHART_COLOR_STOP_LEVEL",
         "CHART_SHOW",
         "CHART_AUTOSCROLL",
         "CHART_SHIFT",
