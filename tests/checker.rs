@@ -112,6 +112,75 @@ fn corpus_valid_scripts_type_check_cleanly() {
 }
 
 #[test]
+fn refused_builtins_report_named_sandbox_diagnostics() {
+    let result = check_source(
+        r#"
+int FileProbe()
+{
+    int handle = FileOpen("data.txt", FILE_READ | FILE_TXT);
+    return FileSize(handle) + FILE_END + FILE_IS_ANSI;
+}
+int NetworkProbe()
+{
+    char data[];
+    char result[];
+    string headers = "";
+    return WebRequest("GET", "https://example.com", "h", "", result, headers) + SocketCreate();
+}
+int BlockingProbe()
+{
+    Sleep(10);
+    return MessageBox("text", "title", 0);
+}
+int TradingProbe()
+{
+    return (int)AccountInfoDouble(ACCOUNT_BALANCE)
+         + PositionsTotal()
+         + (int)PositionGetDouble(POSITION_PROFIT)
+         + (int)HistoryDealsTotal()
+         + (int)OrderGetDouble(1, 0);
+}
+"#,
+    );
+    assert!(has_error(&result, Code::FileRefused), "{}", render(&result));
+    assert!(
+        has_error(&result, Code::NetworkRefused),
+        "{}",
+        render(&result)
+    );
+    assert!(
+        has_error(&result, Code::BlockingRefused),
+        "{}",
+        render(&result)
+    );
+    assert!(
+        has_error(&result, Code::TradingRefused),
+        "{}",
+        render(&result)
+    );
+    for diagnostic in &result.diagnostics {
+        assert_ne!(
+            diagnostic.code,
+            Code::UnknownIdentifier,
+            "{}",
+            render(&result)
+        );
+        if diagnostic.code.is_refusal() {
+            assert!(diagnostic.message.contains("is refused"), "{diagnostic:?}");
+        }
+    }
+    for (code, id) in [
+        (Code::FileRefused, "MQL7002"),
+        (Code::NetworkRefused, "MQL7003"),
+        (Code::BlockingRefused, "MQL7004"),
+        (Code::TradingRefused, "MQL7007"),
+    ] {
+        assert_eq!(code.id(), id);
+        assert!(code.is_refusal());
+    }
+}
+
+#[test]
 fn scopes_shadowing_and_duplicates() {
     let result = check_source(
         r#"

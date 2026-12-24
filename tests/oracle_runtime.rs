@@ -390,3 +390,47 @@ string TimeInvalid()
         "1802131200"
     );
 }
+
+#[test]
+fn c_math_aliases_and_functional_casts_match_mt5() {
+    let source = r#"
+string Probe()
+{
+    return "pow_2_10=" + DoubleToString(pow(2.0, 10.0), 10)
+         + "|pow_9_half=" + DoubleToString(pow(9.0, 0.5), 10)
+         + "|log_e=" + DoubleToString(log(MathExp(1.0)), 10)
+         + "|log10_1000=" + DoubleToString(log10(1000.0), 10)
+         + "|exp_1=" + DoubleToString(exp(1.0), 10)
+         + "|sqrt_2=" + DoubleToString(sqrt(2.0), 10)
+         + "|sin_half_pi=" + DoubleToString(sin(M_PI / 2.0), 10)
+         + "|cos_0=" + DoubleToString(cos(0.0), 10)
+         + "|tan_quarter_pi=" + DoubleToString(tan(M_PI / 4.0), 10)
+         + "|asin_1=" + DoubleToString(asin(1.0), 10)
+         + "|acos_0=" + DoubleToString(acos(0.0), 10)
+         + "|atan_1=" + DoubleToString(atan(1.0), 10)
+         + "|atan2_1_m1=" + DoubleToString(atan2(1.0, -1.0), 10)
+         + "|matharctan2_1_m1=" + DoubleToString(MathArctan2(1.0, -1.0), 10)
+         + "|fabs_m3_5=" + DoubleToString(fabs(-3.5), 10)
+         + "|fmod_5_5_2=" + DoubleToString(fmod(5.5, 2.0), 10)
+         + "|fmod_m5_5_2=" + DoubleToString(fmod(-5.5, 2.0), 10)
+         + "|floor_m2_1=" + DoubleToString(floor(-2.1), 10)
+         + "|ceil_m2_1=" + DoubleToString(ceil(-2.1), 10)
+         + "|round_2_5=" + DoubleToString(round(2.5), 10)
+         + "|round_m2_5=" + DoubleToString(round(-2.5), 10)
+         + "|cast_int_pos=" + IntegerToString(int(3.9))
+         + "|cast_int_neg=" + IntegerToString(int(-3.9))
+         + "|cast_string_int=" + string(42)
+         + "|cast_string_double=" + string(1.25)
+         + "|cast_c_string_double=" + (string)1.25
+         + "|cast_double_div=" + DoubleToString(double(7) / 2, 10)
+         + "|cast_bool=" + string(true);
+}
+"#;
+    let expected = include_str!("../oracle/measurements/math_casts.txt")
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join("|");
+    assert_eq!(run_text(source, "Probe", 1_798_000_000_000), expected);
+}

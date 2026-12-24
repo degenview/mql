@@ -106,9 +106,13 @@ pub enum Code {
     RuntimeStopped,
     // MQL7xxx: unsupported features, refused with a named diagnostic.
     ImportRefused,
+    FileRefused,
+    NetworkRefused,
+    BlockingRefused,
     ResourceRefused,
     PragmaRefused,
     UnsupportedFeature,
+    TradingRefused,
     // MQL9xxx: internal invariants (must never escape a release run).
     Internal,
 }
@@ -191,9 +195,13 @@ impl Code {
             Self::RuntimeNullObject => "MQL4010",
             Self::RuntimeStopped => "MQL4011",
             Self::ImportRefused => "MQL7001",
+            Self::FileRefused => "MQL7002",
+            Self::NetworkRefused => "MQL7003",
+            Self::BlockingRefused => "MQL7004",
             Self::ResourceRefused => "MQL7005",
             Self::PragmaRefused => "MQL7006",
             Self::UnsupportedFeature => "MQL7000",
+            Self::TradingRefused => "MQL7007",
             Self::Internal => "MQL9001",
         }
     }

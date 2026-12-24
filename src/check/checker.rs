@@ -2230,6 +2230,11 @@ impl Checker<'_> {
             );
             return Type::Error;
         };
+        if let Some(refusal) = crate::refusals::function_refusal(&name) {
+            let _ = self.check_args(args);
+            self.report(refusal.code(), span, refusal.message(&name));
+            return Type::Error;
+        }
         if args.len() < spec.min_args || (!spec.variadic && args.len() > spec.params.len()) {
             self.report(
                 Code::WrongArgumentCount,

@@ -62,6 +62,11 @@ Language probes on the same build (2026-12-24) confirmed function-style primitiv
 `ceil`, `round`), two-dimensional arrays with comma indexing (`a[i, j]`) and array-reference
 parameters (`double &a[][2]`). `oracle/probes/ChartConstants.mq5` measured the chart/object
 constants in `oracle/measurements/chart_constants.txt` on the same build.
+`oracle/probes/MathCastsProbe.mq5` measured the C math aliases, `MathArctan2`, primitive
+function-style casts and numeric-to-string casting in `oracle/measurements/math_casts.txt`
+(2026-12-25); `tests/oracle_runtime.rs` pins every line. `oracle/probes/RefusalConstants.mq5`
+measured the file, account, position and deal constants used alongside refused functions in
+`oracle/measurements/refusal_constants.txt` (2026-12-25).
 
 ## Runtime probes (stage 3)
 

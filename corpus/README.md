@@ -48,4 +48,6 @@ etc.) and `MathArctan2`, `arr[i, j]` multidimensional indexing, scalar defaults 
 arrays, measured `OBJPROP_FILL`/arrow/chart constants, and `ChartFirst`/`ChartNext` with
 `CHART_WINDOWS_TOTAL` defaulting to 1. Known gaps and untested behaviours are in
 `../docs/known-differences.md`. The test suite runs without MetaTrader; oracle fixtures live
-under `../oracle/measurements/`.
+under `../oracle/measurements/`. Engine 0.1.9 additionally reports named
+`MQL7002`/`MQL7003`/`MQL7004`/`MQL7007` refusals for common file, network, blocking/UI and
+trading/account calls, with measured file/account/position/deal/symbol-trade constants.

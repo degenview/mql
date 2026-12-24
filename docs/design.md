@@ -808,10 +808,10 @@ returns and `_LastError` effects are tested per function when implemented.
 | --- | --- | --- |
 | External modules | `#import`, DLL/EX5 calls | `MQL7001` error |
 | File system | `FileOpen`, `FileRead*`, `FileWrite*`, `FileDelete`, `FileMove`, `FileCopy`, folder functions | `MQL7002` error |
-| Network/messaging | `WebRequest`, `Socket*`, `SendMail`, `SendFTP`, `SendNotification` | `MQL7003` error |
-| Blocking/system UI | `Sleep`, `MessageBox`, `PlaySound`, `TerminalClose`, process/OS calls | `MQL7004` error |
+| Network/messaging | `WebRequest`, `Socket*`, `WebSocket*`, `SendFTP`; `SendMail`/`SendNotification` runtime-unsupported | `MQL7003` error |
+| Blocking/system UI | `Sleep`, `MessageBox`, `TerminalClose`, process/OS calls; `PlaySound` runtime-unsupported | `MQL7004` error |
 | Resources | `#resource`, resource functions | `MQL7005` error |
-| Trading in indicators | `OrderSend`, `CTrade`, trade/account calls | `MQL3xxx` error |
+| Trading in indicators | `OrderSend`, account/position/order/history calls | `MQL7007` error |
 | Unknown/unimplemented builtin | any other MQL5 builtin | `MQL7xxx` error |
 | Unrepresentable object/property | unlisted `OBJ_*`, `OBJPROP_*` | `MQL7xxx` warning with fallback |
 

@@ -103,7 +103,7 @@ dependencies = [
 
 [[package]]
 name = "degenview-mql"
-version = "0.1.8"
+version = "0.1.9"
 dependencies = [
  "proptest",
  "serde",

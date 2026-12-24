@@ -486,6 +486,16 @@ pub fn builtin_functions() -> HashMap<&'static str, BuiltinFunction> {
         add(name, &[], 0, true, ret);
     }
 
+    for name in crate::refusals::function_names() {
+        map.entry(name).or_insert_with(|| BuiltinFunction {
+            name,
+            params: Vec::new(),
+            min_args: 0,
+            variadic: true,
+            ret: Ret::Int,
+        });
+    }
+
     // Any other name in the documented glossary stays callable until its stage implements it.
     for name in crate::symbols::BUILTIN_FUNCTIONS {
         map.entry(*name).or_insert_with(|| BuiltinFunction {
@@ -976,6 +986,10 @@ pub fn builtin_values() -> Vec<(&'static str, Type, ConstValue)> {
         ("ERR_WRONG_STRING_PARAMETER", 5040),
     ] {
         add(name, Type::Int, int(value));
+    }
+    // Refused-feature constants measured with the functions that take them.
+    for (name, value) in crate::refusals::CONSTANTS {
+        add(name, Type::Int, int(*value));
     }
     // Built-in enum constants not individually listed above: give them an integer type through
     // the known names used by MQL5's indicator/chart API.
