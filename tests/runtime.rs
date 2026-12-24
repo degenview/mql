@@ -249,6 +249,79 @@ int Deleted()
 }
 
 #[test]
+fn automatic_class_objects_construct_without_new() {
+    let source = r#"
+class Counter
+{
+private:
+    int m_value;
+public:
+    Counter() { m_value = 40; }
+    void Clear() { m_value = 0; }
+    int Add(int amount) { m_value += amount; return m_value; }
+    int Get() const { return m_value; }
+};
+
+class Holder
+{
+    Counter counter;
+    int extra;
+public:
+    Holder() { extra = 2; }
+    int Total() const { return counter.Get() + extra; }
+};
+
+Counter g_counter;
+
+int LocalObject()
+{
+    Counter local;
+    local.Clear();
+    local.Add(3);
+    return local.Get();
+}
+
+int GlobalObject()
+{
+    g_counter.Add(2);
+    return g_counter.Get();
+}
+
+int NestedObject()
+{
+    Holder holder;
+    return holder.Total();
+}
+
+int AutomaticArray()
+{
+    Counter counters[2];
+    counters[0].Clear();
+    counters[0].Add(5);
+    return counters[0].Get() * 100 + counters[1].Get();
+}
+
+int PointerStaysNull()
+{
+    Counter *pointer;
+    return pointer.Get();
+}
+"#;
+    assert_eq!(run(source, "LocalObject", vec![]).0.unwrap(), int(3));
+    assert_eq!(run(source, "GlobalObject", vec![]).0.unwrap(), int(42));
+    assert_eq!(run(source, "NestedObject", vec![]).0.unwrap(), int(42));
+    assert_eq!(run(source, "AutomaticArray", vec![]).0.unwrap(), int(540));
+    assert_eq!(
+        run(source, "PointerStaysNull", vec![])
+            .0
+            .unwrap_err()
+            .code
+            .id(),
+        "MQL4010"
+    );
+}
+
+#[test]
 fn references_function_pointers_globals_and_statics() {
     let source = r#"
 int g_counter = 10;

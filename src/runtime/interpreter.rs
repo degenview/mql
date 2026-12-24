@@ -291,6 +291,22 @@ impl<'a> Interpreter<'a> {
                 if let Some(slot) = self.globals.get(index) {
                     *slot.borrow_mut() = value;
                 }
+            } else {
+                let value = match self.initial_decl_value(
+                    &global.type_,
+                    &global.dims_exprs,
+                    global.is_pointer,
+                    global.span,
+                ) {
+                    Ok(value) => value,
+                    Err(error) => {
+                        result = Err(error);
+                        break;
+                    }
+                };
+                if let Some(slot) = self.globals.get(index) {
+                    *slot.borrow_mut() = value;
+                }
             }
         }
         self.frames.pop();
@@ -369,6 +385,206 @@ impl<'a> Interpreter<'a> {
             }
             other => default_value(other, &HashMap::new(), 0),
         }
+    }
+
+    fn initial_decl_value(
+        &mut self,
+        base: &Type,
+        dims_exprs: &[Option<ExprId>],
+        is_pointer: bool,
+        span: Span,
+    ) -> Result<Value, Diagnostic> {
+        let sizes: Vec<Option<i64>> = dims_exprs
+            .iter()
+            .map(|expr| expr.and_then(|id| self.const_int(id)))
+            .collect();
+        self.initial_array_value(&sizes, base, is_pointer, span, 0)
+    }
+
+    fn initial_array_value(
+        &mut self,
+        dims: &[Option<i64>],
+        base: &Type,
+        is_pointer: bool,
+        span: Span,
+        depth: usize,
+    ) -> Result<Value, Diagnostic> {
+        if depth > 32 {
+            return Err(runtime_error(
+                Code::RuntimeLimitExceeded,
+                span,
+                "object construction nesting limit exceeded",
+            ));
+        }
+        let dynamic = dims.iter().any(Option::is_none);
+        let Some((first, rest)) = dims.split_first() else {
+            return self.initial_type_value(base, is_pointer, span, depth);
+        };
+        let Some(size) = first else {
+            let default_element = if rest.is_empty() {
+                self.initial_array_element_default(base, is_pointer, span, depth + 1)?
+            } else {
+                self.initial_array_value(rest, base, is_pointer, span, depth + 1)?
+            };
+            return Ok(Value::array_with_default(Vec::new(), true, default_element));
+        };
+        if *size <= 0 || *size > 10_000_000 {
+            let default_element = if rest.is_empty() {
+                self.default_for_type(base)
+            } else {
+                self.initial_array_value(rest, base, is_pointer, span, depth + 1)?
+            };
+            return Ok(Value::array_with_default(
+                Vec::new(),
+                dynamic,
+                default_element,
+            ));
+        }
+        let mut elements = Vec::new();
+        for _ in 0..*size {
+            elements.push(self.initial_array_value(rest, base, is_pointer, span, depth + 1)?);
+        }
+        let default_element = elements
+            .first()
+            .cloned()
+            .unwrap_or_else(|| self.default_for_type(base));
+        Ok(Value::array_with_default(
+            elements,
+            dynamic,
+            default_element,
+        ))
+    }
+
+    fn initial_array_element_default(
+        &mut self,
+        base: &Type,
+        is_pointer: bool,
+        span: Span,
+        depth: usize,
+    ) -> Result<Value, Diagnostic> {
+        if !is_pointer && self.is_class_type(base) {
+            // Dynamic class-object arrays are still not resized into distinct automatic
+            // objects; avoid constructing an extra throwaway object as the resize template.
+            return Ok(self.default_for_type(base));
+        }
+        self.initial_type_value(base, is_pointer, span, depth)
+    }
+
+    fn is_class_type(&self, ty: &Type) -> bool {
+        match ty {
+            Type::Struct(id) => self
+                .lowered
+                .program
+                .table
+                .type_defs
+                .get(*id as usize)
+                .is_some_and(|def| def.is_class()),
+            _ => false,
+        }
+    }
+
+    fn initial_type_value(
+        &mut self,
+        ty: &Type,
+        is_pointer: bool,
+        span: Span,
+        depth: usize,
+    ) -> Result<Value, Diagnostic> {
+        if depth > 32 {
+            return Err(runtime_error(
+                Code::RuntimeLimitExceeded,
+                span,
+                "object construction nesting limit exceeded",
+            ));
+        }
+        match ty {
+            Type::Struct(id) if !is_pointer => {
+                if self.is_class_type(ty) {
+                    self.construct_class_object(*id, span, depth)
+                } else {
+                    let fields = self.initial_fields(*id, span, depth)?;
+                    Ok(Value::Struct(*id, fields))
+                }
+            }
+            _ => Ok(self.default_for_type(ty)),
+        }
+    }
+
+    fn initial_fields(
+        &mut self,
+        class_id: TypeDefId,
+        span: Span,
+        depth: usize,
+    ) -> Result<Vec<Value>, Diagnostic> {
+        if depth > 32 {
+            return Err(runtime_error(
+                Code::RuntimeLimitExceeded,
+                span,
+                "object construction nesting limit exceeded",
+            ));
+        }
+        let specs: Vec<(Type, bool)> = self
+            .lowered
+            .fields(class_id)
+            .iter()
+            .enumerate()
+            .map(|(index, (_, ty))| (ty.clone(), self.lowered.field_is_pointer(class_id, index)))
+            .collect();
+        let mut fields = Vec::with_capacity(specs.len());
+        for (ty, is_pointer) in specs {
+            // A class-typed field without a default constructor may be initialized by an
+            // enclosing constructor's initializer list; leave it NULL until then.
+            if !is_pointer && self.is_class_type(&ty) {
+                let class_id = match ty {
+                    Type::Struct(id) => id,
+                    _ => 0,
+                };
+                let constructors = self.lowered.program.table.lookup_constructors(class_id);
+                if !constructors.is_empty() && self.pick_overload(constructors, &[], span).is_none()
+                {
+                    fields.push(Value::Null);
+                    continue;
+                }
+            }
+            fields.push(self.initial_type_value(&ty, is_pointer, span, depth + 1)?);
+        }
+        Ok(fields)
+    }
+
+    fn construct_class_object(
+        &mut self,
+        class_id: TypeDefId,
+        span: Span,
+        depth: usize,
+    ) -> Result<Value, Diagnostic> {
+        let fields = self.initial_fields(class_id, span, depth)?;
+        let object = Value::Object(Rc::new(RefCell::new(ObjectInstance {
+            class_id,
+            fields,
+            alive: true,
+        })));
+        let constructors = self.lowered.program.table.lookup_constructors(class_id);
+        if constructors.is_empty() {
+            return Ok(object);
+        }
+        let Some((constructor, _)) = self.pick_overload(constructors, &[], span) else {
+            let name = self
+                .lowered
+                .program
+                .table
+                .type_defs
+                .get(class_id as usize)
+                .map(|def| self.lowered.program.interner.resolve(def.name).to_owned())
+                .unwrap_or_else(|| "class".to_owned());
+            return Err(runtime_error(
+                Code::RuntimeInvalidArguments,
+                span,
+                format!("class '{name}' has no default constructor"),
+            ));
+        };
+        let target = LValue::Slot(Rc::new(RefCell::new(object)));
+        self.invoke_user(constructor, Vec::new(), Some(target.clone()), span)?;
+        self.read_lvalue(&target, span)
     }
 
     fn const_int(&self, expr: ExprId) -> Option<i64> {
@@ -1603,12 +1819,7 @@ impl<'a> Interpreter<'a> {
             .type_defs
             .get(class_id as usize)
             .is_some_and(|def| def.is_class());
-        let fields: Vec<Value> = self
-            .lowered
-            .fields(class_id)
-            .iter()
-            .map(|(_, ty)| self.default_for_type(ty))
-            .collect();
+        let fields: Vec<Value> = self.initial_fields(class_id, span, 0)?;
         let initial = if is_class {
             Value::Object(Rc::new(RefCell::new(ObjectInstance {
                 class_id,
@@ -2471,7 +2682,7 @@ impl<'a> Interpreter<'a> {
             let value = if let Some(init) = decl.init {
                 self.eval_initializer(init, &target, &dims_exprs)?
             } else {
-                self.default_for_decl(&base, &dims_exprs)
+                self.initial_decl_value(&base, &dims_exprs, decl.is_pointer, decl.span)?
             };
             let slot = Rc::new(RefCell::new(value));
             if is_static {

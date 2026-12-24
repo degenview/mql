@@ -445,6 +445,7 @@ pub struct LoweredProgram {
     pub program: CheckedProgram,
     pub struct_fields: HashMap<TypeDefId, Vec<(Symbol, Type)>>,
     pub field_slots: HashMap<(TypeDefId, Symbol), usize>,
+    pub field_pointers: HashMap<(TypeDefId, usize), bool>,
     pub call_targets: HashMap<ExprId, CallTarget>,
     pub free_functions: HashMap<String, Vec<FunctionId>>,
     pub indicator: IndicatorMetadata,
@@ -465,12 +466,19 @@ impl LoweredProgram {
     pub fn fields(&self, class_id: TypeDefId) -> &[(Symbol, Type)] {
         self.struct_fields.get(&class_id).map_or(&[], Vec::as_slice)
     }
+
+    pub fn field_is_pointer(&self, class_id: TypeDefId, index: usize) -> bool {
+        self.field_pointers
+            .get(&(class_id, index))
+            .copied()
+            .unwrap_or(false)
+    }
 }
 
 fn flatten_fields(
     table: &crate::check::table::SymbolTable,
     id: TypeDefId,
-    out: &mut Vec<(Symbol, Type)>,
+    out: &mut Vec<(Symbol, Type, bool)>,
     depth: usize,
 ) {
     if depth > 32 {
@@ -486,7 +494,7 @@ fn flatten_fields(
         flatten_fields(table, base, out, depth + 1);
     }
     for field in &info.fields {
-        out.push((field.name, field.type_.clone()));
+        out.push((field.name, field.type_.clone(), field.is_pointer));
     }
 }
 
@@ -494,12 +502,16 @@ pub fn lower(program: CheckedProgram) -> LoweredProgram {
     let indicator = IndicatorMetadata::extract(&program);
     let mut struct_fields: HashMap<TypeDefId, Vec<(Symbol, Type)>> = HashMap::new();
     let mut field_slots: HashMap<(TypeDefId, Symbol), usize> = HashMap::new();
+    let mut field_pointers: HashMap<(TypeDefId, usize), bool> = HashMap::new();
     for def in &program.table.type_defs {
         if def.is_struct() {
-            let mut fields = Vec::new();
-            flatten_fields(&program.table, def.id, &mut fields, 0);
-            for (index, (name, _)) in fields.iter().enumerate() {
-                field_slots.insert((def.id, *name), index);
+            let mut flattened = Vec::new();
+            flatten_fields(&program.table, def.id, &mut flattened, 0);
+            let mut fields = Vec::with_capacity(flattened.len());
+            for (index, (name, ty, is_pointer)) in flattened.into_iter().enumerate() {
+                field_slots.insert((def.id, name), index);
+                field_pointers.insert((def.id, index), is_pointer);
+                fields.push((name, ty));
             }
             struct_fields.insert(def.id, fields);
         }
@@ -580,6 +592,7 @@ pub fn lower(program: CheckedProgram) -> LoweredProgram {
         program,
         struct_fields,
         field_slots,
+        field_pointers,
         call_targets,
         free_functions,
         indicator,

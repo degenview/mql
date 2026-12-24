@@ -47,7 +47,7 @@ and its reason, is in [docs/design.md](docs/design.md):
   constant folding, approximate struct layouts).
 - **Stage 3 (done):** lowering and bounded interpreter core (`Interpreter`, `value`,
   `builtins`, `host`): numeric types and conversions, strings, colors, datetimes, arrays,
-  structs, class objects/references, function pointers, `new`/`delete`, references, overload
+  structs, automatic class objects/references, function pointers, `new`/`delete`, references, overload
   calls, constructors and initializer lists, operator overloads, virtual method dispatch,
   globals/static locals, `GetLastError`/`ResetLastError`/`SetUserError`, limits (`MQL4008`
   instructions, `MQL4009` call depth), runtime errors (`MQL4001`–`MQL4011`), and the stage 3
