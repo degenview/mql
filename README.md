@@ -87,6 +87,12 @@ and its reason, is in [docs/design.md](docs/design.md):
 - **Stages 6–7 (done):** oracle fixtures, corpus and hardening tests cover the original
   indicators and builtins, bounds, fuzzing and deterministic stress runs. Community scripts stay
   out of git: set `MQL_CORPUS_DIR` to scan them and `MQL_CORPUS_REPORT` to write a JSON report.
+- **Debugger and profiler (after stage 7):** `degenview_mql::debug` and
+  `degenview_mql::profile` provide engine-native source debugging and statement-level profiling:
+  validated breakpoints/conditions/logpoints/hit rules, stepping, call stack, variables and
+  expansion, read-only watches and console evaluation, runtime-error stops, log capture, region
+  timing and per-line/function reports. See [docs/debugger.md](docs/debugger.md) and
+  [docs/profiler.md](docs/profiler.md).
 - **Stage 8 (separate effort):** Expert Advisors and MQL4.
 
 Sandbox refusals (`#import`, file I/O, network, resources, blocking/system calls, trading in

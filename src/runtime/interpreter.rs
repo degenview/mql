@@ -49,6 +49,7 @@ struct Frame {
     refs: HashMap<LocalId, LValue>,
     this_target: Option<LValue>,
     return_type: Type,
+    function: Option<FunctionId>,
 }
 
 enum HostRef<'a> {
@@ -70,6 +71,8 @@ pub struct Interpreter<'a> {
     globals_initialized: bool,
     pub(crate) indicator: IndicatorState,
     pub(crate) chart: ChartState,
+    pub(crate) debug: Option<Box<crate::debug::DebugRuntime>>,
+    pub(crate) profile: Option<Box<crate::profile::ProfileRuntime>>,
 }
 
 pub fn runtime_error(code: Code, span: Span, message: impl Into<String>) -> Diagnostic {
@@ -98,6 +101,131 @@ impl<'a> Interpreter<'a> {
         }
     }
 
+    /// Attaches a debugger to this interpreter. Must be called before the first statement runs.
+    pub fn attach_debugger(&mut self, runtime: crate::debug::DebugRuntime) {
+        self.debug = Some(Box::new(runtime));
+    }
+
+    /// Attaches a profiler to this interpreter. Must be called before the first statement runs.
+    pub fn attach_profiler(&mut self, runtime: crate::profile::ProfileRuntime) {
+        self.profile = Some(Box::new(runtime));
+    }
+
+    pub(crate) fn take_profiler(&mut self) -> Option<Box<crate::profile::ProfileRuntime>> {
+        self.profile.take()
+    }
+
+    fn profile_enter_statement(&mut self, span: Span) -> bool {
+        let Some(mut profile) = self.profile.take() else {
+            return false;
+        };
+        let entered = profile.enter_statement(span.file, span.start as usize);
+        self.profile = Some(profile);
+        entered
+    }
+
+    fn profile_exit(&mut self, entered: bool) {
+        if !entered {
+            return;
+        }
+        let Some(mut profile) = self.profile.take() else {
+            return;
+        };
+        profile.exit();
+        self.profile = Some(profile);
+    }
+
+    fn profile_enter_function(&mut self, call_span: Span, decl_span: Span) -> bool {
+        let Some(mut profile) = self.profile.take() else {
+            return false;
+        };
+        let call_offset = (call_span != Span::dummy() && call_span.file == crate::FileId::ROOT)
+            .then_some(call_span.start as usize);
+        let entered = profile.enter_function(decl_span.file, decl_span.start as usize, call_offset);
+        self.profile = Some(profile);
+        entered
+    }
+
+    /// Takes the log messages written by logpoints since the last call.
+    pub(crate) fn take_debug_logs(&mut self) -> Vec<crate::debug::DebugLog> {
+        self.debug
+            .as_mut()
+            .map(|debug| debug.take_logs())
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn debug_before_statement(&mut self, span: Span) -> Result<(), Diagnostic> {
+        let Some(mut debug) = self.debug.take() else {
+            return Ok(());
+        };
+        let result = debug.before_statement(self, span);
+        self.debug = Some(debug);
+        result
+    }
+
+    pub(crate) fn debug_after_statement(&mut self, span: Span) {
+        let Some(mut debug) = self.debug.take() else {
+            return;
+        };
+        debug.after_statement(self, span);
+        self.debug = Some(debug);
+    }
+
+    pub(crate) fn debug_failed(&mut self, span: Span, error: &Diagnostic) {
+        let Some(mut debug) = self.debug.take() else {
+            return;
+        };
+        debug.failed(self, span, error);
+        self.debug = Some(debug);
+    }
+
+    fn debug_enter_function(&mut self, id: FunctionId, span: Span) {
+        let Some(mut debug) = self.debug.take() else {
+            return;
+        };
+        debug.enter_function(self, id, span);
+        self.debug = Some(debug);
+    }
+
+    fn debug_leave_function(&mut self) {
+        let Some(mut debug) = self.debug.take() else {
+            return;
+        };
+        debug.leave_function(self);
+        self.debug = Some(debug);
+    }
+
+    pub(crate) fn debug_frame_function(&self, frame: usize) -> Option<FunctionId> {
+        self.frames.get(frame).and_then(|frame| frame.function)
+    }
+
+    /// Reads a local in `frame` from its live slot, reference or persistent storage.
+    pub(crate) fn debug_read_local(&self, frame: usize, local: LocalId) -> Option<Value> {
+        let frame = self.frames.get(frame)?;
+        if let Some(lvalue) = frame.refs.get(&local) {
+            return self.read_lvalue(lvalue, Span::dummy()).ok();
+        }
+        if let Some(slot) = frame.locals.get(&local) {
+            return Some(slot.borrow().clone());
+        }
+        self.statics.get(&local).map(|slot| slot.borrow().clone())
+    }
+
+    pub(crate) fn debug_read_global(&self, global: GlobalId) -> Option<Value> {
+        self.globals
+            .get(global as usize)
+            .map(|slot| slot.borrow().clone())
+    }
+
+    pub(crate) fn debug_frame_this(&self, frame: usize) -> Option<Value> {
+        let target = self.frames.get(frame)?.this_target.as_ref()?;
+        self.read_lvalue(target, Span::dummy()).ok()
+    }
+
+    pub(crate) fn debug_outputs_take(&mut self) -> Vec<RuntimeOutput> {
+        std::mem::take(&mut self.outputs)
+    }
+
     fn with_host(lowered: LoweredProgram, host: HostRef<'a>, limits: crate::Limits) -> Self {
         let count = lowered.program.table.globals.len();
         let indicator_metadata = lowered.indicator.clone();
@@ -116,6 +244,8 @@ impl<'a> Interpreter<'a> {
             globals_initialized: false,
             indicator: IndicatorState::new(indicator_metadata),
             chart: ChartState::default(),
+            debug: None,
+            profile: None,
         };
         for index in 0..count {
             let (ty, dims) = default_interp
@@ -274,6 +404,7 @@ impl<'a> Interpreter<'a> {
             refs: HashMap::new(),
             this_target: None,
             return_type: Type::Void,
+            function: None,
         });
         let count = self.lowered.program.table.globals.len();
         let mut result = Ok(());
@@ -1538,7 +1669,7 @@ impl<'a> Interpreter<'a> {
         }
     }
 
-    fn eval_binary(
+    pub(crate) fn eval_binary(
         &mut self,
         op: BinaryOp,
         left: Value,
@@ -2196,7 +2327,10 @@ impl<'a> Interpreter<'a> {
             refs: HashMap::new(),
             this_target,
             return_type: func.ret.clone(),
+            function: Some(func.id),
         });
+        self.debug_enter_function(func.id, span);
+        let profiled = self.profile_enter_function(span, func.span);
         let preparation = self.bind_parameters(&func, &mut args, span).and_then(|_| {
             if func.kind == FunctionKind::Constructor {
                 self.run_constructor_initializers(&func, span)
@@ -2246,6 +2380,8 @@ impl<'a> Interpreter<'a> {
             }
             Err(error) => Err(error),
         };
+        self.profile_exit(profiled);
+        self.debug_leave_function();
         self.frames.pop();
         outcome
     }
@@ -2464,8 +2600,20 @@ impl<'a> Interpreter<'a> {
                 runtime_error(Code::RuntimeError, Span::dummy(), "missing statement")
             })?;
         let span = stmt.span;
+        let profiled = self.profile_enter_statement(span);
+        let result = self.exec_stmt_inner(span, stmt.kind);
+        self.profile_exit(profiled);
+        match &result {
+            Ok(_) => self.debug_after_statement(span),
+            Err(error) => self.debug_failed(span, error),
+        }
+        result
+    }
+
+    fn exec_stmt_inner(&mut self, span: Span, kind: StmtKind) -> Result<Flow, Diagnostic> {
         self.tick(span)?;
-        match stmt.kind {
+        self.debug_before_statement(span)?;
+        match kind {
             StmtKind::Error | StmtKind::Empty => Ok(Flow::Normal),
             StmtKind::Expr(expr) => {
                 let _ = self.eval_expr(expr)?;
@@ -3068,7 +3216,7 @@ fn dimensions_unknown(dims_exprs: &[Option<ExprId>]) -> bool {
     dims_exprs.is_empty() || dims_exprs.iter().any(Option::is_none)
 }
 
-fn map_array_index(as_series: bool, len: usize, raw: i64) -> Option<usize> {
+pub(crate) fn map_array_index(as_series: bool, len: usize, raw: i64) -> Option<usize> {
     if raw < 0 {
         return None;
     }

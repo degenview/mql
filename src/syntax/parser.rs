@@ -2996,6 +2996,45 @@ fn is_item_start(keyword: Keyword) -> bool {
     ) || Primitive::from_keyword(keyword).is_some()
 }
 
+/// One expression parsed on its own, with the arena and interner that hold it.
+pub struct ParsedExpression {
+    pub tree: SyntaxTree,
+    pub interner: Interner,
+    pub root: ExprId,
+    pub diagnostics: Vec<Diagnostic>,
+}
+
+/// Parse a single MQL5 expression, for debugger watches, conditions and logpoints.
+pub fn parse_expression(source: &str, limits: &Limits) -> ParsedExpression {
+    let mut interner = Interner::new();
+    let mut diagnostics = Vec::new();
+    let mut tokens = crate::syntax::lexer::lex(
+        source,
+        crate::span::FileId::ROOT,
+        &mut interner,
+        &mut diagnostics,
+        limits,
+    );
+    tokens.retain(|token| !matches!(token.kind, TokenKind::Eof | TokenKind::Newline));
+    let mut parser = Parser::new(tokens, Vec::new(), &mut interner, &mut diagnostics, limits);
+    let root = parser.parse_expr();
+    if !parser.at_eof() {
+        let span = parser.peek().map_or(parser.eof_span(), |token| token.span);
+        parser.report(
+            Code::UnexpectedToken,
+            span,
+            "unexpected token after expression",
+        );
+    }
+    let tree = parser.tree;
+    ParsedExpression {
+        tree,
+        interner,
+        root,
+        diagnostics,
+    }
+}
+
 /// Parse preprocessed tokens into a [`SyntaxTree`], appending diagnostics.
 pub fn parse_tokens(
     tokens: Vec<Token>,

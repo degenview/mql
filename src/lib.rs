@@ -24,12 +24,14 @@
 
 pub mod check;
 pub mod colors;
+pub mod debug;
 pub mod diagnostic;
 pub mod indicator;
 pub mod intern;
 pub mod limits;
 pub mod lower;
 pub mod preprocessor;
+pub mod profile;
 mod refusals;
 pub mod runtime;
 pub mod scope;

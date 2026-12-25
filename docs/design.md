@@ -857,3 +857,17 @@ Stage 0 (this document, repository and CI), stage 1 front end, stage 2 scopes an
 integration, stage 6 oracle harness and corpus, stage 7 hardening, stage 8 Expert Advisors and
 MQL4 (separate go-ahead). Exit criteria for each stage live in the DegenView repository's plan
 and in the stage PR descriptions.
+
+After stage 7 the crate also carries an engine-native debugger (`debug`) and profiler (`profile`),
+designed alongside the interpreter hooks rather than layered on the application:
+
+- `debug::SourceMap` maps root-file executable statements and visible locals; breakpoints compile
+  with conditions, hit rules and logpoint templates; `DebugRuntime` drives stepping, stop
+  snapshots, call stack, variables/expansion, read-only expression evaluation, runtime-error stops
+  and log capture; `DebugSession` owns a thread and bounded host.
+- `profile::RegionTable` describes statements, loops, branches and functions; `ProfileRuntime`
+  records inclusive/exclusive time, executions, slowest run and call sites into fixed-size
+  aggregates; `ProfileSession` reports complete, partial, cancelled, timed-out or failed runs.
+
+Both modules use the same `Host` trait as normal runs and keep the interpreter's bounds and
+determinism. Details: [debugger.md](debugger.md) and [profiler.md](profiler.md).
