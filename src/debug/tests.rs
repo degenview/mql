@@ -271,6 +271,117 @@ fn a_logpoint_writes_and_does_not_stop() {
 }
 
 #[test]
+fn the_first_user_struct_and_builtin_structs_keep_their_field_names() {
+    let source = r#"#property indicator_chart_window
+#property indicator_buffers 1
+double Out[];
+struct Pair
+{
+    int left;
+    double right;
+};
+int OnInit()
+{
+    SetIndexBuffer(0, Out, INDICATOR_DATA);
+    return INIT_SUCCEEDED;
+}
+int OnCalculate(const int rates_total, const int prev_calculated, const datetime &time[], const double &open[], const double &high[], const double &low[], const double &close[], const long &tick_volume[], const long &volume[], const int &spread[])
+{
+    Pair pair;
+    pair.left = 7;
+    pair.right = 2.5;
+    MqlDateTime dt;
+    TimeCurrent(dt);
+    Out[0] = (double)pair.left;
+    return rates_total;
+}
+"#;
+    let line = source
+        .lines()
+        .position(|line| line.trim() == "Out[0] = (double)pair.left;")
+        .expect("the breakpoint line")
+        + 1;
+    let mut session = start(
+        source,
+        vec![BreakpointSpec::line(1, line)],
+        Vec::new(),
+        false,
+    );
+    let snapshot = until_paused(&mut session);
+    let variable = |name: &str| {
+        snapshot
+            .variables
+            .iter()
+            .flat_map(|group| &group.variables)
+            .find(|variable| variable.name == name)
+            .unwrap_or_else(|| panic!("{name} is visible"))
+    };
+    let pair = variable("pair");
+    assert_eq!(pair.value, "{ left: 7, right: 2.5 }");
+    assert_eq!(pair.type_name, "Pair");
+    let reference = pair.expand.clone().expect("Pair expands");
+    let token = session
+        .request_expand(reference, 0, 10)
+        .expect("expand request");
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    let mut page = None;
+    while std::time::Instant::now() < deadline && page.is_none() {
+        for event in session.poll() {
+            if let DebugEvent::Expanded { token: got, result } = event
+                && got == token
+            {
+                page = Some(result.expect("expanded page"));
+            }
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let page = page.expect("the expansion arrives");
+    let names: Vec<&str> = page.items.iter().map(|item| item.name.as_str()).collect();
+    assert_eq!(names, ["left", "right"]);
+    assert_eq!(page.items[0].value, "7");
+    assert_eq!(page.items[1].value, "2.5");
+
+    let dt = variable("dt");
+    assert_eq!(dt.type_name, "MqlDateTime");
+    assert!(dt.value.contains("year:"), "{}", dt.value);
+
+    let evaluate = |session: &mut DebugSession, text: &str| {
+        let token = session
+            .request_evaluate(0, text.to_owned())
+            .expect("evaluate request");
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let mut result = None;
+        while std::time::Instant::now() < deadline && result.is_none() {
+            for event in session.poll() {
+                if let DebugEvent::Evaluated {
+                    token: got,
+                    result: value,
+                } = event
+                    && got == token
+                {
+                    result = Some(value);
+                }
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        result.expect("the evaluation arrives")
+    };
+    let Watched::Value(field) = evaluate(&mut session, "pair.right") else {
+        panic!("pair.right evaluates");
+    };
+    assert_eq!(field.value, "2.5");
+    assert_eq!(field.type_name, "double");
+    let Watched::Value(sum) = evaluate(&mut session, "(int)pair.left + (int)pair.right") else {
+        panic!("the struct arithmetic evaluates");
+    };
+    assert_eq!(sum.value, "9");
+    let Watched::Value(year) = evaluate(&mut session, "dt.year") else {
+        panic!("the built-in struct field evaluates");
+    };
+    assert_eq!(year.value, "2023");
+}
+
+#[test]
 fn a_runtime_error_stops_at_the_failing_statement_and_cannot_continue() {
     let source = r#"#property indicator_chart_window
 #property indicator_buffers 1

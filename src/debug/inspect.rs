@@ -10,7 +10,9 @@ use std::collections::{HashMap, HashSet};
 use crate::check::const_eval::ConstValue;
 use crate::check::types::{BuiltinStruct, GlobalId, LocalId, Type, TypeDefId};
 use crate::runtime::Interpreter;
-use crate::runtime::value::{Value, builtin_struct_field_index, format_double_default};
+use crate::runtime::value::{
+    BUILTIN_STRUCT_ID, Value, builtin_struct_field_index, format_double_default,
+};
 
 use super::evaluate;
 use super::expression::DebugExpression;
@@ -398,7 +400,7 @@ pub(crate) fn summarize(env: &Env<'_, '_>, value: &Value, depth: usize) -> Strin
             if depth >= 2 {
                 return "{…}".to_owned();
             }
-            let parts: Vec<String> = if *id == 0 {
+            let parts: Vec<String> = if *id == BUILTIN_STRUCT_ID {
                 let names = builtin_struct_candidate(fields)
                     .map(builtin_field_names)
                     .unwrap_or_else(|| vec![String::new(); fields.len()]);
@@ -512,22 +514,31 @@ pub(crate) fn value_type_name(env: &Env<'_, '_>, value: &Value) -> String {
         Value::Color(_) => "color".to_owned(),
         Value::Datetime(_) => "datetime".to_owned(),
         Value::Array(_) => "array".to_owned(),
-        Value::Struct(id, _) => env
-            .interp
-            .lowered
-            .program
-            .table
-            .type_defs
-            .get(*id as usize)
-            .map(|def| {
-                env.interp
-                    .lowered
-                    .program
-                    .interner
-                    .resolve(def.name)
-                    .to_owned()
-            })
-            .unwrap_or_else(|| "struct".to_owned()),
+        Value::Struct(id, fields) => {
+            if *id == BUILTIN_STRUCT_ID {
+                let name = builtin_struct_candidate(fields).map(|builtin| match builtin {
+                    BuiltinStruct::MqlRates => "MqlRates",
+                    BuiltinStruct::MqlTick => "MqlTick",
+                    BuiltinStruct::MqlDateTime => "MqlDateTime",
+                });
+                return name.unwrap_or("struct").to_owned();
+            }
+            env.interp
+                .lowered
+                .program
+                .table
+                .type_defs
+                .get(*id as usize)
+                .map(|def| {
+                    env.interp
+                        .lowered
+                        .program
+                        .interner
+                        .resolve(def.name)
+                        .to_owned()
+                })
+                .unwrap_or_else(|| "struct".to_owned())
+        }
         Value::Object(object) => {
             let instance = object.borrow();
             env.interp
@@ -641,7 +652,7 @@ pub(crate) fn read_field(
 ) -> Result<Value, String> {
     match value {
         Value::Struct(id, fields) => {
-            if *id == 0 {
+            if *id == BUILTIN_STRUCT_ID {
                 if let Some(builtin) = builtin_struct_candidate(fields)
                     && let Some(index) = builtin_struct_field_index(builtin, name)
                 {
@@ -802,7 +813,7 @@ pub(crate) fn expand(
             })
         }
         Value::Struct(id, fields) => {
-            let names: Vec<(String, Option<String>)> = if id == 0 {
+            let names: Vec<(String, Option<String>)> = if id == BUILTIN_STRUCT_ID {
                 builtin_struct_candidate(&fields)
                     .map(|builtin| {
                         let names = builtin_field_names(builtin);

@@ -589,7 +589,7 @@ pub(crate) fn invoke(
             let time = integer(args, 0, span)?;
             let fields = time_struct_values(time);
             if args.len() > 1 {
-                *value_mut(args, 1, span)? = Value::Struct(0, fields);
+                *value_mut(args, 1, span)? = Value::Struct(BUILTIN_STRUCT_ID, fields);
             }
             Ok(Value::Bool(true))
         }
@@ -872,7 +872,7 @@ pub(crate) fn invoke(
             let seconds = interp.host_now_ms().div_euclid(1000);
             if !args.is_empty() {
                 let fields = time_struct_values(seconds);
-                *value_mut(args, 0, span)? = Value::Struct(0, fields);
+                *value_mut(args, 0, span)? = Value::Struct(BUILTIN_STRUCT_ID, fields);
             }
             Ok(Value::Datetime(seconds))
         }
@@ -1300,7 +1300,7 @@ pub(crate) fn invoke(
                 .iter()
                 .map(|bar| match id {
                     CopyRates => Value::Struct(
-                        0,
+                        BUILTIN_STRUCT_ID,
                         vec![
                             Value::Datetime(bar.time),
                             Value::Float(bar.open),
@@ -1327,7 +1327,7 @@ pub(crate) fn invoke(
                 CopyTime => Value::Datetime(0),
                 CopyOpen | CopyHigh | CopyLow | CopyClose => Value::Float(0.0),
                 CopyTickVolume | CopyRealVolume | CopySpread => Value::Int(0),
-                CopyRates => Value::Struct(0, vec![Value::Int(0); 8]),
+                CopyRates => Value::Struct(BUILTIN_STRUCT_ID, vec![Value::Int(0); 8]),
                 _ => Value::Float(0.0),
             };
             if args.len() > 4 {
@@ -1516,7 +1516,7 @@ pub(crate) fn invoke(
                 vec![Value::Int(0); 8]
             };
             if args.len() > 1 {
-                *value_mut(args, 1, span)? = Value::Struct(0, fields);
+                *value_mut(args, 1, span)? = Value::Struct(BUILTIN_STRUCT_ID, fields);
             }
             Ok(Value::Bool(last.is_some()))
         }

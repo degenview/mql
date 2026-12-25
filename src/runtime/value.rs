@@ -7,6 +7,10 @@ use std::rc::Rc;
 use crate::check::types::{FunctionId, Type, TypeDefId};
 use crate::intern::Symbol;
 
+/// Type id reserved for built-in struct values (`MqlRates`, `MqlTick`, `MqlDateTime`).
+/// User type definitions are indexed from 0, so this cannot collide with the first user struct.
+pub const BUILTIN_STRUCT_ID: TypeDefId = u32::MAX;
+
 #[derive(Clone, Debug)]
 pub struct ArrayValue {
     pub elements: Vec<Value>,
@@ -218,7 +222,7 @@ pub fn default_value(
                     vec![Value::Int(0); 8]
                 }
             };
-            Value::Struct(0, fields)
+            Value::Struct(BUILTIN_STRUCT_ID, fields)
         }
         Type::FunctionPointer { .. } | Type::Null | Type::Error | Type::Template(_) => Value::Null,
     }
@@ -328,7 +332,7 @@ pub fn coerce(value: Value, target: &Type) -> Result<Value, String> {
             Value::Object(object) => Ok(Value::Object(object)),
             Value::Null => Ok(Value::Null),
             Value::Struct(id, fields) => {
-                if id == *target_id || id == 0 {
+                if id == *target_id {
                     Ok(Value::Struct(*target_id, fields))
                 } else {
                     Err("cannot convert between different struct types".to_owned())
@@ -349,7 +353,7 @@ pub fn coerce(value: Value, target: &Type) -> Result<Value, String> {
         },
         Type::Null => Ok(Value::Null),
         Type::BuiltinStruct(_) => match value {
-            Value::Struct(_, fields) => Ok(Value::Struct(0, fields)),
+            Value::Struct(_, fields) => Ok(Value::Struct(BUILTIN_STRUCT_ID, fields)),
             other => Err(format!(
                 "cannot convert {} to a built-in struct",
                 other.type_name()
