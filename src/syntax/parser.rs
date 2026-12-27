@@ -23,6 +23,8 @@ pub struct Parser<'a> {
     limits: &'a Limits,
     tree: SyntaxTree,
     depth: usize,
+    /// Height of each expression's tree, parallel to `tree.exprs`.
+    heights: Vec<usize>,
     stopped: bool,
     node_limit_reported: bool,
     nesting_reported: bool,
@@ -52,6 +54,7 @@ impl<'a> Parser<'a> {
                 ..SyntaxTree::default()
             },
             depth: 0,
+            heights: Vec::new(),
             stopped: false,
             node_limit_reported: false,
             nesting_reported: false,
@@ -243,10 +246,63 @@ impl<'a> Parser<'a> {
 
     // ---------------------------------------------------------------- arena
 
-    fn push_expr(&mut self, expr: Expr) -> ExprId {
+    fn push_expr(&mut self, mut expr: Expr) -> ExprId {
+        // `enter` bounds how deep the parser recurses, but a flat chain (`a+a+a…`, `a.b.c…`) is
+        // built in a loop and still yields a deep tree, which every later pass walks recursively.
+        let mut height = self.height_of(&expr.kind);
+        if height > self.limits.max_nesting.saturating_mul(2) {
+            if !self.nesting_reported {
+                self.nesting_reported = true;
+                self.report(
+                    Code::NestingLimit,
+                    expr.span,
+                    "expression is too deeply nested; split it into several statements".to_owned(),
+                );
+            }
+            expr.kind = ExprKind::Error;
+            height = 1;
+        }
+        self.heights.push(height);
         let id = ExprId(u32::try_from(self.tree.exprs.len()).unwrap_or(u32::MAX));
         self.tree.exprs.push(expr);
         id
+    }
+
+    fn height_of(&self, kind: &ExprKind) -> usize {
+        let of = |id: &ExprId| self.heights.get(id.0 as usize).copied().unwrap_or(0);
+        let all = |ids: &[ExprId]| ids.iter().map(of).max().unwrap_or(0);
+        let below = match kind {
+            ExprKind::Unary { operand, .. } => of(operand),
+            ExprKind::Binary { lhs, rhs, .. } => of(lhs).max(of(rhs)),
+            ExprKind::Assign { target, value, .. } => of(target).max(of(value)),
+            ExprKind::Ternary {
+                condition,
+                then_value,
+                else_value,
+            } => of(condition).max(of(then_value)).max(of(else_value)),
+            ExprKind::Call { callee, args } => of(callee).max(all(args)),
+            ExprKind::Index { target, index } => of(target).max(of(index)),
+            ExprKind::Member { target, .. } => of(target),
+            ExprKind::New { args, dims, .. } => all(args).max(all(dims)),
+            ExprKind::Cast { value, .. } => of(value),
+            ExprKind::SizeofExpr(value) => of(value),
+            ExprKind::InitList(items) | ExprKind::Comma(items) => all(items),
+            ExprKind::Error
+            | ExprKind::Int(_)
+            | ExprKind::Float(_)
+            | ExprKind::String(_)
+            | ExprKind::Char(_)
+            | ExprKind::Date(_)
+            | ExprKind::Color(_)
+            | ExprKind::Bool(_)
+            | ExprKind::Null
+            | ExprKind::Ident(_)
+            | ExprKind::Qualified(_)
+            | ExprKind::Template { .. }
+            | ExprKind::This
+            | ExprKind::SizeofType(_) => 0,
+        };
+        below.saturating_add(1)
     }
 
     fn expr_node(&mut self, kind: ExprKind, start: Span) -> ExprId {

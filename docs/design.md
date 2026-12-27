@@ -772,6 +772,10 @@ returns and `_LastError` effects are tested per function when implemented.
   `CopyLow`, `CopyClose`, `CopyTickVolume`, `CopyRealVolume`, `CopySpread`, `CopySeries`,
   `iTime`, `iOpen`, `iHigh`, `iLow`, `iClose`, `iTickVolume`, `iRealVolume`, `iVolume`,
   `iSpread`, `iBars`, `iBarShift`, `iHighest`, `iLowest`.
+- **Handle lifetime:** a handle stores what it computes, not only its values. It is computed
+  again the first time it is read in each entry call (the host's bars change only between two),
+  and asking for the same indicator again returns the same handle. An expression tree higher
+  than twice `max_nesting` is refused (`MQL2011`).
 - **Built-in indicator handles:** `iMA`, `iRSI`, `iATR`, `iMACD`, `iBands`, `iStochastic`,
   `iADX`, `iWPR`, `iDeMarker`, `iCCI`, `iStdDev`, `iMomentum`, `iOBV`, `iVolumes`, `iSAR`,
   `iCustom` (further built-ins added from corpus frequency, each measured against MT5).

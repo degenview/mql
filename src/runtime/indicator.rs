@@ -4,6 +4,7 @@ use super::value::LValue;
 use std::collections::HashMap;
 
 use crate::indicator::IndicatorMetadata;
+use crate::runtime::value::Value;
 
 #[derive(Clone, Debug)]
 pub struct BufferBinding {
@@ -16,7 +17,85 @@ pub struct IndicatorHandle {
     pub id: i64,
     pub symbol: String,
     pub period: i32,
+    pub spec: IndicatorSpec,
+    /// `spec` over the host's bars, as of entry call `computed_at`.
     pub buffers: Vec<Vec<f64>>,
+    pub computed_at: u64,
+}
+
+/// What an indicator handle computes: everything needed to compute it again on newer bars.
+#[derive(Clone, Debug)]
+pub enum IndicatorSpec {
+    Ma {
+        period: usize,
+        shift: i64,
+        method: i32,
+        price: i32,
+    },
+    Rsi {
+        period: usize,
+        price: i32,
+    },
+    Atr {
+        period: usize,
+        method: i32,
+    },
+    Macd {
+        fast: usize,
+        slow: usize,
+        signal: usize,
+        price: i32,
+    },
+    Bands {
+        period: usize,
+        shift: i64,
+        deviation: f64,
+        price: i32,
+    },
+    Stochastic {
+        k: usize,
+        d: usize,
+        slowing: usize,
+        method: i32,
+        price_field: i64,
+    },
+    Adx {
+        period: usize,
+    },
+    Wpr {
+        period: usize,
+    },
+    DeMarker {
+        period: usize,
+    },
+    Cci {
+        period: usize,
+        price: i32,
+    },
+    StdDev {
+        period: usize,
+        shift: i64,
+        method: i32,
+        price: i32,
+    },
+    Momentum {
+        period: usize,
+        price: i32,
+    },
+    Obv {
+        volume_mode: i64,
+    },
+    Volumes {
+        volume_mode: i64,
+    },
+    Sar {
+        step: f64,
+        maximum: f64,
+    },
+    Custom {
+        name: String,
+        inputs: Vec<Value>,
+    },
 }
 
 #[derive(Clone, Debug)]

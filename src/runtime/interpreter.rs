@@ -62,6 +62,10 @@ pub struct Interpreter<'a> {
     host: HostRef<'a>,
     pub(crate) limits: crate::Limits,
     pub(crate) steps: u64,
+    /// Number of the running entry call. The host's data only changes between two of them.
+    pub(crate) entry: u64,
+    /// How many `iCustom` indicators deep this interpreter runs.
+    pub(crate) custom_depth: u8,
     pub(crate) globals: Vec<Rc<RefCell<Value>>>,
     pub(crate) statics: HashMap<LocalId, Rc<RefCell<Value>>>,
     frames: Vec<Frame>,
@@ -235,6 +239,8 @@ impl<'a> Interpreter<'a> {
             host,
             limits,
             steps: 0,
+            entry: 0,
+            custom_depth: 0,
             globals: Vec::new(),
             statics: HashMap::new(),
             frames: Vec::new(),
@@ -320,8 +326,16 @@ impl<'a> Interpreter<'a> {
         self.steps
     }
 
+    /// Starts a call from the host. The instruction budget bounds one such call, not the life of
+    /// the script, and data derived from the host's bars is out of date again.
+    fn begin_entry(&mut self) {
+        self.steps = 0;
+        self.entry = self.entry.saturating_add(1);
+    }
+
     /// Run a free function by name with already typed arguments. Globals are initialised first.
     pub fn run(&mut self, name: &str, args: Vec<Value>) -> Result<Value, Diagnostic> {
+        self.begin_entry();
         self.ensure_globals()?;
         let candidates = self
             .lowered
@@ -361,6 +375,7 @@ impl<'a> Interpreter<'a> {
     }
 
     pub fn run_function(&mut self, id: FunctionId, args: Vec<Value>) -> Result<Value, Diagnostic> {
+        self.begin_entry();
         self.ensure_globals()?;
         let call_args = args
             .into_iter()
@@ -2965,6 +2980,7 @@ impl<'a> Interpreter<'a> {
 
     /// Runs `OnInit`, returning its integer result (`0` = INIT_SUCCEEDED when absent).
     pub fn run_on_init(&mut self) -> Result<i64, Diagnostic> {
+        self.begin_entry();
         self.ensure_globals()?;
         let Some(function) = self.lowered.indicator.on_init else {
             return Ok(0);
@@ -2975,6 +2991,7 @@ impl<'a> Interpreter<'a> {
 
     /// Runs `OnTimer` if the program defines it.
     pub fn run_on_timer(&mut self) -> Result<(), Diagnostic> {
+        self.begin_entry();
         self.ensure_globals()?;
         let Some(function) = self.lowered.indicator.on_timer else {
             return Ok(());
@@ -2991,6 +3008,7 @@ impl<'a> Interpreter<'a> {
         dparam: f64,
         sparam: &str,
     ) -> Result<(), Diagnostic> {
+        self.begin_entry();
         self.ensure_globals()?;
         let Some(function) = self.lowered.indicator.on_chart_event else {
             return Ok(());
@@ -3038,6 +3056,7 @@ impl<'a> Interpreter<'a> {
 
     /// Runs `OnDeinit(reason)` after setting `_UninitReason`.
     pub fn run_on_deinit(&mut self, reason: i64) -> Result<(), Diagnostic> {
+        self.begin_entry();
         self.indicator.uninit_reason = reason;
         let Some(function) = self.lowered.indicator.on_deinit else {
             return Ok(());
@@ -3058,6 +3077,7 @@ impl<'a> Interpreter<'a> {
         &mut self,
         prev_calculated: i64,
     ) -> Result<IndicatorResult, Diagnostic> {
+        self.begin_entry();
         self.ensure_globals()?;
         let Some(function) = self.lowered.indicator.on_calculate else {
             return Err(runtime_error(

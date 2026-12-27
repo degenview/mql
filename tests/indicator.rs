@@ -1176,3 +1176,104 @@ int OnCalculate(const int rates_total, const int prev_calculated, const datetime
     assert_eq!(second.buffers[0].values, vec![1.0, 2.0, 3.0]);
     assert_eq!(second.return_value, 3);
 }
+
+fn calculate(interp: &mut Interpreter<'_>, bars: Vec<Bar>) -> Vec<f64> {
+    assert!(interp.set_host(Box::new(TestHost::new(bars))));
+    let result = interp.run_on_calculate(0).expect("OnCalculate");
+    result.buffers[0].values.clone()
+}
+
+fn owned(source: &str, limits: Limits, bars: Vec<Bar>) -> Interpreter<'static> {
+    let parsed = parse(source, &ParseOptions::default());
+    let checked = parsed.check();
+    assert!(checked.is_ok(), "{:?}", checked.diagnostics);
+    Interpreter::new_owned(
+        lower(checked.program),
+        Box::new(TestHost::new(bars)),
+        limits,
+    )
+}
+
+const HANDLE_FROM_ON_INIT: &str = r#"
+#property indicator_chart_window
+#property indicator_buffers 2
+#property indicator_plots 2
+double Average[];
+double Handles[];
+int first;
+int OnInit()
+{
+    SetIndexBuffer(0, Average, INDICATOR_DATA);
+    SetIndexBuffer(1, Handles, INDICATOR_DATA);
+    first = iMA(_Symbol, _Period, 3, 0, MODE_SMA, PRICE_CLOSE);
+    return INIT_SUCCEEDED;
+}
+int OnCalculate(const int rates_total, const int prev_calculated, const datetime &time[], const double &open[], const double &high[], const double &low[], const double &close[], const long &tick_volume[], const long &volume[], const int &spread[])
+{
+    double latest[];
+    if(CopyBuffer(first, 0, 0, 1, latest) == 1) Average[rates_total - 1] = latest[0];
+    Handles[rates_total - 1] = iMA(_Symbol, _Period, 3, 0, MODE_SMA, PRICE_CLOSE) - first;
+    return rates_total;
+}
+"#;
+
+#[test]
+fn a_handle_follows_the_bars_and_is_reused() {
+    let mut interp = owned(HANDLE_FROM_ON_INIT, Limits::default(), make_bars(5));
+    assert_eq!(interp.run_on_init().expect("OnInit"), 0);
+    // make_bars closes at i + 1, so the SMA of the last three is count - 1.
+    assert_eq!(calculate(&mut interp, make_bars(5)).last(), Some(&4.0));
+    assert_eq!(calculate(&mut interp, make_bars(8)).last(), Some(&7.0));
+    let mut moved = make_bars(8);
+    moved[7].close = 14.0;
+    assert_eq!(calculate(&mut interp, moved).last(), Some(&9.0));
+    let handles = interp.run_on_calculate(0).expect("OnCalculate").buffers[1]
+        .values
+        .clone();
+    assert_eq!(handles.last(), Some(&0.0), "iMA made a second handle");
+}
+
+#[test]
+fn the_instruction_budget_bounds_one_call_not_the_scripts_life() {
+    let limits = Limits {
+        max_instructions: 1_000,
+        ..Limits::default()
+    };
+    let mut interp = owned(HANDLE_FROM_ON_INIT, limits, make_bars(5));
+    assert_eq!(interp.run_on_init().expect("OnInit"), 0);
+    for tick in 0..500 {
+        assert!(interp.run_on_calculate(0).is_ok(), "tick {tick}");
+    }
+}
+
+#[test]
+fn an_indicator_that_opens_itself_fails_instead_of_recursing() {
+    struct Selfish(TestHost);
+    impl Host for Selfish {
+        fn now_ms(&self) -> i64 {
+            self.0.now_ms()
+        }
+        fn symbol(&self) -> &str {
+            self.0.symbol()
+        }
+        fn period(&self) -> i32 {
+            self.0.period()
+        }
+        fn bars(&self, symbol: &str, period: i32) -> Option<&[Bar]> {
+            self.0.bars(symbol, period)
+        }
+        fn custom_indicator_source(&self, _name: &str) -> Option<&str> {
+            Some(SELF_OPENING)
+        }
+    }
+    const SELF_OPENING: &str = r#"
+#property indicator_chart_window
+int OnInit() { return iCustom(_Symbol, _Period, "Me") == INVALID_HANDLE ? INIT_FAILED : INIT_SUCCEEDED; }
+int OnCalculate(const int rates_total, const int prev_calculated, const int begin, const double &price[]) { return rates_total; }
+"#;
+    let parsed = parse(SELF_OPENING, &ParseOptions::default());
+    let checked = parsed.check();
+    let host = Selfish(TestHost::new(make_bars(3)));
+    let mut interp = Interpreter::new(lower(checked.program), &host, Limits::default());
+    assert_eq!(interp.run_on_init().expect("OnInit"), 1);
+}
