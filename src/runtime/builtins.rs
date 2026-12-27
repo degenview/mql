@@ -389,7 +389,11 @@ pub(crate) fn invoke(
         StringFormat => {
             let format = string(args, 0, span)?;
             let values: Vec<Value> = args.iter().skip(1).map(|arg| arg.value.clone()).collect();
-            let formatted = format_mql(&format, &values, span)?;
+            let allowance = interp
+                .limits
+                .max_memory_bytes
+                .saturating_sub(interp.budget.borrow().used());
+            let formatted = format_mql(&format, &values, span, allowance)?;
             interp.charge_work(
                 format.len().saturating_add(formatted.len()).max(1) as u64,
                 span,
@@ -1266,6 +1270,15 @@ pub(crate) fn invoke(
                 return Ok(Value::Int(-1));
             };
             interp.charge_work(max_copy.max(1) as u64, span)?;
+            if interp
+                .indicator
+                .handles
+                .get(&handle)
+                .is_some_and(|handle| handle.custom.is_some() && handle.calculated == 0)
+            {
+                interp.set_last_error(4806);
+                return Ok(Value::Int(-1));
+            }
             let (values, date_start, source_len) = {
                 let Some(handle_data) = interp.indicator.handles.get(&handle) else {
                     return Ok(Value::Int(-1));
@@ -1277,7 +1290,8 @@ pub(crate) fn invoke(
                     .host_ref()
                     .bars(&handle_data.symbol, handle_data.period);
                 let source_len = bars.map(<[Bar]>::len);
-                let (values, date_start) = select_handle_values(buffer, bars, &start, count);
+                let (values, date_start) =
+                    select_handle_values(buffer, handle_data.shift, bars, &start, count);
                 (values, date_start, source_len)
             };
             let copied = values.len() as i64;
@@ -1303,8 +1317,7 @@ pub(crate) fn invoke(
                     .indicator
                     .handles
                     .get(&handle)
-                    .and_then(|handle| handle.buffers.first())
-                    .map_or(0, |buffer| buffer.len() as i64),
+                    .map_or(0, |handle| handle.calculated as i64),
                 RefreshOutcome::InvalidCustom | RefreshOutcome::Failed => {
                     interp.set_last_error(4802);
                     return Ok(Value::Int(-1));
@@ -2298,7 +2311,12 @@ pub(crate) fn invoke(
         PrintFormat => {
             let format = string(args, 0, span)?;
             let values: Vec<Value> = args.iter().skip(1).map(|arg| arg.value.clone()).collect();
-            let line = format_mql(&format, &values, span)?;
+            let allowance = interp
+                .limits
+                .max_memory_bytes
+                .saturating_sub(interp.budget.borrow().used())
+                .saturating_sub(std::mem::size_of::<RuntimeOutput>());
+            let line = format_mql(&format, &values, span, allowance)?;
             interp.push_output(RuntimeOutput::Print(line))?;
             Ok(Value::Void)
         }
@@ -2718,7 +2736,33 @@ fn format_exponent_pair(exponent: i32) -> String {
     }
 }
 
-pub(crate) fn format_mql(format: &str, args: &[Value], span: Span) -> Result<String, Diagnostic> {
+fn format_limit_error(span: Span, limit: usize) -> Diagnostic {
+    runtime_error(
+        Code::RuntimeLimitExceeded,
+        span,
+        format!("memory limit of {limit} bytes exceeded while formatting output"),
+    )
+}
+
+fn push_format_text(
+    out: &mut String,
+    text: &str,
+    max_bytes: usize,
+    span: Span,
+) -> Result<(), Diagnostic> {
+    if out.len().saturating_add(text.len()) > max_bytes {
+        return Err(format_limit_error(span, max_bytes));
+    }
+    out.push_str(text);
+    Ok(())
+}
+
+pub(crate) fn format_mql(
+    format: &str,
+    args: &[Value],
+    span: Span,
+    max_bytes: usize,
+) -> Result<String, Diagnostic> {
     let mut out = String::new();
     let chars: Vec<char> = format.chars().collect();
     let mut index = 0usize;
@@ -2726,6 +2770,9 @@ pub(crate) fn format_mql(format: &str, args: &[Value], span: Span) -> Result<Str
     while let Some(ch) = chars.get(index).copied() {
         index += 1;
         if ch != '%' {
+            if out.len().saturating_add(ch.len_utf8()) > max_bytes {
+                return Err(format_limit_error(span, max_bytes));
+            }
             out.push(ch);
             continue;
         }
@@ -2733,6 +2780,9 @@ pub(crate) fn format_mql(format: &str, args: &[Value], span: Span) -> Result<Str
             break;
         };
         if spec_start == '%' {
+            if out.len() + 1 > max_bytes {
+                return Err(format_limit_error(span, max_bytes));
+            }
             out.push('%');
             index += 1;
             continue;
@@ -2792,6 +2842,15 @@ pub(crate) fn format_mql(format: &str, args: &[Value], span: Span) -> Result<Str
         index += 1;
         let value = args.get(arg_index);
         let width_value = width.parse::<usize>().unwrap_or(0);
+        let remaining = max_bytes.saturating_sub(out.len());
+        if width_value > remaining {
+            return Err(format_limit_error(span, max_bytes));
+        }
+        if let Some(p) = precision
+            && p > remaining
+        {
+            return Err(format_limit_error(span, max_bytes));
+        }
         let mut used_arg = true;
         let rendered = match kind {
             'd' | 'i' => {
@@ -2847,14 +2906,28 @@ pub(crate) fn format_mql(format: &str, args: &[Value], span: Span) -> Result<Str
                 pad_formatted("", &text, width_value, left, false)
             }
             's' => {
-                let mut text = value
-                    .map(|value| match value {
-                        Value::String(text) => text.clone(),
-                        other => other.to_string_for_format(),
-                    })
-                    .unwrap_or_default();
-                if let Some(p) = precision {
-                    text = text.chars().take(p).collect();
+                let text = match value {
+                    Some(Value::String(text)) => {
+                        if precision.is_none() && text.len() > remaining {
+                            return Err(format_limit_error(span, max_bytes));
+                        }
+                        if let Some(p) = precision {
+                            text.chars().take(p).collect()
+                        } else {
+                            text.clone()
+                        }
+                    }
+                    Some(other) => {
+                        let text = other.to_string_for_format();
+                        if text.len() > remaining {
+                            return Err(format_limit_error(span, max_bytes));
+                        }
+                        text
+                    }
+                    None => String::new(),
+                };
+                if text.len() > remaining {
+                    return Err(format_limit_error(span, max_bytes));
                 }
                 pad_formatted("", &text, width_value, left, false)
             }
@@ -2902,8 +2975,10 @@ pub(crate) fn format_mql(format: &str, args: &[Value], span: Span) -> Result<Str
                 pad_formatted(sign, &body, width_value, left, zero && !left)
             }
             other => {
-                out.push('%');
-                out.push(other);
+                let mut pair = String::new();
+                pair.push('%');
+                pair.push(other);
+                push_format_text(&mut out, &pair, max_bytes, span)?;
                 used_arg = false;
                 String::new()
             }
@@ -2911,8 +2986,7 @@ pub(crate) fn format_mql(format: &str, args: &[Value], span: Span) -> Result<Str
         if used_arg {
             arg_index += 1;
         }
-        out.push_str(&rendered);
-        let _ = span;
+        push_format_text(&mut out, &rendered, max_bytes, span)?;
     }
     Ok(out)
 }
@@ -3162,10 +3236,7 @@ fn select_bars(bars: &[Bar], start_value: &Value, count: i64) -> Vec<Bar> {
     let count = count as usize;
     match start_value {
         Value::Datetime(time) => {
-            let start = bars
-                .iter()
-                .position(|bar| bar.time >= *time)
-                .unwrap_or(bars.len());
+            let start = bars.partition_point(|bar| bar.time < *time);
             bars.iter().skip(start).take(count).copied().collect()
         }
         other => {
@@ -3369,6 +3440,7 @@ fn make_indicator_handle(
     {
         return Ok(Some(Value::Int(existing)));
     }
+    let shift = spec.shift();
     let id = interp.indicator.next_handle;
     interp.indicator.next_handle = id.saturating_add(1);
     let is_custom = matches!(&spec, IndicatorSpec::Custom { .. });
@@ -3379,9 +3451,11 @@ fn make_indicator_handle(
             symbol: symbol.clone(),
             period,
             spec,
+            shift,
             buffers: Vec::new(),
             computed_at: 0,
             status: HandleStatus::Uncalculated,
+            calculated: 0,
             custom: None,
         },
     );
@@ -3390,6 +3464,14 @@ fn make_indicator_handle(
     } else {
         match refresh_handle(interp, id, span) {
             Ok(RefreshOutcome::Ready) => Ok(true),
+            // The chart's own symbol on a timeframe the host has not delivered yet: the
+            // handle is good and fills once the bars arrive.
+            Ok(RefreshOutcome::Unavailable)
+                if symbol == interp.host_ref().symbol()
+                    && bars_for(interp, &symbol, period).is_none() =>
+            {
+                Ok(true)
+            }
             Ok(_) => Ok(false),
             Err(error) => Err(error),
         }
@@ -3513,7 +3595,12 @@ fn set_handle_result(
             .memory_used
             .saturating_sub(old_bytes)
             .saturating_add(new_bytes);
-        if next > limit {
+        if budget
+            .used()
+            .saturating_sub(old_bytes)
+            .saturating_add(new_bytes)
+            > limit
+        {
             budget.memory_used = budget.memory_used.saturating_sub(old_bytes);
             drop(budget);
             if let Some(handle) = interp.indicator.handles.get_mut(&id) {
@@ -3530,6 +3617,7 @@ fn set_handle_result(
         budget.memory_used = next;
     }
     if let Some(handle) = interp.indicator.handles.get_mut(&id) {
+        handle.calculated = buffers.first().map_or(0, Vec::len);
         handle.buffers = buffers;
         handle.status = status;
         handle.computed_at = entry;
@@ -3582,7 +3670,12 @@ fn refresh_handle(
                 return Err(error);
             }
         };
-        if dependency_outcome != RefreshOutcome::Ready {
+        let uncalculated = interp
+            .indicator
+            .handles
+            .get(&dependency_id)
+            .is_some_and(|dependency| dependency.calculated == 0);
+        if dependency_outcome != RefreshOutcome::Ready || uncalculated {
             let status = match dependency_outcome {
                 RefreshOutcome::InvalidCustom => HandleStatus::InvalidCustom,
                 RefreshOutcome::Failed => HandleStatus::Failed,
@@ -3594,8 +3687,12 @@ fn refresh_handle(
             .indicator
             .handles
             .get(&dependency_id)
-            .and_then(|dependency| dependency.buffers.first())
-            .cloned()
+            .and_then(|dependency| {
+                dependency
+                    .buffers
+                    .first()
+                    .map(|buffers| apply_shift_historical(buffers, dependency.shift))
+            })
         else {
             return set_handle_result(
                 interp,
@@ -3690,7 +3787,7 @@ fn compute_indicator_buffers(
     let buffers = match spec {
         IndicatorSpec::Ma {
             period: ma_period,
-            shift,
+            shift: _,
             method,
             price,
         } => {
@@ -3702,8 +3799,7 @@ fn compute_indicator_buffers(
             } else {
                 interp.charge_work(len.max(1) as u64, span)?;
             }
-            let mut values = moving_average_values(&prices, *ma_period, *method);
-            apply_shift(&mut values, *shift);
+            let values = moving_average_values(&prices, *ma_period, *method);
             vec![values]
         }
         IndicatorSpec::Rsi {
@@ -3745,7 +3841,7 @@ fn compute_indicator_buffers(
         }
         IndicatorSpec::Bands {
             period: ma_period,
-            shift,
+            shift: _,
             deviation,
             price,
         } => {
@@ -3753,7 +3849,7 @@ fn compute_indicator_buffers(
                 return Ok(ComputedBuffers::Unavailable);
             };
             interp.charge_work(len.saturating_mul(*ma_period).max(1) as u64, span)?;
-            let mut middle = moving_average_values(&prices, *ma_period, 0);
+            let middle = moving_average_values(&prices, *ma_period, 0);
             let mut upper = middle.clone();
             let mut lower = middle.clone();
             for index in 0..prices.len() {
@@ -3775,9 +3871,6 @@ fn compute_indicator_buffers(
                     *slot = mean - deviation * std;
                 }
             }
-            apply_shift(&mut middle, *shift);
-            apply_shift(&mut upper, *shift);
-            apply_shift(&mut lower, *shift);
             vec![middle, upper, lower]
         }
         IndicatorSpec::Stochastic {
@@ -3853,7 +3946,7 @@ fn compute_indicator_buffers(
         }
         IndicatorSpec::StdDev {
             period: ma_period,
-            shift,
+            shift: _,
             method,
             price,
         } => {
@@ -3881,7 +3974,6 @@ fn compute_indicator_buffers(
                     *slot = (variance / count as f64).sqrt();
                 }
             }
-            apply_shift(&mut out, *shift);
             vec![out]
         }
         IndicatorSpec::Momentum {
@@ -4004,13 +4096,6 @@ fn build_custom_instance(
     Ok(Some(Box::new(child.into_custom_instance())))
 }
 
-fn history_was_rewritten(old_times: &[i64], new_times: &[i64]) -> bool {
-    if old_times.is_empty() {
-        return false;
-    }
-    new_times.len() < old_times.len() || new_times.get(..old_times.len()) != Some(old_times)
-}
-
 fn refresh_custom_handle(
     interp: &mut Interpreter<'_>,
     id: i64,
@@ -4053,7 +4138,7 @@ fn refresh_custom_handle(
         .handles
         .get_mut(&id)
         .and_then(|handle| handle.custom.take());
-    let mut state = match existing {
+    let state = match existing {
         Some(state) if state.source_fingerprint == fingerprint => state,
         existing => {
             if let Some(old) = existing {
@@ -4083,40 +4168,19 @@ fn refresh_custom_handle(
         .host_ref()
         .bars(symbol, period)
         .map_or(0, <[Bar]>::len);
-    let old_history_bytes = state
-        .history_times
-        .len()
-        .saturating_mul(std::mem::size_of::<i64>());
-    let new_history_bytes = current_count.saturating_mul(std::mem::size_of::<i64>());
-    let Some(history_reservation) = interp.try_reserve_transient(new_history_bytes) else {
+    if current_count == 0 {
         if let Some(handle) = interp.indicator.handles.get_mut(&id) {
             handle.custom = Some(state);
         }
-        mark_handle_failed(interp, id, entry);
-        return Err(runtime_error(
-            Code::RuntimeLimitExceeded,
+        return set_handle_result(
+            interp,
+            id,
+            HandleStatus::Unavailable,
+            Vec::new(),
+            entry,
             span,
-            format!(
-                "memory limit of {} bytes exceeded",
-                interp.limits.max_memory_bytes
-            ),
-        ));
-    };
-    let current_times: Vec<i64> = interp
-        .host_ref()
-        .bars(symbol, period)
-        .map(|bars| bars.iter().map(|bar| bar.time).collect())
-        .unwrap_or_default();
-    drop(history_reservation);
-    let history_rewritten = history_was_rewritten(&state.history_times, &current_times);
-    {
-        let mut budget = interp.budget.borrow_mut();
-        budget.memory_used = budget
-            .memory_used
-            .saturating_sub(old_history_bytes)
-            .saturating_add(new_history_bytes);
+        );
     }
-    state.history_times = current_times;
     let limits = interp.limits.clone();
     let budget = interp.budget.clone();
     let scoped = ScopedHost {
@@ -4125,9 +4189,6 @@ fn refresh_custom_handle(
         period,
     };
     let mut child = Interpreter::from_custom_instance(*state, &scoped, limits, budget);
-    if history_rewritten {
-        child.custom_prev_calculated = 0;
-    }
     let mut init_failed = false;
     let outcome = (|| -> Result<Option<Vec<Vec<f64>>>, Diagnostic> {
         if !child.custom_initialized {
@@ -4186,7 +4247,16 @@ fn refresh_custom_handle(
             if let Some(handle) = interp.indicator.handles.get_mut(&id) {
                 handle.custom = Some(Box::new(state_out));
             }
-            set_handle_result(interp, id, HandleStatus::Ready, buffers, entry, span)
+            let outcome = set_handle_result(interp, id, HandleStatus::Ready, buffers, entry, span)?;
+            if let Some(handle) = interp.indicator.handles.get_mut(&id) {
+                // What the child returned, not the length of what it was given to fill.
+                handle.calculated = handle.custom.as_ref().map_or(0, |state| {
+                    usize::try_from(state.prev_calculated)
+                        .unwrap_or(0)
+                        .min(current_count)
+                });
+            }
+            Ok(outcome)
         }
         Ok(None) if init_failed => {
             release_custom_state_memory(interp, &state_out);
@@ -4240,48 +4310,21 @@ fn applied_prices(bars: &[Bar], applied_price: i32) -> Vec<f64> {
         .collect()
 }
 
-fn apply_shift(values: &mut [f64], shift: i64) {
-    if shift == 0 || values.is_empty() {
-        return;
+fn shifted_buffer_value(values: &[f64], shift: i64, logical_index: i64) -> f64 {
+    let source = logical_index.saturating_sub(shift);
+    if source < 0 {
+        return 0.0;
     }
-    let len = values.len();
-    if shift > 0 {
-        let shift = shift as usize;
-        if shift >= len {
-            for value in values.iter_mut() {
-                *value = 0.0;
-            }
-            return;
-        }
-        for index in (shift..len).rev() {
-            if let (Some(src), Some(dst)) =
-                (values.get(index - shift).copied(), values.get_mut(index))
-            {
-                *dst = src;
-            }
-        }
-        for value in values.iter_mut().take(shift) {
-            *value = 0.0;
-        }
-    } else {
-        let shift = (-shift) as usize;
-        if shift >= len {
-            for value in values.iter_mut() {
-                *value = 0.0;
-            }
-            return;
-        }
-        for index in 0..(len - shift) {
-            if let (Some(src), Some(dst)) =
-                (values.get(index + shift).copied(), values.get_mut(index))
-            {
-                *dst = src;
-            }
-        }
-        for value in values.iter_mut().skip(len - shift) {
-            *value = 0.0;
-        }
-    }
+    usize::try_from(source)
+        .ok()
+        .and_then(|index| values.get(index).copied())
+        .unwrap_or(0.0)
+}
+
+fn apply_shift_historical(values: &[f64], shift: i64) -> Vec<f64> {
+    (0..values.len() as i64)
+        .map(|index| shifted_buffer_value(values, shift, index))
+        .collect()
 }
 
 fn sma_values(values: &[f64], period: usize) -> Vec<f64> {
@@ -4654,58 +4697,51 @@ fn sar_values(bars: &[Bar], step: f64, maximum: f64) -> Vec<f64> {
     out
 }
 
-fn select_values(values: &[f64], start_value: &Value, count: i64) -> Vec<f64> {
-    if values.is_empty() || count <= 0 {
-        return Vec::new();
-    }
-    let count = count as usize;
-    match start_value {
-        Value::Datetime(_) => {
-            let start = values.len().saturating_sub(count);
-            values.iter().skip(start).copied().collect()
-        }
-        other => {
-            let start = other.as_i64().unwrap_or(0);
-            if start < 0 || start as usize >= values.len() {
-                return Vec::new();
-            }
-            let end = values.len() - start as usize;
-            let begin = end.saturating_sub(count);
-            values
-                .iter()
-                .skip(begin)
-                .take(end - begin)
-                .copied()
-                .collect()
-        }
-    }
-}
-
 fn select_handle_values(
     values: &[f64],
+    shift: i64,
     bars: Option<&[Bar]>,
     start_value: &Value,
     count: i64,
 ) -> (Vec<f64>, Option<usize>) {
+    if values.is_empty() || count <= 0 {
+        return (Vec::new(), None);
+    }
     if let Value::Datetime(start_time) = start_value {
         let Some(bars) = bars else {
             return (Vec::new(), None);
         };
-        if bars.len() != values.len() || count <= 0 {
+        if bars.len() != values.len() {
             return (Vec::new(), None);
         }
-        let Some(index) = bars.iter().position(|bar| bar.time >= *start_time) else {
+        let index = bars.partition_point(|bar| bar.time < *start_time);
+        if index >= bars.len() {
             return (Vec::new(), None);
-        };
-        let selected = values
-            .iter()
-            .skip(index)
-            .take(count as usize)
-            .copied()
+        }
+        let end = index.saturating_add(usize::try_from(count).unwrap_or(usize::MAX));
+        let end = end.min(bars.len());
+        let selected = (index..end)
+            .map(|bar_index| shifted_buffer_value(values, shift, bar_index as i64))
             .collect();
         return (selected, Some(index));
     }
-    (select_values(values, start_value, count), None)
+    let start = start_value.as_i64().unwrap_or(0);
+    let len = values.len() as i64;
+    let end = len.saturating_sub(start);
+    if end <= 0 {
+        return (Vec::new(), None);
+    }
+    let requested = count.max(0);
+    let begin = end.saturating_sub(requested).max(0);
+    let domain_end = len.saturating_add(shift.max(0));
+    let end = end.min(domain_end);
+    if begin >= end {
+        return (Vec::new(), None);
+    }
+    let selected = (begin..end)
+        .map(|index| shifted_buffer_value(values, shift, index))
+        .collect();
+    (selected, None)
 }
 
 struct ScopedHost<'a> {
@@ -4744,6 +4780,9 @@ impl Host for ScopedHost<'_> {
     }
     fn bars(&self, symbol: &str, period: i32) -> Option<&[Bar]> {
         self.inner.bars(symbol, period)
+    }
+    fn history_revision(&self, symbol: &str, period: i32) -> Option<u64> {
+        self.inner.history_revision(symbol, period)
     }
     fn symbol_info_double(&self, symbol: &str, property: i32) -> Option<f64> {
         self.inner.symbol_info_double(symbol, property)

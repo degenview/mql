@@ -1783,3 +1783,249 @@ int OnCalculate(const int rates_total, const int prev_calculated, const datetime
         "prepended history must reset the child's prev_calculated"
     );
 }
+
+/// A chart whose window can slide, with a custom indicator and an optional M5 series.
+struct WindowHost {
+    bars: Vec<Bar>,
+    five_minutes: Option<Vec<Bar>>,
+    custom: &'static str,
+}
+
+impl Host for WindowHost {
+    fn now_ms(&self) -> i64 {
+        1_798_000_000_000
+    }
+    fn symbol(&self) -> &str {
+        "TEST"
+    }
+    fn period(&self) -> i32 {
+        16385
+    }
+    fn bars(&self, symbol: &str, period: i32) -> Option<&[Bar]> {
+        match (symbol, period) {
+            ("TEST", 16385) => Some(&self.bars),
+            ("TEST", 5) => self.five_minutes.as_deref(),
+            _ => None,
+        }
+    }
+    fn custom_indicator_source(&self, _name: &str) -> Option<&str> {
+        Some(self.custom)
+    }
+}
+
+fn window(from: usize, count: usize, custom: &'static str) -> Box<WindowHost> {
+    Box::new(WindowHost {
+        bars: make_bars(from + count).split_off(from),
+        five_minutes: None,
+        custom,
+    })
+}
+
+fn on_window(source: &str, limits: Limits, host: Box<WindowHost>) -> Interpreter<'static> {
+    let parsed = parse(source, &ParseOptions::default());
+    let checked = parsed.check();
+    assert!(checked.is_ok(), "{:?}", checked.diagnostics);
+    let mut interp = Interpreter::new_owned(lower(checked.program), host, limits);
+    assert_eq!(interp.run_on_init().expect("OnInit"), 0);
+    interp
+}
+
+/// Marks the one bar closing at 8 and writes nothing else.
+const MARKER: &str = r#"
+#property indicator_chart_window
+#property indicator_buffers 1
+#property indicator_plots 1
+double Mark[];
+void OnInit() { SetIndexBuffer(0, Mark, INDICATOR_DATA); }
+int OnCalculate(const int rates_total, const int prev_calculated, const datetime &time[], const double &open[], const double &high[], const double &low[], const double &close[], const long &tick_volume[], const long &volume[], const int &spread[])
+{
+    for(int i = prev_calculated > 0 ? prev_calculated - 1 : 0; i < rates_total; i++)
+        if(close[i] == 8) Mark[i] = close[i];
+    return rates_total;
+}
+"#;
+
+fn marked(values: &[f64]) -> Vec<usize> {
+    (0..values.len()).filter(|i| values[*i] != 0.0).collect()
+}
+
+#[test]
+fn buffer_values_stay_with_their_bars_when_the_history_moves() {
+    let mut interp = on_window(MARKER, Limits::default(), window(1, 9, ""));
+    let mut previous = 0;
+    for (from, at) in [(1, 6), (2, 5), (3, 4), (0, 7)] {
+        assert!(interp.set_host(window(from, 9, "")));
+        let result = interp.run_on_calculate(previous).expect("OnCalculate");
+        previous = result.return_value;
+        assert_eq!(marked(&result.buffers[0].values), [at], "from {from}");
+    }
+}
+
+#[test]
+fn a_custom_indicator_that_is_not_ready_says_so() {
+    const WAITING: &str = r#"
+#property indicator_chart_window
+#property indicator_buffers 1
+#property indicator_plots 1
+double Out[];
+void OnInit() { SetIndexBuffer(0, Out, INDICATOR_DATA); }
+int OnCalculate(const int rates_total, const int prev_calculated, const int begin, const double &price[])
+{
+    return 0;
+}
+"#;
+    const ASK: &str = r#"
+#property indicator_chart_window
+#property indicator_buffers 2
+#property indicator_plots 2
+double Calculated[], Copied[];
+int saved, other;
+void OnInit()
+{
+    SetIndexBuffer(0, Calculated, INDICATOR_DATA);
+    SetIndexBuffer(1, Copied, INDICATOR_DATA);
+    saved = iCustom(_Symbol, _Period, "Waiting");
+    other = iCustom(_Symbol, PERIOD_H4, "Waiting");
+}
+int OnCalculate(const int rates_total, const int prev_calculated, const int begin, const double &price[])
+{
+    double values[];
+    Calculated[0] = BarsCalculated(saved);
+    Copied[0] = CopyBuffer(saved, 0, 0, 1, values);
+    Calculated[1] = BarsCalculated(other);
+    Copied[1] = CopyBuffer(other, 0, 0, 1, values);
+    return rates_total;
+}
+"#;
+    let mut interp = on_window(ASK, Limits::default(), window(0, 5, WAITING));
+    let result = interp.run_on_calculate(0).expect("OnCalculate");
+    assert_eq!(result.buffers[0].values[..2], [0.0, -1.0]);
+    assert_eq!(result.buffers[1].values[..2], [-1.0, -1.0]);
+}
+
+#[test]
+fn a_handle_made_before_its_bars_arrive_fills_later() {
+    const EARLY: &str = r#"
+#property indicator_chart_window
+#property indicator_buffers 1
+#property indicator_plots 1
+double Latest[];
+int minutes;
+void OnInit()
+{
+    SetIndexBuffer(0, Latest, INDICATOR_DATA);
+    minutes = iMA(_Symbol, PERIOD_M5, 1, 0, MODE_SMA, PRICE_CLOSE);
+}
+int OnCalculate(const int rates_total, const int prev_calculated, const int begin, const double &price[])
+{
+    double values[];
+    Latest[rates_total - 1] = CopyBuffer(minutes, 0, 0, 1, values) == 1 ? values[0] : -1;
+    return rates_total;
+}
+"#;
+    let mut interp = on_window(EARLY, Limits::default(), window(0, 5, ""));
+    let before = interp.run_on_calculate(0).expect("OnCalculate");
+    assert_eq!(before.buffers[0].values[4], -1.0);
+    let mut host = window(0, 5, "");
+    host.five_minutes = Some(make_bars(3));
+    assert!(interp.set_host(host));
+    let after = interp.run_on_calculate(0).expect("OnCalculate");
+    assert_eq!(after.buffers[0].values[4], 3.0);
+}
+
+#[test]
+fn the_price_history_is_not_the_scripts_memory() {
+    let limits = Limits {
+        max_memory_bytes: 1024 * 1024,
+        ..Limits::default()
+    };
+    let mut interp = on_window(MARKER, limits, window(0, 10_000, ""));
+    assert!(interp.run_on_calculate(0).is_ok());
+}
+
+#[test]
+fn closed_bar_correction_resets_the_child_prev_calculated() {
+    let source = r#"
+#property indicator_chart_window
+#property indicator_buffers 1
+#property indicator_plots 1
+double Out[];
+int handle = INVALID_HANDLE;
+int OnInit()
+{
+    SetIndexBuffer(0, Out, INDICATOR_DATA);
+    handle = iCustom(_Symbol, _Period, "History");
+    return handle == INVALID_HANDLE ? INIT_FAILED : INIT_SUCCEEDED;
+}
+int OnCalculate(const int rates_total, const int prev_calculated, const datetime &time[], const double &open[], const double &high[], const double &low[], const double &close[], const long &tick_volume[], const long &volume[], const int &spread[])
+{
+    double values[];
+    int copied = CopyBuffer(handle, 0, 0, 1, values);
+    Out[rates_total - 1] = copied == 1 ? values[0] : -1.0;
+    return rates_total;
+}
+"#;
+    let parsed = parse(source, &ParseOptions::default());
+    assert!(parsed.diagnostics.is_empty());
+    let checked = parsed.check();
+    assert!(checked.is_ok(), "{:?}", checked.diagnostics);
+    let lowered = lower(checked.program);
+    let mut interp = Interpreter::new_owned(
+        lowered,
+        Box::new(TestHost::new(make_bars(5))),
+        Limits::default(),
+    );
+    assert_eq!(interp.run_on_init().unwrap(), 0);
+    let first = interp.run_on_calculate(0).unwrap();
+    assert_eq!(first.buffers[0].values[4], 0.0);
+    let mut corrected = make_bars(5);
+    corrected[2].close += 0.5;
+    assert!(interp.set_host(Box::new(TestHost::new(corrected))));
+    let second = interp.run_on_calculate(first.return_value).unwrap();
+    assert_eq!(
+        second.buffers[0].values[4], 0.0,
+        "a corrected closed bar must reset the child's prev_calculated"
+    );
+}
+
+#[test]
+fn copybuffer_reads_values_shifted_into_the_future() {
+    let source = r#"
+#property indicator_chart_window
+#property indicator_buffers 1
+#property indicator_plots 1
+double Out[];
+int OnInit() { SetIndexBuffer(0, Out, INDICATOR_DATA); return INIT_SUCCEEDED; }
+int OnCalculate(const int rates_total, const int prev_calculated, const datetime &time[], const double &open[], const double &high[], const double &low[], const double &close[], const long &tick_volume[], const long &volume[], const int &spread[])
+{
+    int handle = iMA(_Symbol, _Period, 2, 1, MODE_SMA, PRICE_CLOSE);
+    double future[];
+    double history[];
+    int n = CopyBuffer(handle, 0, -1, 1, future);
+    int m = CopyBuffer(handle, 0, 0, 1, history);
+    Out[0] = (double)n;
+    Out[1] = n == 1 ? future[0] : -1.0;
+    Out[2] = (double)m;
+    Out[3] = m == 1 ? history[0] : -1.0;
+    return rates_total;
+}
+"#;
+    let parsed = parse(source, &ParseOptions::default());
+    assert!(
+        parsed.diagnostics.is_empty(),
+        "{}",
+        parsed.render_diagnostics()
+    );
+    let checked = parsed.check();
+    assert!(checked.is_ok(), "{:?}", checked.diagnostics);
+    let lowered = lower(checked.program);
+    let host = TestHost::new(make_bars(5));
+    let mut interp = Interpreter::new(lowered, &host, Limits::default());
+    assert_eq!(interp.run_on_init().unwrap(), 0);
+    let result = interp.run_on_calculate(0).unwrap();
+    let out = &result.buffers[0].values;
+    assert_eq!(out[0], 1.0);
+    assert_eq!(out[1], 4.5);
+    assert_eq!(out[2], 1.0);
+    assert_eq!(out[3], 3.5);
+}

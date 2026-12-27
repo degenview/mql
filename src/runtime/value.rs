@@ -1,6 +1,6 @@
 //! Runtime values, arrays, object instances and lvalue resolution.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -23,14 +23,50 @@ pub struct ArrayValue {
     pub default_element: Box<Value>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct ObjectInstance {
     pub class_id: TypeDefId,
     pub fields: Vec<Value>,
     pub alive: bool,
-    /// Whether this object's storage is charged to a counted root slot. Temporary objects
-    /// under construction are not charged until they are stored.
-    pub counted: bool,
+    /// What the object holds against the memory cap. Pointers to it cost nothing.
+    pub(crate) charge: ObjectCharge,
+}
+
+/// An object's bytes in the total all objects of a run share, given back when the object is
+/// deleted or its last pointer goes.
+#[derive(Debug, Default)]
+pub(crate) struct ObjectCharge {
+    total: Rc<Cell<usize>>,
+    bytes: usize,
+}
+
+impl ObjectCharge {
+    pub(crate) fn new(total: Rc<Cell<usize>>, bytes: usize) -> Self {
+        total.set(total.get().saturating_add(bytes));
+        Self { total, bytes }
+    }
+
+    pub(crate) fn replace(&mut self, old: usize, new: usize) {
+        let bytes = self.bytes.saturating_sub(old).saturating_add(new);
+        self.total.set(
+            self.total
+                .get()
+                .saturating_sub(self.bytes)
+                .saturating_add(bytes),
+        );
+        self.bytes = bytes;
+    }
+
+    pub(crate) fn release(&mut self) {
+        self.total.set(self.total.get().saturating_sub(self.bytes));
+        self.bytes = 0;
+    }
+}
+
+impl Drop for ObjectCharge {
+    fn drop(&mut self) {
+        self.release();
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -780,98 +816,36 @@ pub fn builtin_struct_field_index(
     })
 }
 
-/// Approximate heap bytes owned by a value: array elements, struct fields, string contents and
-/// class-object fields. Fixed-size inline slot/index bytes are accounted by their owning container.
+/// Approximate heap bytes owned by a value: array elements, struct fields and string contents.
+/// Fixed-size inline slot bytes are accounted by their owning container. A pointer owns nothing:
+/// the object is charged once, to itself (see [`ObjectCharge`]).
 pub fn value_bytes(value: &Value) -> usize {
-    let mut seen = std::collections::HashSet::new();
-    value_bytes_inner(value, &mut seen, 0)
+    value_bytes_inner(value, 0)
 }
 
-fn value_bytes_inner(
-    value: &Value,
-    seen: &mut std::collections::HashSet<usize>,
-    depth: usize,
-) -> usize {
+fn value_bytes_inner(value: &Value, depth: usize) -> usize {
     if depth > 64 {
         return 0;
     }
+    let sum =
+        |bytes: usize, value: &Value| bytes.saturating_add(value_bytes_inner(value, depth + 1));
     match value {
         Value::String(text) => text.len(),
         Value::Array(array) => {
-            let mut bytes = array
+            let inline = array
                 .elements
                 .len()
                 .saturating_mul(std::mem::size_of::<Value>());
-            for element in &array.elements {
-                bytes = bytes.saturating_add(value_bytes_inner(element, seen, depth + 1));
-            }
-            bytes =
-                bytes.saturating_add(value_bytes_inner(&array.default_element, seen, depth + 1));
-            bytes
+            sum(
+                array.elements.iter().fold(inline, sum),
+                &array.default_element,
+            )
         }
         Value::Struct(_, fields) => {
-            let mut bytes = fields.len().saturating_mul(std::mem::size_of::<Value>());
-            for field in fields {
-                bytes = bytes.saturating_add(value_bytes_inner(field, seen, depth + 1));
-            }
-            bytes
-        }
-        Value::Object(object) => {
-            let address = std::rc::Rc::as_ptr(object) as usize;
-            if !seen.insert(address) {
-                return 0;
-            }
-            let instance = object.borrow();
-            let mut bytes = std::mem::size_of::<ObjectInstance>().saturating_add(
-                instance
-                    .fields
-                    .len()
-                    .saturating_mul(std::mem::size_of::<Value>()),
-            );
-            for field in &instance.fields {
-                bytes = bytes.saturating_add(value_bytes_inner(field, seen, depth + 1));
-            }
-            bytes
+            let inline = fields.len().saturating_mul(std::mem::size_of::<Value>());
+            fields.iter().fold(inline, sum)
         }
         _ => 0,
-    }
-}
-
-/// Marks class objects reachable from a value as charged storage so later field writes update
-/// the budget instead of being skipped as temporary objects.
-pub fn mark_counted(value: &Value) {
-    let mut seen = std::collections::HashSet::new();
-    mark_counted_inner(value, &mut seen, 0);
-}
-
-fn mark_counted_inner(value: &Value, seen: &mut std::collections::HashSet<usize>, depth: usize) {
-    if depth > 64 {
-        return;
-    }
-    match value {
-        Value::Array(array) => {
-            mark_counted_inner(&array.default_element, seen, depth + 1);
-            for element in &array.elements {
-                mark_counted_inner(element, seen, depth + 1);
-            }
-        }
-        Value::Struct(_, fields) => {
-            for field in fields {
-                mark_counted_inner(field, seen, depth + 1);
-            }
-        }
-        Value::Object(object) => {
-            let address = std::rc::Rc::as_ptr(object) as usize;
-            if !seen.insert(address) {
-                return;
-            }
-            let mut instance = object.borrow_mut();
-            instance.counted = true;
-            for field in &instance.fields {
-                mark_counted_inner(field, seen, depth + 1);
-            }
-        }
-        _ => {}
     }
 }
 

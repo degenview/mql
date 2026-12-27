@@ -62,6 +62,13 @@ pub trait Host {
         None
     }
 
+    /// Revision of the closed history of a series (all bars before the forming last bar).
+    /// A changed revision tells the runtime to recalculate from bar 0. Return `None` (default)
+    /// to let the runtime fingerprint the closed bars itself.
+    fn history_revision(&self, _symbol: &str, _period: i32) -> Option<u64> {
+        None
+    }
+
     /// `SymbolInfoDouble` lookup.
     fn symbol_info_double(&self, _symbol: &str, _property: i32) -> Option<f64> {
         None

@@ -307,3 +307,89 @@ int Spam()
     };
     assert_eq!(run(source, "Spam", limits), Err("MQL4008".to_owned()));
 }
+
+#[test]
+fn pointers_cost_nothing_and_objects_are_given_back() {
+    let source = r#"
+class Node
+{
+public:
+    Node *next;
+    Node *previous;
+    double values[];
+};
+Node *shared;
+int Cycle()
+{
+    Node *a = new Node, *b = new Node;
+    a.next = b;
+    b.previous = a;
+    a.previous = a;
+    delete a;
+    delete b;
+    return 0;
+}
+int Deleted()
+{
+    Node *p = new Node;
+    ArrayResize(p.values, 1000);
+    Node *q = p;
+    delete p;
+    return 0;
+}
+int Shrunk()
+{
+    if(shared == NULL) shared = new Node;
+    ArrayResize(shared.values, 2000);
+    Node *p = shared;
+    ArrayResize(shared.values, 0);
+    return 0;
+}
+int Shared()
+{
+    Node *manager = new Node;
+    ArrayResize(manager.values, 2000);
+    Node *all[200];
+    for(int i = 0; i < 200; i++) all[i] = manager;
+    delete manager;
+    return 0;
+}
+int Dropped()
+{
+    Node local;
+    ArrayResize(local.values, 2000);
+    return 0;
+}
+"#;
+    let parsed = parse(source, &ParseOptions::default());
+    let checked = parsed.check();
+    assert!(checked.is_ok(), "{:?}", checked.diagnostics);
+    let host = StressHost { bars: Vec::new() };
+    let limits = Limits {
+        max_memory_bytes: 1024 * 1024,
+        ..Limits::default()
+    };
+    let mut interp = Interpreter::new(lower(checked.program), &host, limits);
+    for function in ["Cycle", "Deleted", "Shrunk", "Shared", "Dropped"] {
+        for call in 0..300 {
+            let result = interp.run(function, Vec::new());
+            assert!(result.is_ok(), "{function} call {call}: {result:?}");
+        }
+    }
+}
+
+#[test]
+fn printformat_stops_before_allocating_over_the_output_allowance() {
+    let source = r#"
+int Huge()
+{
+    PrintFormat("%1000000000d", 1);
+    return 0;
+}
+"#;
+    let limits = Limits {
+        max_memory_bytes: 2_048,
+        ..Limits::default()
+    };
+    assert_eq!(run(source, "Huge", limits), Err("MQL4008".to_owned()));
+}

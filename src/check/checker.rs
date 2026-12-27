@@ -264,7 +264,8 @@ fn event_signature_matches(name: &str, function: &crate::check::table::FuncDef) 
                 .all(|(param, want)| param.type_ == *want)
     };
     let valid = match name {
-        "OnInit" => matches(Type::Int, &[]),
+        // A `void OnInit` counts as INIT_SUCCEEDED.
+        "OnInit" => matches(Type::Int, &[]) || matches(Type::Void, &[]),
         "OnDeinit" => matches(Type::Void, &[Type::Int]),
         "OnCalculate" => {
             let full = [
@@ -316,7 +317,7 @@ fn validate_event_handlers(
                     .any(|param| param.type_ == Type::Error);
             if !has_error_type {
                 let expected = match name {
-                    "OnInit" => "int OnInit()",
+                    "OnInit" => "int OnInit() or void OnInit()",
                     "OnDeinit" => "void OnDeinit(const int reason)",
                     "OnCalculate" => {
                         "int OnCalculate(rates_total, prev_calculated, ...) with the full or single-series signature"

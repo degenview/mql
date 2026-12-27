@@ -231,10 +231,10 @@ Reason is shown for every `R`/`W` and for deferred items.
   (§14).
 - **Cancellation/limits:** `IsStopped()` reflects host cancellation; instruction, memory and
   deadline checks stop the script with a clear diagnostic and leave the previous valid buffers.
-- **History rewrites:** persistent `iCustom` children remember the bar times of their series.
-  Extending the series at the end (or updating the forming bar) keeps the child's
-  `prev_calculated`; loading older history, filling a gap, shrinking or otherwise rewriting the
-  series resets the child's cursor to 0 before `OnCalculate`.
+- **History rewrites:** the runtime tracks each series' closed history, preferring the host's
+  optional `Host::history_revision` and otherwise fingerprinting closed bars. Appending a bar
+  or updating the forming bar keeps `prev_calculated`; loading older history, filling a gap,
+  shrinking, or correcting any closed bar's values resets the cursor to 0 before `OnCalculate`.
 
 ## 6. Types, literals, conversions and formatting
 
@@ -788,13 +788,16 @@ returns and `_LastError` effects are tested per function when implemented.
   result independently.
 - **Custom instances:** each `iCustom` handle owns a persistent child instance: the source is
   parsed/checked/lowered once, `OnInit` runs once, and later refreshes advance the same child
-  globals/statics/state with its own `prev_calculated`. The child's bar-time history resets that
-  cursor when older bars are prepended or a gap is filled. Recursive `iCustom` depth is bounded
+  globals/statics/state with its own `prev_calculated`. The closed-history tracking resets that cursor when older bars are
+  prepended, a gap is filled, or a closed bar is corrected. Recursive `iCustom` depth is bounded
   and nested execution shares the parent call's instruction, deadline and memory budget.
 - **Reads and transient memory:** `CopyBuffer` borrows the selected buffer and host bar slice
-  and copies only the requested range; its transient values are reserved against the instance
-  memory cap before allocation. Queued runtime outputs are charged to the same cap until the
-  host takes them.
+  and copies only the requested range; datetime starts use binary search on sorted bar times.
+  Applied-price plot shifts are handle metadata applied when selecting: negative offsets read
+  values shifted past the latest bar instead of being rejected. Transient copy values are
+  reserved against the instance memory cap before allocation. Queued runtime outputs are
+  charged to the same cap until the host takes them, and `PrintFormat` enforces the allowance
+  while formatting rather than allocating before the output check.
 - **Built-in indicator handles:** `iMA`, `iRSI`, `iATR`, `iMACD`, `iBands`, `iStochastic`,
   `iADX`, `iWPR`, `iDeMarker`, `iCCI`, `iStdDev`, `iMomentum`, `iOBV`, `iVolumes`, `iSAR`,
   `iCustom` (further built-ins added from corpus frequency, each measured against MT5). Each
@@ -914,5 +917,6 @@ carried into metadata. `ArrayIsSeries` and `ArrayGetAsSeries` are separate times
 flags, and `BarsCalculated` returns `-1` for an invalid handle. `iCustom` handles keep a
 persistent child instance (compiled and initialized once) and advance `OnCalculate` with its
 own `prev_calculated`. Regression tests cover stale-handle refresh, handle chaining, persistent
-custom state, history-rewrite cursor reset, handler signatures, per-call budgets, deadlines,
-cumulative memory limits, queued-output accounting and linear array loops.
+custom state, history-rewrite cursor reset including closed-bar corrections, handler
+signatures, per-call budgets, deadlines, cumulative memory limits, queued-output accounting,
+future-shifted `CopyBuffer` reads and linear array loops.

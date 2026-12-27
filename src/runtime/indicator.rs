@@ -110,6 +110,15 @@ pub enum IndicatorSpec {
 }
 
 impl IndicatorSpec {
+    pub fn shift(&self) -> i64 {
+        match self {
+            Self::Ma { shift, .. } | Self::Bands { shift, .. } | Self::StdDev { shift, .. } => {
+                *shift
+            }
+            _ => 0,
+        }
+    }
+
     pub fn price(&self) -> Option<&AppliedPrice> {
         match self {
             Self::Ma { price, .. }
@@ -151,8 +160,12 @@ pub struct CustomInstanceState {
     pub entry: u64,
     pub custom_depth: u8,
     pub source_fingerprint: u64,
-    /// Bar times of the child's series from the last refresh, used to detect history rewrites.
-    pub history_times: Vec<i64>,
+    /// Bar times of the child's last `OnCalculate`.
+    pub calculated_times: Vec<i64>,
+    pub recalculate: bool,
+    /// Closed-bar fingerprint of the last calculation (fallback when the host has no revision).
+    pub calculated_closed_hash: u64,
+    pub calculated_history_revision: Option<u64>,
 }
 
 #[derive(Clone, Debug)]
@@ -161,11 +174,15 @@ pub struct IndicatorHandle {
     pub symbol: String,
     pub period: i32,
     pub spec: IndicatorSpec,
+    /// Applied-price plot shift; buffers store unshifted values and apply this when selected.
+    pub shift: i64,
     /// Last successful calculation. Only served while `status == HandleStatus::Ready`.
     pub buffers: Vec<Vec<f64>>,
     /// Last entry call in which this handle was refreshed.
     pub computed_at: u64,
     pub status: HandleStatus,
+    /// Bars the indicator reports as calculated, for `BarsCalculated`.
+    pub calculated: usize,
     pub custom: Option<Box<CustomInstanceState>>,
 }
 
@@ -236,12 +253,6 @@ pub fn custom_instance_bytes(state: &CustomInstanceState) -> usize {
         }
     }
     bytes = bytes.saturating_add(indicator_state_bytes(&state.indicator));
-    bytes = bytes.saturating_add(
-        state
-            .history_times
-            .len()
-            .saturating_mul(std::mem::size_of::<i64>()),
-    );
     bytes
 }
 

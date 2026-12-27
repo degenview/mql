@@ -1,6 +1,6 @@
 //! Stage 3 interpreter: evaluates the lowered resolved tree using slots and direct call targets.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -61,7 +61,10 @@ struct Frame {
 pub(crate) struct ExecutionBudget {
     pub steps: u64,
     pub start_tick_ms: i64,
+    /// Bytes held by slots, statics and queued outputs.
     pub memory_used: usize,
+    /// Bytes held by class objects.
+    pub object_bytes: Rc<Cell<usize>>,
 }
 
 impl ExecutionBudget {
@@ -70,8 +73,19 @@ impl ExecutionBudget {
             steps: 0,
             start_tick_ms,
             memory_used,
+            object_bytes: Rc::default(),
         }
     }
+
+    pub(crate) fn used(&self) -> usize {
+        self.memory_used.saturating_add(self.object_bytes.get())
+    }
+}
+
+enum ChargedTo {
+    Slots,
+    Object(Rc<RefCell<ObjectInstance>>),
+    Nothing,
 }
 
 enum HostRef<'a> {
@@ -93,7 +107,13 @@ pub struct Interpreter<'a> {
     pub(crate) custom_initialized: bool,
     pub(crate) custom_prev_calculated: i64,
     pub(crate) custom_source_fingerprint: u64,
-    pub(crate) custom_history_times: Vec<i64>,
+    /// Bar times of the last `OnCalculate`: what the indicator buffers and `prev_calculated`
+    /// refer to.
+    calculated_times: Vec<i64>,
+    /// The last `OnCalculate` failed, so nothing counts as calculated.
+    recalculate: bool,
+    calculated_closed_hash: u64,
+    calculated_history_revision: Option<u64>,
     pub(crate) globals: Vec<Rc<RefCell<Value>>>,
     pub(crate) statics: HashMap<LocalId, Rc<RefCell<Value>>>,
     frames: Vec<Frame>,
@@ -317,7 +337,10 @@ impl<'a> Interpreter<'a> {
             custom_initialized: false,
             custom_prev_calculated: 0,
             custom_source_fingerprint: 0,
-            custom_history_times: Vec::new(),
+            calculated_times: Vec::new(),
+            recalculate: false,
+            calculated_closed_hash: 0,
+            calculated_history_revision: None,
             globals: Vec::new(),
             statics: HashMap::new(),
             frames: Vec::new(),
@@ -347,7 +370,6 @@ impl<'a> Interpreter<'a> {
                 })
                 .unwrap_or((Type::Int, Vec::new()));
             let value = default_interp.default_for_decl(&ty, &dims);
-            mark_counted(&value);
             default_bytes = default_bytes.saturating_add(value_bytes(&value));
             globals.push(Rc::new(RefCell::new(value)));
         }
@@ -388,7 +410,10 @@ impl<'a> Interpreter<'a> {
             entry: self.entry,
             custom_depth: self.custom_depth,
             source_fingerprint: self.custom_source_fingerprint,
-            history_times: self.custom_history_times,
+            calculated_times: self.calculated_times,
+            recalculate: self.recalculate,
+            calculated_closed_hash: self.calculated_closed_hash,
+            calculated_history_revision: self.calculated_history_revision,
         }
     }
 
@@ -409,7 +434,10 @@ impl<'a> Interpreter<'a> {
             custom_initialized: state.initialized,
             custom_prev_calculated: state.prev_calculated,
             custom_source_fingerprint: state.source_fingerprint,
-            custom_history_times: state.history_times,
+            calculated_times: state.calculated_times,
+            recalculate: state.recalculate,
+            calculated_closed_hash: state.calculated_closed_hash,
+            calculated_history_revision: state.calculated_history_revision,
             globals: state.globals,
             statics: state.statics,
             frames: Vec::new(),
@@ -602,7 +630,7 @@ impl<'a> Interpreter<'a> {
             state.steps = 0;
             state.start_tick_ms = now;
         }
-        if self.budget.borrow().memory_used > self.limits.max_memory_bytes {
+        if self.budget.borrow().used() > self.limits.max_memory_bytes {
             return Err(runtime_error(
                 Code::RuntimeLimitExceeded,
                 span,
@@ -636,7 +664,7 @@ impl<'a> Interpreter<'a> {
             };
             if let Some(bytes) = self.static_decl_bytes(&global.dims_exprs) {
                 let fits = {
-                    let used = self.budget.borrow().memory_used;
+                    let used = self.budget.borrow().used();
                     used.saturating_add(bytes) <= self.limits.max_memory_bytes
                 };
                 if !fits {
@@ -701,7 +729,7 @@ impl<'a> Interpreter<'a> {
     }
 
     pub(crate) fn allocation_fits_new(&self, bytes: usize) -> bool {
-        let used = self.budget.borrow().memory_used;
+        let used = self.budget.borrow().used();
         used.saturating_add(bytes) <= self.limits.max_memory_bytes
     }
 
@@ -970,12 +998,7 @@ impl<'a> Interpreter<'a> {
         depth: usize,
     ) -> Result<Value, Diagnostic> {
         let fields = self.initial_fields(class_id, span, depth)?;
-        let object = Value::Object(Rc::new(RefCell::new(ObjectInstance {
-            class_id,
-            fields,
-            alive: true,
-            counted: false,
-        })));
+        let object = self.allocate_object(class_id, fields, span)?;
         let constructors = self.lowered.program.table.lookup_constructors(class_id);
         if constructors.is_empty() {
             return Ok(object);
@@ -1401,14 +1424,13 @@ impl<'a> Interpreter<'a> {
         Self::with_lvalue_ref(lvalue, span, &mut copy)
     }
 
-    fn lvalue_is_counted(lvalue: &LValue) -> bool {
+    /// Where the bytes of a write to `lvalue` are charged.
+    fn charged_to(lvalue: &LValue) -> ChargedTo {
         match lvalue {
-            LValue::Slot(_) => true,
-            LValue::TempSlot(_) => false,
-            LValue::ObjectField(object, _) => object.borrow().counted,
-            LValue::StructField(inner, _) | LValue::Index(inner, _) => {
-                Self::lvalue_is_counted(inner)
-            }
+            LValue::Slot(_) => ChargedTo::Slots,
+            LValue::TempSlot(_) => ChargedTo::Nothing,
+            LValue::ObjectField(object, _) => ChargedTo::Object(object.clone()),
+            LValue::StructField(inner, _) | LValue::Index(inner, _) => Self::charged_to(inner),
         }
     }
 
@@ -1418,11 +1440,11 @@ impl<'a> Interpreter<'a> {
         value: Value,
         span: Span,
     ) -> Result<(), Diagnostic> {
-        let tracked = Self::lvalue_is_counted(lvalue);
-        mark_counted(&value);
+        let charged_to = Self::charged_to(lvalue);
         let budget = self.budget.clone();
         let limit = self.limits.max_memory_bytes;
         let mut pending = Some(value);
+        let mut sizes = (0, 0);
         let mut replace = |slot: &mut Value| {
             let Some(new_value) = pending.take() else {
                 return Err(runtime_error(
@@ -1431,14 +1453,13 @@ impl<'a> Interpreter<'a> {
                     "expression assignment target was written twice",
                 ));
             };
-            let old_bytes = value_bytes(slot);
-            let new_bytes = value_bytes(&new_value);
-            if tracked {
-                let mut state = budget.borrow_mut();
-                let next = state
-                    .memory_used
-                    .saturating_sub(old_bytes)
-                    .saturating_add(new_bytes);
+            sizes = (value_bytes(slot), value_bytes(&new_value));
+            if !matches!(charged_to, ChargedTo::Nothing) {
+                let next = budget
+                    .borrow()
+                    .used()
+                    .saturating_sub(sizes.0)
+                    .saturating_add(sizes.1);
                 if next > limit {
                     return Err(runtime_error(
                         Code::RuntimeLimitExceeded,
@@ -1446,27 +1467,40 @@ impl<'a> Interpreter<'a> {
                         format!("memory limit of {limit} bytes exceeded"),
                     ));
                 }
-                state.memory_used = next;
             }
             *slot = new_value;
             Ok(())
         };
-        Self::with_lvalue_mut(lvalue, span, &mut replace)
+        Self::with_lvalue_mut(lvalue, span, &mut replace)?;
+        // The object is free to borrow again only now.
+        match charged_to {
+            ChargedTo::Slots => {
+                let mut state = budget.borrow_mut();
+                state.memory_used = state
+                    .memory_used
+                    .saturating_sub(sizes.0)
+                    .saturating_add(sizes.1);
+            }
+            ChargedTo::Object(object) => object.borrow_mut().charge.replace(sizes.0, sizes.1),
+            ChargedTo::Nothing => {}
+        }
+        Ok(())
     }
 
-    pub(crate) fn memory_fits_replacement(&self, old_bytes: usize, new_bytes: usize) -> bool {
-        let state = self.budget.borrow();
-        state
-            .memory_used
-            .saturating_sub(old_bytes)
-            .saturating_add(new_bytes)
-            <= self.limits.max_memory_bytes
-    }
-
-    pub(crate) fn reserve_memory(&mut self, bytes: usize, span: Span) -> Result<(), Diagnostic> {
-        let mut state = self.budget.borrow_mut();
-        let next = state.memory_used.saturating_add(bytes);
-        if next > self.limits.max_memory_bytes {
+    /// A new class object, charged for its header and fields.
+    fn allocate_object(
+        &mut self,
+        class_id: TypeDefId,
+        fields: Vec<Value>,
+        span: Span,
+    ) -> Result<Value, Diagnostic> {
+        let inline = std::mem::size_of::<ObjectInstance>()
+            .saturating_add(fields.len().saturating_mul(std::mem::size_of::<Value>()));
+        let bytes = fields
+            .iter()
+            .map(value_bytes)
+            .fold(inline, usize::saturating_add);
+        if !self.allocation_fits_new(bytes) {
             return Err(runtime_error(
                 Code::RuntimeLimitExceeded,
                 span,
@@ -1476,7 +1510,37 @@ impl<'a> Interpreter<'a> {
                 ),
             ));
         }
-        state.memory_used = next;
+        let charge = ObjectCharge::new(self.budget.borrow().object_bytes.clone(), bytes);
+        Ok(Value::Object(Rc::new(RefCell::new(ObjectInstance {
+            class_id,
+            fields,
+            alive: true,
+            charge,
+        }))))
+    }
+
+    pub(crate) fn memory_fits_replacement(&self, old_bytes: usize, new_bytes: usize) -> bool {
+        let state = self.budget.borrow();
+        state
+            .used()
+            .saturating_sub(old_bytes)
+            .saturating_add(new_bytes)
+            <= self.limits.max_memory_bytes
+    }
+
+    pub(crate) fn reserve_memory(&mut self, bytes: usize, span: Span) -> Result<(), Diagnostic> {
+        let mut state = self.budget.borrow_mut();
+        if state.used().saturating_add(bytes) > self.limits.max_memory_bytes {
+            return Err(runtime_error(
+                Code::RuntimeLimitExceeded,
+                span,
+                format!(
+                    "memory limit of {} bytes exceeded",
+                    self.limits.max_memory_bytes
+                ),
+            ));
+        }
+        state.memory_used = state.memory_used.saturating_add(bytes);
         Ok(())
     }
 
@@ -1486,7 +1550,6 @@ impl<'a> Interpreter<'a> {
         value: Value,
         span: Span,
     ) -> Result<(), Diagnostic> {
-        mark_counted(&value);
         let existing = self
             .frames
             .last()
@@ -1509,7 +1572,6 @@ impl<'a> Interpreter<'a> {
         value: Value,
         span: Span,
     ) -> Result<(), Diagnostic> {
-        mark_counted(&value);
         self.reserve_memory(value_bytes(&value), span)?;
         let slot = Rc::new(RefCell::new(value));
         self.statics.insert(local_id, slot.clone());
@@ -2415,12 +2477,7 @@ impl<'a> Interpreter<'a> {
             .is_some_and(|def| def.is_class());
         let fields: Vec<Value> = self.initial_fields(class_id, span, 0)?;
         let initial = if is_class {
-            Value::Object(Rc::new(RefCell::new(ObjectInstance {
-                class_id,
-                fields,
-                alive: true,
-                counted: false,
-            })))
+            self.allocate_object(class_id, fields, span)?
         } else {
             Value::Struct(class_id, fields)
         };
@@ -3213,15 +3270,7 @@ impl<'a> Interpreter<'a> {
                     Value::Object(object) => {
                         let mut instance = object.borrow_mut();
                         if instance.alive {
-                            let field_bytes = instance
-                                .fields
-                                .iter()
-                                .map(value_bytes)
-                                .fold(0usize, usize::saturating_add);
-                            if instance.counted {
-                                let mut state = self.budget.borrow_mut();
-                                state.memory_used = state.memory_used.saturating_sub(field_bytes);
-                            }
+                            instance.charge.release();
                             instance.alive = false;
                             instance.fields.clear();
                         }
@@ -3314,6 +3363,16 @@ impl<'a> Interpreter<'a> {
             .unwrap_or_default()
     }
 
+    /// A price array of `OnCalculate`. The terminal owns it: it is bound by reference and is
+    /// no part of the script's memory, however long the history is.
+    fn terminal_series(values: Vec<Value>, default: Value) -> CallArg {
+        let array = Self::array_from_values(values, default);
+        CallArg {
+            value: Value::Void,
+            lvalue: Some(LValue::TempSlot(Rc::new(RefCell::new(array)))),
+        }
+    }
+
     fn array_from_values(values: Vec<Value>, default: Value) -> Value {
         // OnCalculate price arrays are terminal timeseries; their indexing direction is still
         // whatever the script sets with ArraySetAsSeries.
@@ -3329,7 +3388,9 @@ impl<'a> Interpreter<'a> {
 
     fn prepare_indicator_buffers(
         &mut self,
-        rates_total: usize,
+        old_times: &[i64],
+        times: &[i64],
+        carried: Option<usize>,
         previous: &[IndicatorBuffer],
     ) -> Result<(), Diagnostic> {
         let bindings: Vec<(usize, BufferBinding)> = self
@@ -3349,8 +3410,18 @@ impl<'a> Interpreter<'a> {
                 self.read_lvalue(&binding.lvalue, Span::dummy()),
                 Ok(Value::Array(array)) if array.as_series
             );
-            let elements: Vec<Value> = (0..rates_total)
-                .map(|index| Value::Float(old.get(index).copied().unwrap_or(0.0)))
+            // A value stays with its bar, wherever the bar now is.
+            let elements: Vec<Value> = times
+                .iter()
+                .enumerate()
+                .map(|(index, time)| {
+                    let from = match carried {
+                        Some(dropped) => Some(index.saturating_add(dropped)),
+                        None => old_times.binary_search(time).ok(),
+                    };
+                    let value = from.and_then(|from| old.get(from)).copied();
+                    Value::Float(value.unwrap_or(0.0))
+                })
                 .collect();
             let array = Value::Array(super::value::ArrayValue {
                 elements,
@@ -3545,7 +3616,45 @@ impl<'a> Interpreter<'a> {
         let bars = self.host_bars();
         let rates_total = bars.len() as i64;
         let previous = self.read_indicator_buffers().unwrap_or_default();
-        self.prepare_indicator_buffers(bars.len(), &previous)?;
+        let times: Vec<i64> = bars.iter().map(|bar| bar.time).collect();
+        // Bars that left the front of the history no longer count; any other change to it
+        // means everything is calculated anew.
+        let carried = carried_over(&self.calculated_times, &times);
+        let current_revision = self
+            .host_ref()
+            .history_revision(self.host_ref().symbol(), self.host_ref().period());
+        let old_len = self.calculated_times.len();
+        let closed_changed = if old_len == 0 {
+            false
+        } else if let Some(revision) = current_revision {
+            self.calculated_history_revision != Some(revision)
+        } else if carried.is_some() {
+            let old_closed_len = old_len.saturating_sub(1);
+            old_closed_len > 0
+                && (bars.len() < old_closed_len
+                    || bars_prefix_hash(&bars, old_closed_len) != self.calculated_closed_hash)
+        } else {
+            // Timestamps already disagree; `carried` is None and the cursor resets below.
+            false
+        };
+        let prev_calculated = match carried {
+            Some(dropped) if !self.recalculate && !closed_changed => {
+                prev_calculated.saturating_sub(dropped as i64)
+            }
+            _ => 0,
+        }
+        .max(0);
+        let old_times = std::mem::take(&mut self.calculated_times);
+        self.prepare_indicator_buffers(&old_times, &times, carried, &previous)?;
+        let closed_len = times.len().saturating_sub(1);
+        self.calculated_times = times;
+        self.calculated_history_revision = current_revision;
+        self.calculated_closed_hash = if current_revision.is_some() {
+            0
+        } else {
+            bars_prefix_hash(&bars, closed_len)
+        };
+        self.recalculate = true;
         let kind = self.lowered.indicator.calculate_kind;
         let args: Vec<CallArg> = match kind {
             CalculateKind::SingleSeries => {
@@ -3565,10 +3674,7 @@ impl<'a> Interpreter<'a> {
                         value: Value::Int(begin),
                         lvalue: None,
                     },
-                    CallArg {
-                        value: Self::array_from_values(price, Value::Float(0.0)),
-                        lvalue: None,
-                    },
+                    Self::terminal_series(price, Value::Float(0.0)),
                 ]
             }
             CalculateKind::Full => {
@@ -3592,42 +3698,19 @@ impl<'a> Interpreter<'a> {
                         value: Value::Int(prev_calculated),
                         lvalue: None,
                     },
-                    CallArg {
-                        value: Self::array_from_values(times, Value::Datetime(0)),
-                        lvalue: None,
-                    },
-                    CallArg {
-                        value: Self::array_from_values(opens, Value::Float(0.0)),
-                        lvalue: None,
-                    },
-                    CallArg {
-                        value: Self::array_from_values(highs, Value::Float(0.0)),
-                        lvalue: None,
-                    },
-                    CallArg {
-                        value: Self::array_from_values(lows, Value::Float(0.0)),
-                        lvalue: None,
-                    },
-                    CallArg {
-                        value: Self::array_from_values(closes, Value::Float(0.0)),
-                        lvalue: None,
-                    },
-                    CallArg {
-                        value: Self::array_from_values(tick_volumes, Value::Int(0)),
-                        lvalue: None,
-                    },
-                    CallArg {
-                        value: Self::array_from_values(real_volumes, Value::Int(0)),
-                        lvalue: None,
-                    },
-                    CallArg {
-                        value: Self::array_from_values(spreads, Value::Int(0)),
-                        lvalue: None,
-                    },
+                    Self::terminal_series(times, Value::Datetime(0)),
+                    Self::terminal_series(opens, Value::Float(0.0)),
+                    Self::terminal_series(highs, Value::Float(0.0)),
+                    Self::terminal_series(lows, Value::Float(0.0)),
+                    Self::terminal_series(closes, Value::Float(0.0)),
+                    Self::terminal_series(tick_volumes, Value::Int(0)),
+                    Self::terminal_series(real_volumes, Value::Int(0)),
+                    Self::terminal_series(spreads, Value::Int(0)),
                 ]
             }
         };
         let result = self.invoke_user(function, args, None, Span::dummy())?;
+        self.recalculate = false;
         let return_value = result.as_i64().unwrap_or(0);
         let buffers = self.read_indicator_buffers()?;
         Ok(IndicatorResult {
@@ -3646,15 +3729,14 @@ impl<'a> Interpreter<'a> {
         let limit = self.limits.max_memory_bytes;
         {
             let mut state = self.budget.borrow_mut();
-            let next = state.memory_used.saturating_add(bytes);
-            if next > limit {
+            if state.used().saturating_add(bytes) > limit {
                 return Err(runtime_error(
                     Code::RuntimeLimitExceeded,
                     Span::dummy(),
                     format!("memory limit of {limit} bytes exceeded"),
                 ));
             }
-            state.memory_used = next;
+            state.memory_used = state.memory_used.saturating_add(bytes);
         }
         self.output_bytes = self.output_bytes.saturating_add(bytes);
         self.outputs.push(output);
@@ -3664,11 +3746,10 @@ impl<'a> Interpreter<'a> {
     /// Reserves transient native memory against the instance cap for the lifetime of the guard.
     pub(crate) fn try_reserve_transient(&self, bytes: usize) -> Option<MemoryReservation> {
         let mut state = self.budget.try_borrow_mut().ok()?;
-        let next = state.memory_used.saturating_add(bytes);
-        if next > self.limits.max_memory_bytes {
+        if state.used().saturating_add(bytes) > self.limits.max_memory_bytes {
             return None;
         }
-        state.memory_used = next;
+        state.memory_used = state.memory_used.saturating_add(bytes);
         Some(MemoryReservation {
             budget: self.budget.clone(),
             bytes,
@@ -3777,4 +3858,36 @@ fn values_equal(a: &Value, b: &Value) -> bool {
 
 fn invalid_new(span: Span, message: &str) -> Diagnostic {
     runtime_error(Code::RuntimeError, span, message)
+}
+
+/// How many bars left the front of the history since `old`, if that and new bars at the end
+/// are all that changed.
+fn bars_prefix_hash(bars: &[Bar], count: usize) -> u64 {
+    let mut hash = 0xCBF2_9CE4_8422_2325u64;
+    let mut mix = |value: u64| {
+        hash ^= value;
+        hash = hash.wrapping_mul(0x0000_0100_0000_01B3);
+    };
+    mix(count as u64);
+    for bar in bars.iter().take(count) {
+        mix(bar.time as u64);
+        mix(bar.open.to_bits());
+        mix(bar.high.to_bits());
+        mix(bar.low.to_bits());
+        mix(bar.close.to_bits());
+        mix(bar.tick_volume as u64);
+        mix(bar.real_volume as u64);
+        mix(bar.spread as u64);
+    }
+    hash
+}
+
+fn carried_over(old: &[i64], new: &[i64]) -> Option<usize> {
+    if old.is_empty() {
+        return Some(0);
+    }
+    let first = new.first()?;
+    let dropped = old.iter().position(|time| time == first)?;
+    let kept = old.get(dropped..)?;
+    (new.get(..kept.len()) == Some(kept)).then_some(dropped)
 }
