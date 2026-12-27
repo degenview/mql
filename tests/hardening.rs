@@ -131,3 +131,162 @@ fn indicator_average_is_deterministic_and_bounded_on_large_history() {
     assert_eq!(second.return_value, 500);
     assert_eq!(second.buffers[0].values[499], last);
 }
+
+#[test]
+fn memory_limit_applies_to_the_whole_instance() {
+    let source = r#"
+int TwoArrays()
+{
+    double first[];
+    double second[];
+    if(ArrayResize(first, 20000) != 20000)
+        return -1;
+    int second_result = ArrayResize(second, 20000);
+    if(second_result != -1)
+        return 99;
+    return GetLastError();
+}
+int TwoStrings()
+{
+    string first = "";
+    string second = "";
+    if(!StringInit(first, 600000, 'x'))
+        return -1;
+    if(StringInit(second, 600000, 'x'))
+        return 99;
+    return GetLastError();
+}
+"#;
+    let limits = Limits {
+        max_memory_bytes: 1 << 20,
+        ..Limits::default()
+    };
+    assert_eq!(
+        run(source, "TwoArrays", limits.clone()),
+        Ok(Value::Int(4004))
+    );
+    assert_eq!(run(source, "TwoStrings", limits), Ok(Value::Int(4004)));
+}
+
+#[test]
+fn instruction_budget_is_per_on_calculate_call() {
+    let source = r#"
+#property indicator_chart_window
+#property indicator_buffers 1
+double Out[];
+int OnInit() { SetIndexBuffer(0, Out, INDICATOR_DATA); return INIT_SUCCEEDED; }
+int OnCalculate(const int rates_total, const int prev_calculated, const datetime &time[], const double &open[], const double &high[], const double &low[], const double &close[], const long &tick_volume[], const long &volume[], const int &spread[])
+{
+    int sum = 0;
+    sum += rates_total;
+    Out[0] = (double)sum;
+    return rates_total;
+}
+"#;
+    let parsed = parse(source, &ParseOptions::default());
+    assert!(parsed.diagnostics.is_empty());
+    let checked = parsed.check();
+    assert!(checked.is_ok(), "{:?}", checked.diagnostics);
+    let lowered = lower(checked.program);
+    let host = StressHost {
+        bars: vec![Bar {
+            time: 1_700_000_000,
+            open: 1.0,
+            high: 1.0,
+            low: 1.0,
+            close: 1.0,
+            tick_volume: 1,
+            real_volume: 0,
+            spread: 1,
+        }],
+    };
+    let limits = Limits {
+        max_instructions: 120,
+        ..Limits::default()
+    };
+    let mut interp = Interpreter::new(lowered, &host, limits);
+    assert_eq!(interp.run_on_init().unwrap(), 0);
+    for _ in 0..20 {
+        let result = interp.run_on_calculate(0).unwrap();
+        assert_eq!(result.return_value, 1);
+        assert_eq!(result.buffers[0].values[0], 1.0);
+    }
+}
+
+#[test]
+fn deadline_stops_a_long_running_script() {
+    use std::cell::Cell;
+    struct DeadlineHost {
+        calls: Cell<i64>,
+    }
+    impl Host for DeadlineHost {
+        fn now_ms(&self) -> i64 {
+            0
+        }
+        fn tick_ms(&self) -> i64 {
+            let next = self.calls.get() + 1;
+            self.calls.set(next);
+            next
+        }
+    }
+    let source = "int Spin() { int i = 0; while(i >= 0) i++; return i; }";
+    let parsed = parse(source, &ParseOptions::default());
+    assert!(parsed.diagnostics.is_empty());
+    let checked = parsed.check();
+    assert!(checked.is_ok());
+    let lowered = lower(checked.program);
+    let host = DeadlineHost {
+        calls: Cell::new(0),
+    };
+    let limits = Limits {
+        deadline_seconds: 0.005,
+        max_instructions: 10_000_000,
+        ..Limits::default()
+    };
+    let mut interp = Interpreter::new(lowered, &host, limits);
+    let error = interp.run("Spin", Vec::new()).unwrap_err();
+    assert_eq!(error.code.id(), "MQL4008");
+}
+
+#[test]
+fn array_loop_is_linear_enough_for_large_histories() {
+    let source = r#"
+#property indicator_chart_window
+#property indicator_buffers 1
+#property indicator_plots 1
+double Out[];
+int OnInit() { SetIndexBuffer(0, Out, INDICATOR_DATA); return INIT_SUCCEEDED; }
+int OnCalculate(const int rates_total, const int prev_calculated, const datetime &time[], const double &open[], const double &high[], const double &low[], const double &close[], const long &tick_volume[], const long &volume[], const int &spread[])
+{
+    double work[];
+    ArrayResize(work, rates_total);
+    for(int i = 0; i < rates_total; i++)
+        work[i] = close[i] * 2.0;
+    for(int i = 0; i < rates_total; i++)
+        Out[i] = work[i];
+    return rates_total;
+}
+"#;
+    let parsed = parse(source, &ParseOptions::default());
+    assert!(parsed.diagnostics.is_empty());
+    let checked = parsed.check();
+    assert!(checked.is_ok(), "{:?}", checked.diagnostics);
+    let lowered = lower(checked.program);
+    let bars: Vec<Bar> = (0..16000)
+        .map(|i| Bar {
+            time: 1_700_000_000 + i * 3600,
+            open: 1.0,
+            high: 1.0,
+            low: 1.0,
+            close: i as f64,
+            tick_volume: 1,
+            real_volume: 0,
+            spread: 1,
+        })
+        .collect();
+    let host = StressHost { bars };
+    let mut interp = Interpreter::new(lowered, &host, Limits::default());
+    assert_eq!(interp.run_on_init().unwrap(), 0);
+    let result = interp.run_on_calculate(0).unwrap();
+    assert_eq!(result.buffers[0].values[15999], 31998.0);
+}

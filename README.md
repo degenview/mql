@@ -68,7 +68,12 @@ and its reason, is in [docs/design.md](docs/design.md):
   `IndicatorRelease`), plus `OnTimer`/`OnChartEvent` dispatch (`OnTimer`, `OnChartEvent`,
   `EventChartCustom` queue), date-range `CopyBuffer`, buffer resize protection,
   `SeriesInfoInteger`'s value and optional output overloads, and nested `iCustom` execution from
-  host-supplied MQL source and include files. The original `SmaSample` indicator matches
+  host-supplied MQL source and include files. Indicator handles own their calculation
+  specification and refresh at the first read of each entry, never serving failed refreshes;
+  `iCustom` handles keep a persistent child instance, and applied-price indicator handles
+  resolve dependencies. Event handler signatures are checked (`MQL3034`). Per-call
+  instruction/deadline budgets and the per-instance memory cap are shared with native work and
+  nested `iCustom` runs. The original `SmaSample` indicator matches
   MetaTrader 5 buffers on exported EURUSD H1 and GBPUSD H4 fixtures
   (`oracle/measurements/indicator_sma_*.csv`), and the built-in indicator handles are pinned to
   an exported MT5 EURUSD H1 fixture (`oracle/measurements/builtin_eurusd_h1.csv`) in

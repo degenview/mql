@@ -11,7 +11,7 @@ use crate::intern::Interner;
 use crate::scope::{self, Bindings};
 use crate::syntax::ast::SyntaxTree;
 
-pub use checker::{StructLayout, TypeCheckInfo};
+pub use checker::{EventHandlers, StructLayout, TypeCheckInfo};
 pub use table::SymbolTable;
 pub use types::{BuiltinStruct, FunctionId, GlobalId, LocalId, Type, TypeDefId};
 

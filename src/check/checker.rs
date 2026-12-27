@@ -19,6 +19,17 @@ pub struct StructLayout {
     pub align: usize,
 }
 
+/// Free functions resolved as MQL event handlers after their signatures were checked.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct EventHandlers {
+    pub on_init: Option<FunctionId>,
+    pub on_deinit: Option<FunctionId>,
+    pub on_calculate: Option<FunctionId>,
+    pub on_calculate_single_series: bool,
+    pub on_timer: Option<FunctionId>,
+    pub on_chart_event: Option<FunctionId>,
+}
+
 #[derive(Clone, Debug)]
 pub struct TypeCheckInfo {
     pub expr_types: HashMap<ExprId, Type>,
@@ -27,6 +38,7 @@ pub struct TypeCheckInfo {
     pub local_constants: HashMap<LocalId, ConstValue>,
     pub layouts: HashMap<TypeDefId, StructLayout>,
     pub resolutions: HashMap<Span, FunctionId>,
+    pub event_handlers: EventHandlers,
 }
 
 struct ExprConstants<'a> {
@@ -221,6 +233,7 @@ pub fn check_types(
         in_switch: 0,
     };
     checker.check_items(&tree.items, &Vec::new(), None);
+    let event_handlers = validate_event_handlers(checker.table, interner, checker.diagnostics);
     TypeCheckInfo {
         expr_types: checker.expr_types,
         const_values: checker.const_values,
@@ -228,7 +241,117 @@ pub fn check_types(
         local_constants: checker.local_constants,
         layouts: checker.layouts,
         resolutions: checker.resolutions,
+        event_handlers,
     }
+}
+
+fn event_signature_matches(name: &str, function: &crate::check::table::FuncDef) -> Option<bool> {
+    use crate::check::table::FunctionKind;
+    use crate::check::types::Type;
+    if function.kind != FunctionKind::Free
+        || function.owner.is_some()
+        || !function.namespace.is_empty()
+    {
+        return None;
+    }
+    let matches = |ret: Type, expected: &[Type]| {
+        function.ret == ret
+            && function.params.len() == expected.len()
+            && function
+                .params
+                .iter()
+                .zip(expected.iter())
+                .all(|(param, want)| param.type_ == *want)
+    };
+    let valid = match name {
+        "OnInit" => matches(Type::Int, &[]),
+        "OnDeinit" => matches(Type::Void, &[Type::Int]),
+        "OnCalculate" => {
+            let full = [
+                Type::Int,
+                Type::Int,
+                Type::Array(Box::new(Type::Datetime)),
+                Type::Array(Box::new(Type::Double)),
+                Type::Array(Box::new(Type::Double)),
+                Type::Array(Box::new(Type::Double)),
+                Type::Array(Box::new(Type::Double)),
+                Type::Array(Box::new(Type::Long)),
+                Type::Array(Box::new(Type::Long)),
+                Type::Array(Box::new(Type::Int)),
+            ];
+            let short = [
+                Type::Int,
+                Type::Int,
+                Type::Int,
+                Type::Array(Box::new(Type::Double)),
+            ];
+            matches(Type::Int, &full) || matches(Type::Int, &short)
+        }
+        "OnTimer" => matches(Type::Void, &[]),
+        "OnChartEvent" => matches(
+            Type::Void,
+            &[Type::Int, Type::Long, Type::Double, Type::String],
+        ),
+        _ => return None,
+    };
+    Some(valid)
+}
+
+fn validate_event_handlers(
+    table: &crate::check::table::SymbolTable,
+    interner: &Interner,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> EventHandlers {
+    let mut handlers = EventHandlers::default();
+    for function in &table.functions {
+        let name = interner.resolve(function.name);
+        let Some(valid) = event_signature_matches(name, function) else {
+            continue;
+        };
+        if !valid {
+            let has_error_type = function.ret == Type::Error
+                || function
+                    .params
+                    .iter()
+                    .any(|param| param.type_ == Type::Error);
+            if !has_error_type {
+                let expected = match name {
+                    "OnInit" => "int OnInit()",
+                    "OnDeinit" => "void OnDeinit(const int reason)",
+                    "OnCalculate" => {
+                        "int OnCalculate(rates_total, prev_calculated, ...) with the full or single-series signature"
+                    }
+                    "OnTimer" => "void OnTimer()",
+                    "OnChartEvent" => {
+                        "void OnChartEvent(const int id, const long &lparam, const double &dparam, const string &sparam)"
+                    }
+                    _ => "the documented event signature",
+                };
+                diagnostics.push(Diagnostic::error(
+                    Code::InvalidEventHandler,
+                    function.span,
+                    format!(
+                        "event handler '{name}' does not match the expected signature {expected}"
+                    ),
+                ));
+            }
+            continue;
+        }
+        match name {
+            "OnInit" if handlers.on_init.is_none() => handlers.on_init = Some(function.id),
+            "OnDeinit" if handlers.on_deinit.is_none() => handlers.on_deinit = Some(function.id),
+            "OnCalculate" if handlers.on_calculate.is_none() => {
+                handlers.on_calculate = Some(function.id);
+                handlers.on_calculate_single_series = function.params.len() == 4;
+            }
+            "OnTimer" if handlers.on_timer.is_none() => handlers.on_timer = Some(function.id),
+            "OnChartEvent" if handlers.on_chart_event.is_none() => {
+                handlers.on_chart_event = Some(function.id);
+            }
+            _ => {}
+        }
+    }
+    handlers
 }
 
 struct Checker<'a> {

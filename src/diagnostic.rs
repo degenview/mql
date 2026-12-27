@@ -92,6 +92,7 @@ pub enum Code {
     HidesPredefined,
     ImplicitConversion,
     UnsupportedClassTemplate,
+    InvalidEventHandler,
     // MQL4xxx: runtime errors.
     RuntimeError,
     RuntimeArrayOutOfBounds,
@@ -183,6 +184,7 @@ impl Code {
             Self::HidesPredefined => "MQL3103",
             Self::ImplicitConversion => "MQL3104",
             Self::UnsupportedClassTemplate => "MQL3033",
+            Self::InvalidEventHandler => "MQL3034",
             Self::RuntimeError => "MQL4001",
             Self::RuntimeArrayOutOfBounds => "MQL4002",
             Self::RuntimeDivisionByZero => "MQL4003",

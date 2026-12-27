@@ -14,6 +14,9 @@ pub const BUILTIN_STRUCT_ID: TypeDefId = u32::MAX;
 #[derive(Clone, Debug)]
 pub struct ArrayValue {
     pub elements: Vec<Value>,
+    /// Terminal-provided price timeseries (`ArrayIsSeries`).
+    pub is_series: bool,
+    /// Current indexing direction (`ArrayGetAsSeries`).
     pub as_series: bool,
     pub dynamic: bool,
     pub is_buffer: bool,
@@ -25,6 +28,9 @@ pub struct ObjectInstance {
     pub class_id: TypeDefId,
     pub fields: Vec<Value>,
     pub alive: bool,
+    /// Whether this object's storage is charged to a counted root slot. Temporary objects
+    /// under construction are not charged until they are stored.
+    pub counted: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -47,6 +53,9 @@ pub enum Value {
 #[derive(Clone, Debug)]
 pub enum LValue {
     Slot(Rc<RefCell<Value>>),
+    /// A temporary slot (constructor receiver, operator result or method receiver) that is not
+    /// part of counted instance storage until it is assigned somewhere.
+    TempSlot(Rc<RefCell<Value>>),
     ObjectField(Rc<RefCell<ObjectInstance>>, usize),
     StructField(Box<LValue>, usize),
     Index(Box<LValue>, usize),
@@ -66,6 +75,7 @@ impl Value {
     pub fn array_with_default(elements: Vec<Value>, dynamic: bool, default_element: Value) -> Self {
         Self::Array(ArrayValue {
             elements,
+            is_series: false,
             as_series: false,
             dynamic,
             is_buffer: false,
@@ -770,6 +780,101 @@ pub fn builtin_struct_field_index(
     })
 }
 
+/// Approximate heap bytes owned by a value: array elements, struct fields, string contents and
+/// class-object fields. Fixed-size inline slot/index bytes are accounted by their owning container.
+pub fn value_bytes(value: &Value) -> usize {
+    let mut seen = std::collections::HashSet::new();
+    value_bytes_inner(value, &mut seen, 0)
+}
+
+fn value_bytes_inner(
+    value: &Value,
+    seen: &mut std::collections::HashSet<usize>,
+    depth: usize,
+) -> usize {
+    if depth > 64 {
+        return 0;
+    }
+    match value {
+        Value::String(text) => text.len(),
+        Value::Array(array) => {
+            let mut bytes = array
+                .elements
+                .len()
+                .saturating_mul(std::mem::size_of::<Value>());
+            for element in &array.elements {
+                bytes = bytes.saturating_add(value_bytes_inner(element, seen, depth + 1));
+            }
+            bytes =
+                bytes.saturating_add(value_bytes_inner(&array.default_element, seen, depth + 1));
+            bytes
+        }
+        Value::Struct(_, fields) => {
+            let mut bytes = fields.len().saturating_mul(std::mem::size_of::<Value>());
+            for field in fields {
+                bytes = bytes.saturating_add(value_bytes_inner(field, seen, depth + 1));
+            }
+            bytes
+        }
+        Value::Object(object) => {
+            let address = std::rc::Rc::as_ptr(object) as usize;
+            if !seen.insert(address) {
+                return 0;
+            }
+            let instance = object.borrow();
+            let mut bytes = std::mem::size_of::<ObjectInstance>().saturating_add(
+                instance
+                    .fields
+                    .len()
+                    .saturating_mul(std::mem::size_of::<Value>()),
+            );
+            for field in &instance.fields {
+                bytes = bytes.saturating_add(value_bytes_inner(field, seen, depth + 1));
+            }
+            bytes
+        }
+        _ => 0,
+    }
+}
+
+/// Marks class objects reachable from a value as charged storage so later field writes update
+/// the budget instead of being skipped as temporary objects.
+pub fn mark_counted(value: &Value) {
+    let mut seen = std::collections::HashSet::new();
+    mark_counted_inner(value, &mut seen, 0);
+}
+
+fn mark_counted_inner(value: &Value, seen: &mut std::collections::HashSet<usize>, depth: usize) {
+    if depth > 64 {
+        return;
+    }
+    match value {
+        Value::Array(array) => {
+            mark_counted_inner(&array.default_element, seen, depth + 1);
+            for element in &array.elements {
+                mark_counted_inner(element, seen, depth + 1);
+            }
+        }
+        Value::Struct(_, fields) => {
+            for field in fields {
+                mark_counted_inner(field, seen, depth + 1);
+            }
+        }
+        Value::Object(object) => {
+            let address = std::rc::Rc::as_ptr(object) as usize;
+            if !seen.insert(address) {
+                return;
+            }
+            let mut instance = object.borrow_mut();
+            instance.counted = true;
+            for field in &instance.fields {
+                mark_counted_inner(field, seen, depth + 1);
+            }
+        }
+        _ => {}
+    }
+}
+
 impl PartialEq for Value {
     fn eq(&self, other: &Self) -> bool {
         match (self, other) {
@@ -783,7 +888,7 @@ impl PartialEq for Value {
             (Self::Datetime(a), Self::Datetime(b)) => a == b,
             (Self::Function(a), Self::Function(b)) => a == b,
             (Self::Array(a), Self::Array(b)) => {
-                a.as_series == b.as_series && a.elements == b.elements
+                a.is_series == b.is_series && a.as_series == b.as_series && a.elements == b.elements
             }
             (Self::Struct(id_a, fields_a), Self::Struct(id_b, fields_b)) => {
                 id_a == id_b && fields_a == fields_b

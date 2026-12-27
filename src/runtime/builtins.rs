@@ -5,11 +5,14 @@ use super::chart::{
     object_type_supported,
 };
 use super::host::{Bar, Host};
-use super::indicator::{BufferBinding, IndicatorHandle, IndicatorSpec};
+use super::indicator::{
+    AppliedPrice, BufferBinding, CustomInstanceState, HandleStatus, IndicatorHandle, IndicatorSpec,
+    custom_instance_bytes, handle_buffers_bytes,
+};
 use super::interpreter::{CallArg, Interpreter, RuntimeOutput, runtime_error};
 use super::value::*;
 use crate::diagnostic::{Code, Diagnostic};
-use crate::lower::{BuiltinId, LoweredProgram, StringMethodId};
+use crate::lower::{BuiltinId, StringMethodId};
 use crate::runtime::value::patch_exponent;
 use crate::span::Span;
 use crate::{ParseOptions, parse};
@@ -135,17 +138,19 @@ fn array_ref(args: &[CallArg], index: usize, span: Span) -> Result<&ArrayValue, 
 }
 
 fn set_array_value(target: &mut Value, elements: Vec<Value>) {
-    let (dynamic, as_series, is_buffer, default_element) = match target {
+    let (dynamic, is_series, as_series, is_buffer, default_element) = match target {
         Value::Array(array) => (
             array.dynamic,
+            array.is_series,
             array.as_series,
             array.is_buffer,
             (*array.default_element).clone(),
         ),
-        _ => (true, false, false, Value::String(String::new())),
+        _ => (true, false, false, false, Value::String(String::new())),
     };
     *target = Value::Array(ArrayValue {
         elements,
+        is_series,
         as_series,
         dynamic,
         is_buffer,
@@ -154,12 +159,18 @@ fn set_array_value(target: &mut Value, elements: Vec<Value>) {
 }
 
 fn set_series_array(target: &mut Value, elements: Vec<Value>, default: Value) {
-    let (dynamic, as_series, is_buffer) = match target {
-        Value::Array(array) => (array.dynamic, array.as_series, array.is_buffer),
-        _ => (true, false, false),
+    let (dynamic, is_series, as_series, is_buffer) = match target {
+        Value::Array(array) => (
+            array.dynamic,
+            array.is_series,
+            array.as_series,
+            array.is_buffer,
+        ),
+        _ => (true, false, false, false),
     };
     *target = Value::Array(ArrayValue {
         elements,
+        is_series,
         as_series,
         dynamic,
         is_buffer,
@@ -300,6 +311,7 @@ pub(crate) fn invoke(
             let start = optional_integer(args, 2, 0, span)?.max(0) as usize;
             let text_chars: Vec<char> = text.chars().collect();
             let needle_chars: Vec<char> = needle.chars().collect();
+            interp.charge_work(text_chars.len().max(needle_chars.len()).max(1) as u64, span)?;
             if needle_chars.is_empty() {
                 return Ok(Value::Int(start.min(text_chars.len()) as i64));
             }
@@ -324,7 +336,16 @@ pub(crate) fn invoke(
             if find.is_empty() {
                 return Ok(Value::Int(0));
             }
-            let count = text.matches(&find).count() as i64;
+            let matches = text.matches(&find).count();
+            let removed = matches.saturating_mul(find.len());
+            let added = matches.saturating_mul(replacement.len());
+            let new_len = text.len().saturating_sub(removed).saturating_add(added);
+            if !interp.memory_fits_replacement(text.len(), new_len) {
+                interp.set_last_error(4004);
+                return Ok(Value::Int(-1));
+            }
+            interp.charge_work(text.len().saturating_add(new_len).max(1) as u64, span)?;
+            let count = matches as i64;
             let replaced = text.replace(&find, &replacement);
             *value_mut(args, 0, span)? = Value::String(replaced);
             Ok(Value::Int(count))
@@ -332,6 +353,24 @@ pub(crate) fn invoke(
         StringSplit => {
             let text = string(args, 0, span)?;
             let separator = separator_text(value_at(args, 1, span)?);
+            interp.charge_work(text.len().max(1) as u64, span)?;
+            let part_count = if separator.is_empty() {
+                text.chars().count()
+            } else {
+                text.split(&separator).count()
+            };
+            let new_bytes = part_count
+                .saturating_mul(std::mem::size_of::<Value>())
+                .saturating_add(text.len());
+            let old_bytes = if args.len() > 2 {
+                value_bytes(value_at(args, 2, span)?)
+            } else {
+                0
+            };
+            if !interp.memory_fits_replacement(old_bytes, new_bytes) {
+                interp.set_last_error(4004);
+                return Ok(Value::Int(0));
+            }
             let parts: Vec<Value> = if separator.is_empty() {
                 text.chars()
                     .map(|ch| Value::String(ch.to_string()))
@@ -350,12 +389,29 @@ pub(crate) fn invoke(
         StringFormat => {
             let format = string(args, 0, span)?;
             let values: Vec<Value> = args.iter().skip(1).map(|arg| arg.value.clone()).collect();
-            Ok(Value::String(format_mql(&format, &values, span)?))
+            let formatted = format_mql(&format, &values, span)?;
+            interp.charge_work(
+                format.len().saturating_add(formatted.len()).max(1) as u64,
+                span,
+            )?;
+            Ok(Value::String(formatted))
         }
         StringConcatenate => {
             let mut out = String::new();
             for arg in args.iter() {
-                out.push_str(&interp.value_to_string(&arg.value)?);
+                let piece = interp.value_to_string(&arg.value)?;
+                if !interp.allocation_fits_new(out.len().saturating_add(piece.len())) {
+                    return Err(runtime_error(
+                        Code::RuntimeLimitExceeded,
+                        span,
+                        format!(
+                            "memory limit of {} bytes exceeded",
+                            interp.limits.max_memory_bytes
+                        ),
+                    ));
+                }
+                interp.charge_work(piece.len().max(1) as u64, span)?;
+                out.push_str(&piece);
             }
             Ok(Value::String(out))
         }
@@ -375,12 +431,24 @@ pub(crate) fn invoke(
         }
         StringToLower => {
             let text = string(args, 0, span)?;
-            set_text(value_mut(args, 0, span)?, text.to_lowercase());
+            let lowered = text.to_lowercase();
+            if !interp.memory_fits_replacement(text.len(), lowered.len()) {
+                interp.set_last_error(4004);
+                return Ok(Value::Bool(false));
+            }
+            interp.charge_work(text.len().max(1) as u64, span)?;
+            set_text(value_mut(args, 0, span)?, lowered);
             Ok(Value::Bool(true))
         }
         StringToUpper => {
             let text = string(args, 0, span)?;
-            set_text(value_mut(args, 0, span)?, text.to_uppercase());
+            let uppered = text.to_uppercase();
+            if !interp.memory_fits_replacement(text.len(), uppered.len()) {
+                interp.set_last_error(4004);
+                return Ok(Value::Bool(false));
+            }
+            interp.charge_work(text.len().max(1) as u64, span)?;
+            set_text(value_mut(args, 0, span)?, uppered);
             Ok(Value::Bool(true))
         }
         StringGetCharacter => {
@@ -412,9 +480,14 @@ pub(crate) fn invoke(
             let text = string(args, 0, span)?;
             let ch = char::from_u32(integer(args, 1, span)?.max(0) as u32).unwrap_or('\u{FFFD}');
             let count = text.chars().count();
-            if count.saturating_mul(ch.len_utf8()) > interp.limits.max_memory_bytes {
+            let needed = count.saturating_mul(ch.len_utf8());
+            if needed > interp.limits.max_memory_bytes
+                || !interp.memory_fits_replacement(text.len(), needed)
+            {
+                interp.set_last_error(4004);
                 return Ok(Value::Bool(false));
             }
+            interp.charge_work(count.max(1) as u64, span)?;
             let filled: String = std::iter::repeat_n(ch, count.min(10_000_000)).collect();
             set_text(value_mut(args, 0, span)?, filled);
             Ok(Value::Bool(true))
@@ -427,9 +500,15 @@ pub(crate) fn invoke(
             } else {
                 '\0'
             };
-            if count.saturating_mul(ch.len_utf8()) > interp.limits.max_memory_bytes {
+            let needed = count.saturating_mul(ch.len_utf8());
+            let old_bytes = value_bytes(value_at(args, 0, span)?);
+            if needed > interp.limits.max_memory_bytes
+                || !interp.memory_fits_replacement(old_bytes, needed)
+            {
+                interp.set_last_error(4004);
                 return Ok(Value::Bool(false));
             }
+            interp.charge_work(count.max(1) as u64, span)?;
             let text: String = std::iter::repeat_n(ch, count.min(10_000_000)).collect();
             set_text(value_mut(args, 0, span)?, text);
             Ok(Value::Bool(true))
@@ -633,8 +712,15 @@ pub(crate) fn invoke(
         // ------------------------------------------------------------------ arrays
         ArrayResize => {
             let new_size = integer(args, 1, span)?;
-            let array = array_mut(args, 0, span)?;
-            if !array.dynamic || array.is_buffer {
+            let old_bytes = value_bytes(value_at(args, 0, span)?);
+            let existing = array_ref(args, 0, span)?;
+            let (dynamic, is_buffer, old_len, default_bytes) = (
+                existing.dynamic,
+                existing.is_buffer,
+                existing.elements.len(),
+                value_bytes(&existing.default_element),
+            );
+            if !dynamic || is_buffer {
                 interp.set_last_error(4007);
                 return Ok(Value::Int(-1));
             }
@@ -643,11 +729,24 @@ pub(crate) fn invoke(
                 return Ok(Value::Int(-1));
             }
             let target = new_size as usize;
-            if target.saturating_mul(std::mem::size_of::<Value>()) > interp.limits.max_memory_bytes
+            let mut new_bytes = target.saturating_mul(std::mem::size_of::<Value>());
+            if let Ok(Value::Array(array)) = value_at(args, 0, span) {
+                for element in array.elements.iter().take(target) {
+                    new_bytes = new_bytes.saturating_add(value_bytes(element));
+                }
+            }
+            if target > old_len {
+                new_bytes = new_bytes
+                    .saturating_add(target.saturating_sub(old_len).saturating_mul(default_bytes));
+            }
+            if new_bytes > interp.limits.max_memory_bytes
+                || !interp.memory_fits_replacement(old_bytes, new_bytes)
             {
                 interp.set_last_error(4004);
                 return Ok(Value::Int(-1));
             }
+            interp.charge_work(target.abs_diff(old_len).max(1) as u64, span)?;
+            let array = array_mut(args, 0, span)?;
             if target > array.elements.len() {
                 let fill = (*array.default_element).clone();
                 array.elements.resize(target, fill);
@@ -680,10 +779,12 @@ pub(crate) fn invoke(
             array.as_series = flag;
             Ok(Value::Bool(true))
         }
-        ArrayIsSeries => Ok(Value::Bool(array_ref(args, 0, span)?.as_series)),
+        ArrayIsSeries => Ok(Value::Bool(array_ref(args, 0, span)?.is_series)),
         ArrayIsDynamic => Ok(Value::Bool(array_ref(args, 0, span)?.dynamic)),
         ArrayInitialize => {
             let value = value_at(args, 1, span)?.clone();
+            let len = array_ref(args, 0, span)?.elements.len();
+            interp.charge_work(len.max(1) as u64, span)?;
             let array = array_mut(args, 0, span)?;
             for element in &mut array.elements {
                 *element = value.clone();
@@ -694,6 +795,9 @@ pub(crate) fn invoke(
             let start = integer(args, 1, span)?.max(0) as usize;
             let count = integer(args, 2, span)?.max(0) as usize;
             let value = value_at(args, 3, span)?.clone();
+            let len = array_ref(args, 0, span)?.elements.len();
+            let effective = start.saturating_add(count).min(len).saturating_sub(start);
+            interp.charge_work(effective.max(1) as u64, span)?;
             let array = array_mut(args, 0, span)?;
             for index in start..start.saturating_add(count).min(array.elements.len()) {
                 if let Some(slot) = array.elements.get_mut(index) {
@@ -721,6 +825,7 @@ pub(crate) fn invoke(
             };
             let count = wanted.min(destination_room);
             let needed = dst_start.saturating_add(count);
+            interp.charge_work(count.max(1) as u64, span)?;
             if array.dynamic && array.elements.len() < needed {
                 let fill = (*array.default_element).clone();
                 array.elements.resize(needed, fill);
@@ -736,6 +841,11 @@ pub(crate) fn invoke(
             Ok(Value::Int(count as i64))
         }
         ArraySort => {
+            let len = array_ref(args, 0, span)?.elements.len();
+            let rounds = usize::BITS
+                .saturating_sub(len.max(1).leading_zeros())
+                .max(1);
+            interp.charge_work((len as u64).saturating_mul(u64::from(rounds)).max(1), span)?;
             let array = array_mut(args, 0, span)?;
             array.elements.sort_by(compare_sort);
             Ok(Value::Bool(true))
@@ -789,6 +899,7 @@ pub(crate) fn invoke(
             } else {
                 start.saturating_add(count as usize).min(len)
             };
+            interp.charge_work(end.saturating_sub(start).max(1) as u64, span)?;
             let want_max = matches!(id, ArrayMaximum);
             let mut best_index = start;
             let mut best_value = array
@@ -816,6 +927,7 @@ pub(crate) fn invoke(
             if position > array.elements.len() {
                 return Ok(Value::Bool(false));
             }
+            interp.charge_work(array.elements.len().max(1) as u64, span)?;
             array.elements.insert(position, value);
             Ok(Value::Bool(true))
         }
@@ -827,6 +939,7 @@ pub(crate) fn invoke(
             if position >= array.elements.len() {
                 return Ok(Value::Bool(false));
             }
+            interp.charge_work(array.elements.len().max(1) as u64, span)?;
             array.elements.drain(position..end);
             Ok(Value::Bool(true))
         }
@@ -842,6 +955,7 @@ pub(crate) fn invoke(
             if start < len {
                 let count = requested.unwrap_or(len - start);
                 let end = start.saturating_add(count).min(len);
+                interp.charge_work(end.saturating_sub(start).max(1) as u64, span)?;
                 if let Some(slice) = array.elements.get_mut(start..end) {
                     slice.reverse();
                 }
@@ -1108,22 +1222,35 @@ pub(crate) fn invoke(
         IndicatorParameters => Ok(Value::Int(interp.lowered.indicator.inputs.len() as i64)),
         IndicatorRelease => {
             let handle = integer(args, 0, span)?;
-            let removed = interp.indicator.handles.remove(&handle).is_some();
-            Ok(Value::Bool(removed))
+            let Some(removed) = interp.indicator.handles.remove(&handle) else {
+                return Ok(Value::Bool(false));
+            };
+            release_handle_memory(interp, &removed);
+            Ok(Value::Bool(true))
         }
         CopyBuffer => {
             let handle = integer(args, 0, span)?;
             let buffer_number = integer(args, 1, span)?;
             let start = value_at(args, 2, span)?.clone();
             let count = integer(args, 3, span)?;
-            refresh_indicator(interp, handle);
-            let Some(handle_data) = interp.indicator.handles.get(&handle) else {
+            if !interp.indicator.handles.contains_key(&handle) {
                 interp.set_last_error(4024);
                 return Ok(Value::Int(-1));
-            };
+            }
             if buffer_number < 0 {
                 return Ok(Value::Int(-1));
             }
+            match refresh_handle(interp, handle, span)? {
+                RefreshOutcome::Ready => {}
+                RefreshOutcome::InvalidCustom | RefreshOutcome::Failed => {
+                    interp.set_last_error(4802);
+                    return Ok(Value::Int(-1));
+                }
+                RefreshOutcome::Unavailable => return Ok(Value::Int(-1)),
+            }
+            let Some(handle_data) = interp.indicator.handles.get(&handle).cloned() else {
+                return Ok(Value::Int(-1));
+            };
             let Some(buffer) = handle_data.buffers.get(buffer_number as usize) else {
                 return Ok(Value::Int(-1));
             };
@@ -1152,13 +1279,23 @@ pub(crate) fn invoke(
         }
         BarsCalculated => {
             let handle = integer(args, 0, span)?;
-            refresh_indicator(interp, handle);
-            let count = interp
-                .indicator
-                .handles
-                .get(&handle)
-                .and_then(|handle| handle.buffers.first())
-                .map_or(0, |buffer| buffer.len() as i64);
+            if !interp.indicator.handles.contains_key(&handle) {
+                interp.set_last_error(4024);
+                return Ok(Value::Int(-1));
+            }
+            let count = match refresh_handle(interp, handle, span)? {
+                RefreshOutcome::Ready => interp
+                    .indicator
+                    .handles
+                    .get(&handle)
+                    .and_then(|handle| handle.buffers.first())
+                    .map_or(0, |buffer| buffer.len() as i64),
+                RefreshOutcome::InvalidCustom | RefreshOutcome::Failed => {
+                    interp.set_last_error(4802);
+                    return Ok(Value::Int(-1));
+                }
+                RefreshOutcome::Unavailable => return Ok(Value::Int(-1)),
+            };
             Ok(Value::Int(count))
         }
         Bars | IBars => {
@@ -1528,36 +1665,51 @@ pub(crate) fn invoke(
             let ma_period = optional_integer(args, 2, 14, span)?.max(1) as usize;
             let shift = optional_integer(args, 3, 0, span)?;
             let method = optional_integer(args, 4, 0, span)? as i32;
-            let price = optional_integer(args, 5, 1, span)? as i32;
-            let spec = IndicatorSpec::Ma {
-                period: ma_period,
-                shift,
-                method,
-                price,
-            };
-            Ok(open_indicator(interp, symbol, period, spec))
+            let price = parse_applied_price(interp, args, 5, 1, span)?;
+            create_indicator_handle(
+                interp,
+                symbol,
+                period,
+                IndicatorSpec::Ma {
+                    period: ma_period,
+                    shift,
+                    method,
+                    price,
+                },
+                span,
+            )
         }
         IRSI => {
             let symbol = string(args, 0, span)?;
             let period = integer(args, 1, span)? as i32;
             let ma_period = optional_integer(args, 2, 14, span)?.max(1) as usize;
-            let price = optional_integer(args, 3, 1, span)? as i32;
-            let spec = IndicatorSpec::Rsi {
-                period: ma_period,
-                price,
-            };
-            Ok(open_indicator(interp, symbol, period, spec))
+            let price = parse_applied_price(interp, args, 3, 1, span)?;
+            create_indicator_handle(
+                interp,
+                symbol,
+                period,
+                IndicatorSpec::Rsi {
+                    period: ma_period,
+                    price,
+                },
+                span,
+            )
         }
         IATR => {
             let symbol = string(args, 0, span)?;
             let period = integer(args, 1, span)? as i32;
             let ma_period = optional_integer(args, 2, 14, span)?.max(1) as usize;
             let method = optional_integer(args, 3, 0, span)? as i32;
-            let spec = IndicatorSpec::Atr {
-                period: ma_period,
-                method,
-            };
-            Ok(open_indicator(interp, symbol, period, spec))
+            create_indicator_handle(
+                interp,
+                symbol,
+                period,
+                IndicatorSpec::Atr {
+                    period: ma_period,
+                    method,
+                },
+                span,
+            )
         }
         IMACD => {
             let symbol = string(args, 0, span)?;
@@ -1565,14 +1717,19 @@ pub(crate) fn invoke(
             let fast = optional_integer(args, 2, 12, span)?.max(1) as usize;
             let slow = optional_integer(args, 3, 26, span)?.max(1) as usize;
             let signal = optional_integer(args, 4, 9, span)?.max(1) as usize;
-            let price = optional_integer(args, 5, 1, span)? as i32;
-            let spec = IndicatorSpec::Macd {
-                fast,
-                slow,
-                signal,
-                price,
-            };
-            Ok(open_indicator(interp, symbol, period, spec))
+            let price = parse_applied_price(interp, args, 5, 1, span)?;
+            create_indicator_handle(
+                interp,
+                symbol,
+                period,
+                IndicatorSpec::Macd {
+                    fast,
+                    slow,
+                    signal,
+                    price,
+                },
+                span,
+            )
         }
         IBANDS => {
             let symbol = string(args, 0, span)?;
@@ -1584,14 +1741,19 @@ pub(crate) fn invoke(
             } else {
                 2.0
             };
-            let price = optional_integer(args, 5, 1, span)? as i32;
-            let spec = IndicatorSpec::Bands {
-                period: ma_period,
-                shift,
-                deviation,
-                price,
-            };
-            Ok(open_indicator(interp, symbol, period, spec))
+            let price = parse_applied_price(interp, args, 5, 1, span)?;
+            create_indicator_handle(
+                interp,
+                symbol,
+                period,
+                IndicatorSpec::Bands {
+                    period: ma_period,
+                    shift,
+                    deviation,
+                    price,
+                },
+                span,
+            )
         }
         ISTOCHASTIC => {
             let symbol = string(args, 0, span)?;
@@ -1601,46 +1763,71 @@ pub(crate) fn invoke(
             let slowing = optional_integer(args, 4, 3, span)?.max(1) as usize;
             let method = optional_integer(args, 5, 0, span)? as i32;
             let price_field = optional_integer(args, 6, 0, span)?;
-            let spec = IndicatorSpec::Stochastic {
-                k: k_period,
-                d: d_period,
-                slowing,
-                method,
-                price_field,
-            };
-            Ok(open_indicator(interp, symbol, period, spec))
+            create_indicator_handle(
+                interp,
+                symbol,
+                period,
+                IndicatorSpec::Stochastic {
+                    k: k_period,
+                    d: d_period,
+                    slowing,
+                    method,
+                    price_field,
+                },
+                span,
+            )
         }
         IADX => {
             let symbol = string(args, 0, span)?;
             let period = integer(args, 1, span)? as i32;
             let adx_period = optional_integer(args, 2, 14, span)?.max(1) as usize;
-            let spec = IndicatorSpec::Adx { period: adx_period };
-            Ok(open_indicator(interp, symbol, period, spec))
+            create_indicator_handle(
+                interp,
+                symbol,
+                period,
+                IndicatorSpec::Adx { period: adx_period },
+                span,
+            )
         }
         IWPR => {
             let symbol = string(args, 0, span)?;
             let period = integer(args, 1, span)? as i32;
             let wpr_period = optional_integer(args, 2, 14, span)?.max(1) as usize;
-            let spec = IndicatorSpec::Wpr { period: wpr_period };
-            Ok(open_indicator(interp, symbol, period, spec))
+            create_indicator_handle(
+                interp,
+                symbol,
+                period,
+                IndicatorSpec::Wpr { period: wpr_period },
+                span,
+            )
         }
         IDEMARKER => {
             let symbol = string(args, 0, span)?;
             let period = integer(args, 1, span)? as i32;
             let ma_period = optional_integer(args, 2, 14, span)?.max(1) as usize;
-            let spec = IndicatorSpec::DeMarker { period: ma_period };
-            Ok(open_indicator(interp, symbol, period, spec))
+            create_indicator_handle(
+                interp,
+                symbol,
+                period,
+                IndicatorSpec::DeMarker { period: ma_period },
+                span,
+            )
         }
         ICCI => {
             let symbol = string(args, 0, span)?;
             let period = integer(args, 1, span)? as i32;
             let ma_period = optional_integer(args, 2, 14, span)?.max(1) as usize;
-            let price = optional_integer(args, 3, 1, span)? as i32;
-            let spec = IndicatorSpec::Cci {
-                period: ma_period,
-                price,
-            };
-            Ok(open_indicator(interp, symbol, period, spec))
+            let price = parse_applied_price(interp, args, 3, 1, span)?;
+            create_indicator_handle(
+                interp,
+                symbol,
+                period,
+                IndicatorSpec::Cci {
+                    period: ma_period,
+                    price,
+                },
+                span,
+            )
         }
         ISTDDEV => {
             let symbol = string(args, 0, span)?;
@@ -1648,39 +1835,59 @@ pub(crate) fn invoke(
             let ma_period = optional_integer(args, 2, 20, span)?.max(1) as usize;
             let shift = optional_integer(args, 3, 0, span)?;
             let method = optional_integer(args, 4, 0, span)? as i32;
-            let price = optional_integer(args, 5, 1, span)? as i32;
-            let spec = IndicatorSpec::StdDev {
-                period: ma_period,
-                shift,
-                method,
-                price,
-            };
-            Ok(open_indicator(interp, symbol, period, spec))
+            let price = parse_applied_price(interp, args, 5, 1, span)?;
+            create_indicator_handle(
+                interp,
+                symbol,
+                period,
+                IndicatorSpec::StdDev {
+                    period: ma_period,
+                    shift,
+                    method,
+                    price,
+                },
+                span,
+            )
         }
         IMOMENTUM => {
             let symbol = string(args, 0, span)?;
             let period = integer(args, 1, span)? as i32;
             let ma_period = optional_integer(args, 2, 14, span)?.max(1) as usize;
-            let price = optional_integer(args, 3, 1, span)? as i32;
-            let spec = IndicatorSpec::Momentum {
-                period: ma_period,
-                price,
-            };
-            Ok(open_indicator(interp, symbol, period, spec))
+            let price = parse_applied_price(interp, args, 3, 1, span)?;
+            create_indicator_handle(
+                interp,
+                symbol,
+                period,
+                IndicatorSpec::Momentum {
+                    period: ma_period,
+                    price,
+                },
+                span,
+            )
         }
         IOBV => {
             let symbol = string(args, 0, span)?;
             let period = integer(args, 1, span)? as i32;
             let volume_mode = optional_integer(args, 2, 0, span)?;
-            let spec = IndicatorSpec::Obv { volume_mode };
-            Ok(open_indicator(interp, symbol, period, spec))
+            create_indicator_handle(
+                interp,
+                symbol,
+                period,
+                IndicatorSpec::Obv { volume_mode },
+                span,
+            )
         }
         IVOLUMES => {
             let symbol = string(args, 0, span)?;
             let period = integer(args, 1, span)? as i32;
             let volume_mode = optional_integer(args, 2, 0, span)?;
-            let spec = IndicatorSpec::Volumes { volume_mode };
-            Ok(open_indicator(interp, symbol, period, spec))
+            create_indicator_handle(
+                interp,
+                symbol,
+                period,
+                IndicatorSpec::Volumes { volume_mode },
+                span,
+            )
         }
         ISAR => {
             let symbol = string(args, 0, span)?;
@@ -1695,17 +1902,27 @@ pub(crate) fn invoke(
             } else {
                 0.2
             };
-            let spec = IndicatorSpec::Sar { step, maximum };
-            Ok(open_indicator(interp, symbol, period, spec))
+            create_indicator_handle(
+                interp,
+                symbol,
+                period,
+                IndicatorSpec::Sar { step, maximum },
+                span,
+            )
         }
         ICUSTOM => {
-            let symbol = string(args, 0, span)?;
-            let period = integer(args, 1, span)? as i32;
-            let spec = IndicatorSpec::Custom {
-                name: string(args, 2, span)?,
-                inputs: args.iter().skip(3).map(|arg| arg.value.clone()).collect(),
-            };
-            Ok(open_indicator(interp, symbol, period, spec))
+            let symbol = resolve_series_symbol(interp, &string(args, 0, span)?);
+            let period = resolve_series_period(interp, integer(args, 1, span)? as i32);
+            let name = string(args, 2, span)?;
+            let inputs: Vec<Value> = args.iter().skip(3).map(|arg| arg.value.clone()).collect();
+            let spec = IndicatorSpec::Custom { name, inputs };
+            match make_indicator_handle(interp, symbol, period, spec, span)? {
+                Some(handle) => Ok(handle),
+                None => {
+                    interp.set_last_error(4802);
+                    Ok(Value::Int(-1))
+                }
+            }
         }
         EventSetTimer => {
             interp.indicator.timer_ms = Some(integer(args, 0, span)?.max(1).saturating_mul(1000));
@@ -2724,10 +2941,9 @@ pub(crate) fn string_method(
     method: StringMethodId,
     text: &mut String,
     args: &mut [CallArg],
-    _span: Span,
+    span: Span,
 ) -> Result<Value, Diagnostic> {
     use StringMethodId::*;
-    let _ = interp;
     let int_at = |args: &[CallArg], index: usize, default: i64| -> i64 {
         args.get(index)
             .and_then(|arg| arg.value.as_i64())
@@ -2762,6 +2978,7 @@ pub(crate) fn string_method(
             let start = int_at(args, 1, 0).max(0) as usize;
             let chars: Vec<char> = text.chars().collect();
             let needle_chars: Vec<char> = needle.chars().collect();
+            interp.charge_work(chars.len().max(needle_chars.len()).max(1) as u64, span)?;
             let found = if needle_chars.is_empty() {
                 Some(start.min(chars.len()))
             } else if start < chars.len() && needle_chars.len() <= chars.len() {
@@ -2793,7 +3010,17 @@ pub(crate) fn string_method(
             if find.is_empty() {
                 Value::Int(0)
             } else {
-                let count = text.matches(&find).count() as i64;
+                let matches = text.matches(&find).count();
+                let new_len = text
+                    .len()
+                    .saturating_sub(matches.saturating_mul(find.len()))
+                    .saturating_add(matches.saturating_mul(replacement.len()));
+                if !interp.memory_fits_replacement(text.len(), new_len) {
+                    interp.set_last_error(4004);
+                    return Ok(Value::Int(-1));
+                }
+                interp.charge_work(text.len().saturating_add(new_len).max(1) as u64, span)?;
+                let count = matches as i64;
                 *text = text.replace(&find, &replacement);
                 Value::Int(count)
             }
@@ -2801,6 +3028,20 @@ pub(crate) fn string_method(
         Split => {
             let separator_value = args.first().map(|arg| &arg.value);
             let separator = separator_value.map(separator_text).unwrap_or_default();
+            interp.charge_work(text.len().max(1) as u64, span)?;
+            let part_count = if separator.is_empty() {
+                text.chars().count()
+            } else {
+                text.split(&separator).count()
+            };
+            let new_bytes = part_count
+                .saturating_mul(std::mem::size_of::<Value>())
+                .saturating_add(text.len());
+            let old_bytes = args.get(1).map(|arg| value_bytes(&arg.value)).unwrap_or(0);
+            if !interp.memory_fits_replacement(old_bytes, new_bytes) {
+                interp.set_last_error(4004);
+                return Ok(Value::Int(0));
+            }
             let parts: Vec<Value> = if separator.is_empty() {
                 text.chars()
                     .map(|ch| Value::String(ch.to_string()))
@@ -2832,6 +3073,14 @@ pub(crate) fn string_method(
             let count = int_at(args, 0, 0).max(0) as usize;
             let code = int_at(args, 1, 0).max(0) as u32;
             let ch = char::from_u32(code).unwrap_or('\u{FFFD}');
+            let needed = count.saturating_mul(ch.len_utf8());
+            if needed > interp.limits.max_memory_bytes
+                || !interp.memory_fits_replacement(text.len(), needed)
+            {
+                interp.set_last_error(4004);
+                return Ok(Value::Bool(false));
+            }
+            interp.charge_work(count.max(1) as u64, span)?;
             *text = std::iter::repeat_n(ch, count.min(10_000_000)).collect();
             Value::Bool(true)
         }
@@ -2839,6 +3088,14 @@ pub(crate) fn string_method(
             let code = int_at(args, 0, 0).max(0) as u32;
             let ch = char::from_u32(code).unwrap_or('\u{FFFD}');
             let count = text.chars().count();
+            let needed = count.saturating_mul(ch.len_utf8());
+            if needed > interp.limits.max_memory_bytes
+                || !interp.memory_fits_replacement(text.len(), needed)
+            {
+                interp.set_last_error(4004);
+                return Ok(Value::Bool(false));
+            }
+            interp.charge_work(count.max(1) as u64, span)?;
             *text = std::iter::repeat_n(ch, count.min(10_000_000)).collect();
             Value::Bool(true)
         }
@@ -2986,112 +3243,470 @@ fn write_indicator_buffer_copy(
     }
 }
 
-/// The handle for `spec` on `symbol`/`period`. As in MT5, asking again for the same indicator
-/// returns the same handle, so a script may call `iMA` on every tick.
-fn open_indicator(
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RefreshOutcome {
+    Ready,
+    Unavailable,
+    InvalidCustom,
+    Failed,
+}
+
+enum ComputedBuffers {
+    Ready(Vec<Vec<f64>>),
+    Unavailable,
+    InvalidCustom,
+}
+
+const MAX_CUSTOM_DEPTH: u8 = 4;
+
+fn string_fingerprint(text: &str) -> u64 {
+    let mut hash = 0xCBF2_9CE4_8422_2325u64;
+    for byte in text.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01B3);
+    }
+    hash
+}
+
+fn outcome_of(status: HandleStatus) -> RefreshOutcome {
+    match status {
+        HandleStatus::Ready => RefreshOutcome::Ready,
+        HandleStatus::InvalidCustom => RefreshOutcome::InvalidCustom,
+        HandleStatus::Failed => RefreshOutcome::Failed,
+        HandleStatus::Uncalculated | HandleStatus::Unavailable => RefreshOutcome::Unavailable,
+    }
+}
+
+fn parse_applied_price(
+    interp: &Interpreter<'_>,
+    args: &[CallArg],
+    index: usize,
+    default: i64,
+    span: Span,
+) -> Result<AppliedPrice, Diagnostic> {
+    let value = if index < args.len() {
+        integer(args, index, span)?
+    } else {
+        default
+    };
+    if interp.indicator.handles.contains_key(&value) {
+        return Ok(AppliedPrice::Handle(value));
+    }
+    if (0..=7).contains(&value) {
+        return Ok(AppliedPrice::Selector(value as i32));
+    }
+    Err(runtime_error(
+        Code::RuntimeUnsupported,
+        span,
+        format!("applied price value {value} is neither a price selector nor an indicator handle"),
+    ))
+}
+
+fn release_handle_memory(interp: &mut Interpreter<'_>, handle: &IndicatorHandle) {
+    let mut bytes = handle_buffers_bytes(&handle.buffers);
+    if let Some(custom) = &handle.custom {
+        bytes = bytes.saturating_add(custom_instance_bytes(custom));
+    }
+    if bytes > 0 {
+        let mut state = interp.budget.borrow_mut();
+        state.memory_used = state.memory_used.saturating_sub(bytes);
+    }
+}
+
+fn release_custom_state_memory(interp: &mut Interpreter<'_>, state: &CustomInstanceState) {
+    let bytes = custom_instance_bytes(state);
+    if bytes > 0 {
+        let mut budget = interp.budget.borrow_mut();
+        budget.memory_used = budget.memory_used.saturating_sub(bytes);
+    }
+}
+
+fn create_indicator_handle(
     interp: &mut Interpreter<'_>,
     symbol: String,
     period: i32,
     spec: IndicatorSpec,
-) -> Value {
+    span: Span,
+) -> Result<Value, Diagnostic> {
+    Ok(make_indicator_handle(interp, symbol, period, spec, span)?.unwrap_or(Value::Int(-1)))
+}
+
+fn make_indicator_handle(
+    interp: &mut Interpreter<'_>,
+    symbol: String,
+    period: i32,
+    spec: IndicatorSpec,
+    span: Span,
+) -> Result<Option<Value>, Diagnostic> {
     let symbol = resolve_series_symbol(interp, &symbol);
     let period = resolve_series_period(interp, period);
-    // `Value` has no equality; the debug form carries every parameter.
-    let key = format!("{spec:?}");
-    let existing = interp
+    let spec_debug = format!("{spec:?}");
+    if let Some(existing) = interp
         .indicator
         .handles
         .values()
         .find(|handle| {
             handle.symbol == symbol
                 && handle.period == period
-                && format!("{:?}", handle.spec) == key
+                && format!("{:?}", handle.spec) == spec_debug
         })
-        .map(|handle| handle.id);
-    if let Some(id) = existing {
-        return Value::Int(id);
+        .map(|handle| handle.id)
+    {
+        return Ok(Some(Value::Int(existing)));
     }
-    let Some(buffers) = compute_indicator(interp, &symbol, period, &spec) else {
-        return Value::Int(-1);
-    };
     let id = interp.indicator.next_handle;
     interp.indicator.next_handle = id.saturating_add(1);
-    let computed_at = interp.entry;
+    let is_custom = matches!(&spec, IndicatorSpec::Custom { .. });
     interp.indicator.handles.insert(
         id,
         IndicatorHandle {
             id,
-            symbol,
+            symbol: symbol.clone(),
             period,
             spec,
-            buffers,
-            computed_at,
+            buffers: Vec::new(),
+            computed_at: 0,
+            status: HandleStatus::Uncalculated,
+            custom: None,
         },
     );
-    Value::Int(id)
-}
-
-/// Computes a handle again if the host's bars may have changed since it was last computed: once
-/// per entry call, however often the script reads it. A failure keeps the previous values.
-fn refresh_indicator(interp: &mut Interpreter<'_>, id: i64) {
-    let entry = interp.entry;
-    let Some(handle) = interp
-        .indicator
-        .handles
-        .get(&id)
-        .filter(|handle| handle.computed_at != entry)
-    else {
-        return;
+    let initialized = if is_custom {
+        initialize_custom_handle(interp, id, &symbol, period, span)
+    } else {
+        match refresh_handle(interp, id, span) {
+            Ok(RefreshOutcome::Ready) => Ok(true),
+            Ok(_) => Ok(false),
+            Err(error) => Err(error),
+        }
     };
-    let (symbol, period, spec) = (handle.symbol.clone(), handle.period, handle.spec.clone());
-    let buffers = compute_indicator(interp, &symbol, period, &spec);
-    if let Some(handle) = interp.indicator.handles.get_mut(&id) {
-        handle.computed_at = entry;
-        if let Some(buffers) = buffers {
-            handle.buffers = buffers;
+    match initialized {
+        Ok(true) => Ok(Some(Value::Int(id))),
+        Ok(false) => {
+            if let Some(removed) = interp.indicator.handles.remove(&id) {
+                release_handle_memory(interp, &removed);
+            }
+            Ok(None)
+        }
+        Err(error) => {
+            if let Some(removed) = interp.indicator.handles.remove(&id) {
+                release_handle_memory(interp, &removed);
+            }
+            Err(error)
         }
     }
 }
 
-/// `spec` over the host's current bars, oldest first; `None` when it cannot be computed.
-fn compute_indicator(
+/// Validates a new `iCustom` handle and runs its child `OnInit` once. `OnCalculate` is deferred
+/// until the first read so a handle created in the parent's `OnInit` calculates once in the
+/// first parent `OnCalculate`, with its own `prev_calculated`.
+fn initialize_custom_handle(
+    interp: &mut Interpreter<'_>,
+    id: i64,
+    symbol: &str,
+    period: i32,
+    span: Span,
+) -> Result<bool, Diagnostic> {
+    if interp.custom_depth >= MAX_CUSTOM_DEPTH {
+        return Ok(false);
+    }
+    let Some(handle) = interp.indicator.handles.get(&id) else {
+        return Ok(false);
+    };
+    let IndicatorSpec::Custom { name, inputs } = &handle.spec else {
+        return Ok(false);
+    };
+    let name = name.clone();
+    let inputs = inputs.clone();
+    let Some(source) = interp
+        .host_ref()
+        .custom_indicator_source(&name)
+        .map(str::to_owned)
+    else {
+        return Ok(false);
+    };
+    let fingerprint = string_fingerprint(&source);
+    let state =
+        match build_custom_instance(interp, &source, symbol, period, &inputs, fingerprint, span) {
+            Ok(Some(state)) => state,
+            Ok(None) => return Ok(false),
+            Err(error) => return Err(error),
+        };
+    let limits = interp.limits.clone();
+    let budget = interp.budget.clone();
+    let scoped = ScopedHost {
+        inner: interp.host_ref(),
+        symbol: symbol.to_owned(),
+        period,
+    };
+    let mut child = Interpreter::from_custom_instance(*state, &scoped, limits, budget);
+    let outcome = match child.run_on_init() {
+        Ok(0) => {
+            child.custom_initialized = true;
+            child.custom_prev_calculated = 0;
+            Ok(true)
+        }
+        Ok(_) => Ok(false),
+        Err(error)
+            if matches!(
+                error.code,
+                Code::RuntimeLimitExceeded | Code::RuntimeStopped | Code::RuntimeCallDepth
+            ) =>
+        {
+            Err(error)
+        }
+        Err(_) => Ok(false),
+    };
+    let state_out = child.into_custom_instance();
+    match outcome {
+        Ok(true) => {
+            if let Some(handle) = interp.indicator.handles.get_mut(&id) {
+                handle.custom = Some(Box::new(state_out));
+                handle.status = HandleStatus::Uncalculated;
+                handle.computed_at = 0;
+            }
+            Ok(true)
+        }
+        Ok(false) => {
+            release_custom_state_memory(interp, &state_out);
+            Ok(false)
+        }
+        Err(error) => {
+            release_custom_state_memory(interp, &state_out);
+            Err(error)
+        }
+    }
+}
+
+fn set_handle_result(
+    interp: &mut Interpreter<'_>,
+    id: i64,
+    status: HandleStatus,
+    buffers: Vec<Vec<f64>>,
+    entry: u64,
+    span: Span,
+) -> Result<RefreshOutcome, Diagnostic> {
+    let old_bytes = interp
+        .indicator
+        .handles
+        .get(&id)
+        .map_or(0, |handle| handle_buffers_bytes(&handle.buffers));
+    let new_bytes = handle_buffers_bytes(&buffers);
+    let limit = interp.limits.max_memory_bytes;
+    {
+        let mut budget = interp.budget.borrow_mut();
+        let next = budget
+            .memory_used
+            .saturating_sub(old_bytes)
+            .saturating_add(new_bytes);
+        if next > limit {
+            budget.memory_used = budget.memory_used.saturating_sub(old_bytes);
+            drop(budget);
+            if let Some(handle) = interp.indicator.handles.get_mut(&id) {
+                handle.buffers.clear();
+                handle.status = HandleStatus::Failed;
+                handle.computed_at = entry;
+            }
+            return Err(runtime_error(
+                Code::RuntimeLimitExceeded,
+                span,
+                format!("memory limit of {limit} bytes exceeded"),
+            ));
+        }
+        budget.memory_used = next;
+    }
+    if let Some(handle) = interp.indicator.handles.get_mut(&id) {
+        handle.buffers = buffers;
+        handle.status = status;
+        handle.computed_at = entry;
+    }
+    Ok(outcome_of(status))
+}
+
+fn mark_handle_failed(interp: &mut Interpreter<'_>, id: i64, entry: u64) {
+    let old_bytes = interp
+        .indicator
+        .handles
+        .get(&id)
+        .map_or(0, |handle| handle_buffers_bytes(&handle.buffers));
+    if old_bytes > 0 {
+        let mut budget = interp.budget.borrow_mut();
+        budget.memory_used = budget.memory_used.saturating_sub(old_bytes);
+    }
+    if let Some(handle) = interp.indicator.handles.get_mut(&id) {
+        handle.buffers.clear();
+        handle.status = HandleStatus::Failed;
+        handle.computed_at = entry;
+    }
+}
+
+fn refresh_handle(
+    interp: &mut Interpreter<'_>,
+    id: i64,
+    span: Span,
+) -> Result<RefreshOutcome, Diagnostic> {
+    let entry = interp.entry;
+    let Some(handle) = interp.indicator.handles.get(&id) else {
+        return Ok(RefreshOutcome::Unavailable);
+    };
+    if handle.computed_at == entry && handle.status != HandleStatus::Uncalculated {
+        return Ok(outcome_of(handle.status));
+    }
+    let symbol = handle.symbol.clone();
+    let period = handle.period;
+    let spec = handle.spec.clone();
+    if let IndicatorSpec::Custom { name, inputs } = &spec {
+        return refresh_custom_handle(interp, id, &symbol, period, name, inputs, span);
+    }
+    let mut dependency_values: Option<Vec<f64>> = None;
+    if let Some(AppliedPrice::Handle(dependency_id)) = spec.price() {
+        let dependency_id = *dependency_id;
+        let dependency_outcome = match refresh_handle(interp, dependency_id, span) {
+            Ok(outcome) => outcome,
+            Err(error) => {
+                mark_handle_failed(interp, id, entry);
+                return Err(error);
+            }
+        };
+        if dependency_outcome != RefreshOutcome::Ready {
+            let status = match dependency_outcome {
+                RefreshOutcome::InvalidCustom => HandleStatus::InvalidCustom,
+                RefreshOutcome::Failed => HandleStatus::Failed,
+                _ => HandleStatus::Unavailable,
+            };
+            return set_handle_result(interp, id, status, Vec::new(), entry, span);
+        }
+        let Some(values) = interp
+            .indicator
+            .handles
+            .get(&dependency_id)
+            .and_then(|dependency| dependency.buffers.first())
+            .cloned()
+        else {
+            return set_handle_result(
+                interp,
+                id,
+                HandleStatus::Unavailable,
+                Vec::new(),
+                entry,
+                span,
+            );
+        };
+        dependency_values = Some(values);
+    }
+    let computed = match compute_indicator_buffers(
+        interp,
+        &symbol,
+        period,
+        &spec,
+        dependency_values.as_deref(),
+        span,
+    ) {
+        Ok(computed) => computed,
+        Err(error) => {
+            mark_handle_failed(interp, id, entry);
+            return Err(error);
+        }
+    };
+    match computed {
+        ComputedBuffers::Ready(buffers) => {
+            set_handle_result(interp, id, HandleStatus::Ready, buffers, entry, span)
+        }
+        ComputedBuffers::Unavailable => set_handle_result(
+            interp,
+            id,
+            HandleStatus::Unavailable,
+            Vec::new(),
+            entry,
+            span,
+        ),
+        ComputedBuffers::InvalidCustom => set_handle_result(
+            interp,
+            id,
+            HandleStatus::InvalidCustom,
+            Vec::new(),
+            entry,
+            span,
+        ),
+    }
+}
+
+fn applied_price_values(
+    interp: &mut Interpreter<'_>,
+    price: &AppliedPrice,
+    bars: &[Bar],
+    dependency: Option<&[f64]>,
+    span: Span,
+) -> Result<Option<Vec<f64>>, Diagnostic> {
+    match price {
+        AppliedPrice::Selector(selector) => {
+            interp.charge_work(bars.len().max(1) as u64, span)?;
+            Ok(Some(applied_prices(bars, *selector)))
+        }
+        AppliedPrice::Handle(_) => match dependency {
+            Some(values) if values.len() == bars.len() => {
+                interp.charge_work(bars.len().max(1) as u64, span)?;
+                Ok(Some(values.to_vec()))
+            }
+            Some(_) => Err(runtime_error(
+                Code::RuntimeUnsupported,
+                span,
+                "indicator handle used as applied price has a different series length",
+            )),
+            None => Ok(None),
+        },
+    }
+}
+
+fn compute_indicator_buffers(
     interp: &mut Interpreter<'_>,
     symbol: &str,
     period: i32,
     spec: &IndicatorSpec,
-) -> Option<Vec<Vec<f64>>> {
-    if let IndicatorSpec::Custom { name, inputs } = spec {
-        let buffers = compute_custom_indicator(interp, symbol, period, name, inputs);
-        if buffers.is_none() {
-            interp.set_last_error(4802);
-        }
-        return buffers;
+    dependency: Option<&[f64]>,
+    span: Span,
+) -> Result<ComputedBuffers, Diagnostic> {
+    if matches!(spec, IndicatorSpec::Custom { .. }) {
+        return Ok(ComputedBuffers::InvalidCustom);
     }
-    let bars = bars_for(interp, symbol, period)?;
-    Some(match *spec {
+    let Some(bars) = bars_for(interp, symbol, period) else {
+        return Ok(ComputedBuffers::Unavailable);
+    };
+    let len = bars.len();
+    let buffers = match spec {
         IndicatorSpec::Ma {
             period: ma_period,
             shift,
             method,
             price,
         } => {
-            let prices = applied_prices(&bars, price);
-            let mut values = moving_average_values(&prices, ma_period, method);
-            apply_shift(&mut values, shift);
+            let Some(prices) = applied_price_values(interp, price, &bars, dependency, span)? else {
+                return Ok(ComputedBuffers::Unavailable);
+            };
+            if *method == 3 {
+                interp.charge_work(len.saturating_mul(*ma_period).max(1) as u64, span)?;
+            } else {
+                interp.charge_work(len.max(1) as u64, span)?;
+            }
+            let mut values = moving_average_values(&prices, *ma_period, *method);
+            apply_shift(&mut values, *shift);
             vec![values]
         }
         IndicatorSpec::Rsi {
             period: ma_period,
             price,
         } => {
-            let prices = applied_prices(&bars, price);
-            vec![rsi_values(&prices, ma_period)]
+            let Some(prices) = applied_price_values(interp, price, &bars, dependency, span)? else {
+                return Ok(ComputedBuffers::Unavailable);
+            };
+            interp.charge_work(len.max(1) as u64, span)?;
+            vec![rsi_values(&prices, *ma_period)]
         }
         IndicatorSpec::Atr {
             period: ma_period,
             method,
         } => {
-            vec![atr_values(&bars, ma_period, method)]
+            interp.charge_work(len.saturating_mul(*ma_period).max(1) as u64, span)?;
+            vec![atr_values(&bars, *ma_period, *method)]
         }
         IndicatorSpec::Macd {
             fast,
@@ -3099,15 +3714,18 @@ fn compute_indicator(
             signal,
             price,
         } => {
-            let prices = applied_prices(&bars, price);
-            let fast_line = ema_values(&prices, fast);
-            let slow_line = ema_values(&prices, slow);
+            let Some(prices) = applied_price_values(interp, price, &bars, dependency, span)? else {
+                return Ok(ComputedBuffers::Unavailable);
+            };
+            interp.charge_work(len.max(1) as u64, span)?;
+            let fast_line = ema_values(&prices, *fast);
+            let slow_line = ema_values(&prices, *slow);
             let main_line: Vec<f64> = fast_line
                 .iter()
                 .zip(slow_line.iter())
                 .map(|(a, b)| a - b)
                 .collect();
-            let signal_line = ema_values(&main_line, signal);
+            let signal_line = ema_values(&main_line, *signal);
             vec![main_line, signal_line]
         }
         IndicatorSpec::Bands {
@@ -3116,8 +3734,11 @@ fn compute_indicator(
             deviation,
             price,
         } => {
-            let prices = applied_prices(&bars, price);
-            let mut middle = moving_average_values(&prices, ma_period, 0);
+            let Some(prices) = applied_price_values(interp, price, &bars, dependency, span)? else {
+                return Ok(ComputedBuffers::Unavailable);
+            };
+            interp.charge_work(len.saturating_mul(*ma_period).max(1) as u64, span)?;
+            let mut middle = moving_average_values(&prices, *ma_period, 0);
             let mut upper = middle.clone();
             let mut lower = middle.clone();
             for index in 0..prices.len() {
@@ -3139,9 +3760,9 @@ fn compute_indicator(
                     *slot = mean - deviation * std;
                 }
             }
-            apply_shift(&mut middle, shift);
-            apply_shift(&mut upper, shift);
-            apply_shift(&mut lower, shift);
+            apply_shift(&mut middle, *shift);
+            apply_shift(&mut upper, *shift);
+            apply_shift(&mut lower, *shift);
             vec![middle, upper, lower]
         }
         IndicatorSpec::Stochastic {
@@ -3151,11 +3772,16 @@ fn compute_indicator(
             method,
             price_field,
         } => {
-            let (numerator, denominator) = stochastic_parts(&bars, k_period, price_field);
-            let smooth_num = moving_average_values(&numerator, slowing, method);
-            let smooth_den = moving_average_values(&denominator, slowing, method);
-            let mut main = vec![0.0; bars.len()];
-            for index in 0..bars.len() {
+            interp.charge_work(
+                len.saturating_mul(k_period.saturating_add(*slowing).saturating_add(*d_period))
+                    .max(1) as u64,
+                span,
+            )?;
+            let (numerator, denominator) = stochastic_parts(&bars, *k_period, *price_field);
+            let smooth_num = moving_average_values(&numerator, *slowing, *method);
+            let smooth_den = moving_average_values(&denominator, *slowing, *method);
+            let mut main = vec![0.0; len];
+            for index in 0..len {
                 let den = smooth_den.get(index).copied().unwrap_or(0.0);
                 if den > 0.0
                     && let Some(slot) = main.get_mut(index)
@@ -3163,26 +3789,32 @@ fn compute_indicator(
                     *slot = smooth_num.get(index).copied().unwrap_or(0.0) / den * 100.0;
                 }
             }
-            let signal = moving_average_values(&main, d_period, method);
+            let signal = moving_average_values(&main, *d_period, *method);
             vec![main, signal]
         }
         IndicatorSpec::Adx { period: adx_period } => {
-            let (main, plus, minus) = adx_values(&bars, adx_period);
+            interp.charge_work(len.saturating_mul(*adx_period).max(1) as u64, span)?;
+            let (main, plus, minus) = adx_values(&bars, *adx_period);
             vec![main, plus, minus]
         }
         IndicatorSpec::Wpr { period: wpr_period } => {
-            vec![wpr_values(&bars, wpr_period)]
+            interp.charge_work(len.saturating_mul(*wpr_period).max(1) as u64, span)?;
+            vec![wpr_values(&bars, *wpr_period)]
         }
         IndicatorSpec::DeMarker { period: ma_period } => {
-            vec![demarker_values(&bars, ma_period)]
+            interp.charge_work(len.saturating_mul(*ma_period).max(1) as u64, span)?;
+            vec![demarker_values(&bars, *ma_period)]
         }
         IndicatorSpec::Cci {
             period: ma_period,
             price,
         } => {
-            let prices = applied_prices(&bars, price);
-            let sma = moving_average_values(&prices, ma_period, 0);
-            let mut out = vec![0.0; prices.len()];
+            let Some(prices) = applied_price_values(interp, price, &bars, dependency, span)? else {
+                return Ok(ComputedBuffers::Unavailable);
+            };
+            interp.charge_work(len.saturating_mul(*ma_period).max(1) as u64, span)?;
+            let sma = moving_average_values(&prices, *ma_period, 0);
+            let mut out = vec![0.0; len];
             for index in 0..prices.len() {
                 let start = index.saturating_sub(ma_period.saturating_sub(1));
                 let mean = sma.get(index).copied().unwrap_or(0.0);
@@ -3210,9 +3842,12 @@ fn compute_indicator(
             method,
             price,
         } => {
-            let prices = applied_prices(&bars, price);
-            let ma = moving_average_values(&prices, ma_period, method);
-            let mut out = vec![0.0; prices.len()];
+            let Some(prices) = applied_price_values(interp, price, &bars, dependency, span)? else {
+                return Ok(ComputedBuffers::Unavailable);
+            };
+            interp.charge_work(len.saturating_mul(*ma_period).max(1) as u64, span)?;
+            let ma = moving_average_values(&prices, *ma_period, *method);
+            let mut out = vec![0.0; len];
             for index in 0..prices.len() {
                 let start = index.saturating_sub(ma_period.saturating_sub(1));
                 let mean = ma.get(index).copied().unwrap_or(0.0);
@@ -3231,18 +3866,21 @@ fn compute_indicator(
                     *slot = (variance / count as f64).sqrt();
                 }
             }
-            apply_shift(&mut out, shift);
+            apply_shift(&mut out, *shift);
             vec![out]
         }
         IndicatorSpec::Momentum {
             period: ma_period,
             price,
         } => {
-            let prices = applied_prices(&bars, price);
-            let mut out = vec![0.0; prices.len()];
-            for index in ma_period..prices.len() {
+            let Some(prices) = applied_price_values(interp, price, &bars, dependency, span)? else {
+                return Ok(ComputedBuffers::Unavailable);
+            };
+            interp.charge_work(len.max(1) as u64, span)?;
+            let mut out = vec![0.0; len];
+            for index in *ma_period..prices.len() {
                 let current = prices.get(index).copied().unwrap_or(0.0);
-                let past = prices.get(index - ma_period).copied().unwrap_or(0.0);
+                let past = prices.get(index - *ma_period).copied().unwrap_or(0.0);
                 if past != 0.0
                     && let Some(slot) = out.get_mut(index)
                 {
@@ -3252,11 +3890,12 @@ fn compute_indicator(
             vec![out]
         }
         IndicatorSpec::Obv { volume_mode } => {
-            let mut out = vec![0.0; bars.len()];
+            interp.charge_work(len.max(1) as u64, span)?;
+            let mut out = vec![0.0; len];
             let mut total = 0.0;
-            for index in 0..bars.len() {
+            for index in 0..len {
                 let Some(bar) = bars.get(index) else { continue };
-                let volume = if volume_mode == 1 {
+                let volume = if *volume_mode == 1 {
                     bar.real_volume as f64
                 } else {
                     bar.tick_volume as f64
@@ -3276,10 +3915,11 @@ fn compute_indicator(
             vec![out]
         }
         IndicatorSpec::Volumes { volume_mode } => {
+            interp.charge_work(len.max(1) as u64, span)?;
             let values = bars
                 .iter()
                 .map(|bar| {
-                    if volume_mode == 1 {
+                    if *volume_mode == 1 {
                         bar.real_volume as f64
                     } else {
                         bar.tick_volume as f64
@@ -3289,90 +3929,239 @@ fn compute_indicator(
             vec![values]
         }
         IndicatorSpec::Sar { step, maximum } => {
-            vec![sar_values(&bars, step, maximum)]
+            interp.charge_work(len.max(1) as u64, span)?;
+            vec![sar_values(&bars, *step, *maximum)]
         }
-        IndicatorSpec::Custom { .. } => return None,
-    })
+        IndicatorSpec::Custom { .. } => return Ok(ComputedBuffers::InvalidCustom),
+    };
+    Ok(ComputedBuffers::Ready(buffers))
 }
 
-/// Runs a saved indicator for `iCustom` in its own interpreter over `symbol`/`period`.
-fn compute_custom_indicator(
+fn build_custom_instance(
     interp: &mut Interpreter<'_>,
+    source: &str,
     symbol: &str,
     period: i32,
-    name: &str,
-    arguments: &[Value],
-) -> Option<Vec<Vec<f64>>> {
-    // An indicator may name itself, directly or through another.
-    if interp.custom_depth >= MAX_CUSTOM_DEPTH {
-        return None;
-    }
-    let lowered = custom_program(interp, name)?;
-    let scoped = ScopedHost {
-        inner: interp.host_ref(),
-        symbol: symbol.to_owned(),
-        period,
-    };
-    let mut nested = Interpreter::new(lowered, &scoped, interp.limits.clone());
-    nested.custom_depth = interp.custom_depth.saturating_add(1);
-    let inputs = nested.lowered.indicator.inputs.clone();
-    for (input_name, value) in inputs.iter().zip(arguments) {
-        let _ = nested.set_global_by_name(input_name, value.clone());
-    }
-    if !matches!(nested.run_on_init(), Ok(0)) {
-        return None;
-    }
-    let result = nested.run_on_calculate(0).ok()?;
-    let mut buffers: Vec<Vec<f64>> = Vec::new();
-    for buffer in result.buffers {
-        if buffer.index >= buffers.len() {
-            buffers.resize(buffer.index + 1, Vec::new());
-        }
-        if let Some(slot) = buffers.get_mut(buffer.index) {
-            *slot = buffer.values;
-        }
-    }
-    if buffers.is_empty() {
-        buffers.push(Vec::new());
-    }
-    Some(buffers)
-}
-
-/// The compiled form of the saved indicator `name`, compiled once for each source it has had.
-fn custom_program(interp: &mut Interpreter<'_>, name: &str) -> Option<LoweredProgram> {
-    let source = interp.host_ref().custom_indicator_source(name)?.to_owned();
-    if let Some((compiled, lowered)) = interp.indicator.custom_programs.get(name)
-        && *compiled == source
-    {
-        return Some(lowered.clone());
-    }
+    inputs: &[Value],
+    source_fingerprint: u64,
+    span: Span,
+) -> Result<Option<Box<CustomInstanceState>>, Diagnostic> {
+    interp.charge_work(1, span)?;
     let parsed = {
-        let files = |path: &str, _including: &str| interp.host_ref().custom_indicator_file(path);
+        let host = interp.host_ref();
+        let files = |path: &str, _including: &str| host.custom_indicator_file(path);
         parse(
-            &source,
+            source,
             &ParseOptions {
                 files: &files,
                 root_name: "indicator.mq5",
+                limits: interp.limits.clone(),
                 ..ParseOptions::default()
             },
         )
     };
     if !parsed.is_ok() {
-        return None;
+        return Ok(None);
     }
     let checked = parsed.check();
     if !checked.is_ok() {
-        return None;
+        return Ok(None);
     }
+    interp.charge_work((source.len() / 8).max(1) as u64, span)?;
     let lowered = crate::lower::lower(checked.program);
-    interp
-        .indicator
-        .custom_programs
-        .insert(name.to_owned(), (source, lowered.clone()));
-    Some(lowered)
+    let limits = interp.limits.clone();
+    let budget = interp.budget.clone();
+    let depth = interp.custom_depth.saturating_add(1);
+    let scoped = ScopedHost {
+        inner: interp.host_ref(),
+        symbol: symbol.to_owned(),
+        period,
+    };
+    let mut child = Interpreter::new_nested(lowered, &scoped, limits, budget);
+    child.custom_depth = depth;
+    child.custom_source_fingerprint = source_fingerprint;
+    let input_names = child.lowered.indicator.inputs.clone();
+    for (index, input_name) in input_names.iter().enumerate() {
+        if let Some(value) = inputs.get(index) {
+            let _ = child.set_global_by_name(input_name, value.clone());
+        }
+    }
+    Ok(Some(Box::new(child.into_custom_instance())))
 }
 
-const MAX_CUSTOM_DEPTH: u8 = 4;
+fn refresh_custom_handle(
+    interp: &mut Interpreter<'_>,
+    id: i64,
+    symbol: &str,
+    period: i32,
+    name: &str,
+    inputs: &[Value],
+    span: Span,
+) -> Result<RefreshOutcome, Diagnostic> {
+    let entry = interp.entry;
+    if interp.custom_depth >= MAX_CUSTOM_DEPTH {
+        discard_custom_state(interp, id);
+        return set_handle_result(
+            interp,
+            id,
+            HandleStatus::InvalidCustom,
+            Vec::new(),
+            entry,
+            span,
+        );
+    }
+    let Some(source) = interp
+        .host_ref()
+        .custom_indicator_source(name)
+        .map(str::to_owned)
+    else {
+        discard_custom_state(interp, id);
+        return set_handle_result(
+            interp,
+            id,
+            HandleStatus::InvalidCustom,
+            Vec::new(),
+            entry,
+            span,
+        );
+    };
+    let fingerprint = string_fingerprint(&source);
+    let existing = interp
+        .indicator
+        .handles
+        .get_mut(&id)
+        .and_then(|handle| handle.custom.take());
+    let state = match existing {
+        Some(state) if state.source_fingerprint == fingerprint => state,
+        existing => {
+            if let Some(old) = existing {
+                release_custom_state_memory(interp, &old);
+            }
+            match build_custom_instance(interp, &source, symbol, period, inputs, fingerprint, span)
+            {
+                Ok(Some(state)) => state,
+                Ok(None) => {
+                    return set_handle_result(
+                        interp,
+                        id,
+                        HandleStatus::InvalidCustom,
+                        Vec::new(),
+                        entry,
+                        span,
+                    );
+                }
+                Err(error) => {
+                    mark_handle_failed(interp, id, entry);
+                    return Err(error);
+                }
+            }
+        }
+    };
+    let limits = interp.limits.clone();
+    let budget = interp.budget.clone();
+    let scoped = ScopedHost {
+        inner: interp.host_ref(),
+        symbol: symbol.to_owned(),
+        period,
+    };
+    let mut child = Interpreter::from_custom_instance(*state, &scoped, limits, budget);
+    let mut init_failed = false;
+    let outcome = (|| -> Result<Option<Vec<Vec<f64>>>, Diagnostic> {
+        if !child.custom_initialized {
+            match child.run_on_init() {
+                Ok(0) => child.custom_initialized = true,
+                Ok(_) => {
+                    init_failed = true;
+                    return Ok(None);
+                }
+                Err(error)
+                    if matches!(
+                        error.code,
+                        Code::RuntimeLimitExceeded | Code::RuntimeStopped | Code::RuntimeCallDepth
+                    ) =>
+                {
+                    return Err(error);
+                }
+                Err(_) => {
+                    init_failed = true;
+                    return Ok(None);
+                }
+            }
+        }
+        let previous = child.custom_prev_calculated;
+        match child.run_on_calculate(previous) {
+            Ok(result) => {
+                child.custom_prev_calculated = result.return_value;
+                let mut buffers: Vec<Vec<f64>> = Vec::new();
+                for buffer in result.buffers {
+                    if buffer.index >= buffers.len() {
+                        buffers.resize(buffer.index + 1, Vec::new());
+                    }
+                    if let Some(slot) = buffers.get_mut(buffer.index) {
+                        *slot = buffer.values;
+                    }
+                }
+                if buffers.is_empty() {
+                    buffers.push(Vec::new());
+                }
+                Ok(Some(buffers))
+            }
+            Err(error)
+                if matches!(
+                    error.code,
+                    Code::RuntimeLimitExceeded | Code::RuntimeStopped | Code::RuntimeCallDepth
+                ) =>
+            {
+                Err(error)
+            }
+            Err(_) => Ok(None),
+        }
+    })();
+    let state_out = child.into_custom_instance();
+    match outcome {
+        Ok(Some(buffers)) => {
+            if let Some(handle) = interp.indicator.handles.get_mut(&id) {
+                handle.custom = Some(Box::new(state_out));
+            }
+            set_handle_result(interp, id, HandleStatus::Ready, buffers, entry, span)
+        }
+        Ok(None) if init_failed => {
+            release_custom_state_memory(interp, &state_out);
+            set_handle_result(
+                interp,
+                id,
+                HandleStatus::InvalidCustom,
+                Vec::new(),
+                entry,
+                span,
+            )
+        }
+        Ok(None) => {
+            if let Some(handle) = interp.indicator.handles.get_mut(&id) {
+                handle.custom = Some(Box::new(state_out));
+            }
+            set_handle_result(interp, id, HandleStatus::Failed, Vec::new(), entry, span)
+        }
+        Err(error) => {
+            if let Some(handle) = interp.indicator.handles.get_mut(&id) {
+                handle.custom = Some(Box::new(state_out));
+            }
+            mark_handle_failed(interp, id, entry);
+            Err(error)
+        }
+    }
+}
+
+fn discard_custom_state(interp: &mut Interpreter<'_>, id: i64) {
+    let removed = interp
+        .indicator
+        .handles
+        .get_mut(&id)
+        .and_then(|handle| handle.custom.take());
+    if let Some(state) = removed {
+        release_custom_state_memory(interp, &state);
+    }
+}
 
 fn applied_prices(bars: &[Bar], applied_price: i32) -> Vec<f64> {
     bars.iter()

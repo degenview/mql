@@ -299,7 +299,9 @@ mixed expressions. Stage 3 measures each on MT5 and records the result.
   arrays and structs are passed by reference with `&` where the language allows.
 - Dynamic arrays grow with `ArrayResize(array, new_size, reserve)`, which returns the new
   element count or −1; total elements cannot exceed 2,147,483,647. `ArrayFree` resets one.
-  `ArrayIsSeries` is true only for dynamic one-dimensional arrays flagged as series.
+  `ArrayIsSeries` reports terminal-provided price timeseries (the arrays passed to
+  `OnCalculate`), while `ArrayGetAsSeries` reports the current `AS_SERIES` indexing direction;
+  `ArraySetAsSeries` changes only the direction and leaves `ArrayIsSeries` unchanged.
 - `ArraySetAsSeries(array, flag)` makes index 0 the newest element for dynamic non-multidim
   arrays; `ArrayGetAsSeries` queries it. Input arrays of `OnCalculate` and indicator buffers
   are **not** guaranteed to be series-indexed; scripts call `ArraySetAsSeries` explicitly
@@ -445,14 +447,16 @@ program's metadata for reporting:
 | --- | --- | --- |
 | Source bytes | 1 MiB per file; include depth 32; include count 256; macro expansion cap | `MQL10xx` |
 | Tokens / AST nodes | 200,000 tokens, 100,000 AST nodes per file | `MQL10xx`/`MQL20xx` |
-| Instructions | 50,000,000 per `OnCalculate` call (configurable), checked every loop/back-edge and call | `MQL4xxx` |
-| Wall-clock deadline | host-provided (e.g. 10 s per call) | `MQL4xxx` |
+| Instructions | 50,000,000 per top-level call (OnInit/OnCalculate/event, configurable), shared by nested `iCustom` interpreters and native builtin/indicator work; checked every loop/back-edge and call | `MQL4xxx` |
+| Wall-clock deadline | host-provided via the host monotonic tick (`Limits::deadline_seconds`, e.g. 10 s per call), enforced at instruction and native-work boundaries and shared with nested `iCustom` | `MQL4xxx` |
 | Call depth | 128 frames; 64 template depth | `MQL4xxx` |
-| Memory | 64 MiB per instance for arrays/strings/objects; string ≤ 65,534 chars (measured); arrays ≤ 2,147,483,647 elements and 4 dimensions | `MQL4xxx` |
+| Memory | 64 MiB per instance for arrays/strings/objects and indicator handle buffers, accounted across roots, writes, allocations and nested `iCustom` instances; string ≤ 65,534 chars (measured); arrays ≤ 2,147,483,647 elements and 4 dimensions | `MQL4xxx` |
 | Outputs | bounded plots/buffers (declared count ≤ 512), objects, alerts and log lines per call; excess produces a diagnostic | `MQL4xxx`/`MQL7xxx` |
 
-A limit hit stops the current call cleanly with a coded diagnostic; the host keeps the last
-valid complete output and reports the error on the instance. No per-bar heap allocation in the
+The instruction budget resets at every top-level call (cheap `OnCalculate` updates do not
+accumulate against later calls). A limit hit stops the current call cleanly with a coded
+diagnostic; the host keeps the last valid complete output and reports the error on the
+instance. No per-bar heap allocation in the
 hot path is a stage 7 requirement; incremental calculation is linear in new bars.
 
 ### 11.3 Panic freedom
@@ -775,15 +779,26 @@ returns and `_LastError` effects are tested per function when implemented.
 - **Handle lifetime:** a handle stores what it computes, not only its values. It is computed
   again the first time it is read in each entry call (the host's bars change only between two),
   and asking for the same indicator again returns the same handle. An expression tree higher
-  than twice `max_nesting` is refused (`MQL2011`).
+  than twice `max_nesting` is refused (`MQL2011`). A failed refresh has an explicit non-ready
+  status and is never answered with the previous buffers; the host keeps its last rendered
+  result independently.
+- **Custom instances:** each `iCustom` handle owns a persistent child instance: the source is
+  parsed/checked/lowered once, `OnInit` runs once, and later refreshes advance the same child
+  globals/statics/state with its own `prev_calculated`. Recursive `iCustom` depth is bounded and
+  nested execution shares the parent call's instruction, deadline and memory budget.
 - **Built-in indicator handles:** `iMA`, `iRSI`, `iATR`, `iMACD`, `iBands`, `iStochastic`,
   `iADX`, `iWPR`, `iDeMarker`, `iCCI`, `iStdDev`, `iMomentum`, `iOBV`, `iVolumes`, `iSAR`,
-  `iCustom` (further built-ins added from corpus frequency, each measured against MT5).
+  `iCustom` (further built-ins added from corpus frequency, each measured against MT5). Each
+  handle owns its calculation specification and explicit refresh status; a handle is refreshed
+  the first time it is read in each entry call, and a failed refresh is never answered with the
+  previous buffers. An indicator handle passed as an applied-price selector resolves as a
+  dependency; `BarsCalculated` on an invalid or released handle returns `-1` with error 4024.
 - **Symbol/timeframe:** `Symbol`, `Period`, `Digits`, `Point`, `SymbolInfoDouble`,
   `SymbolInfoInteger`, `SymbolInfoString`, `SymbolInfoTick`.
 - **Events:** `OnInit`, `OnCalculate` (both signatures), `OnDeinit`, `OnTimer`,
   `OnChartEvent`, `EventSetTimer`, `EventSetMillisecondTimer`, `EventKillTimer`,
-  `EventChartCustom`.
+  `EventChartCustom`. Event handler signatures are validated during checking (invalid free
+  handlers report `MQL3034`) and the resolved handler ids are carried into lowering/metadata.
 
 ### Stage 5 — chart objects and app
 
@@ -875,3 +890,20 @@ designed alongside the interpreter hooks rather than layered on the application:
 
 Both modules use the same `Host` trait as normal runs and keep the interpreter's bounds and
 determinism. Details: [debugger.md](debugger.md) and [profiler.md](profiler.md).
+
+
+**Hardening and parity fixes (2026-12-27).** Handles refresh on the first read of each entry
+call; failed refreshes carry an explicit non-ready status, clear the cached buffers, and are
+never answered with the previous calculation. Applied-price handles resolve their dependency
+(unknown price values are named `MQL4007`). The instruction budget resets per top-level call,
+is shared with nested `iCustom` interpreters and native builtin/indicator work, and
+`deadline_seconds` is enforced against the host monotonic tick. Memory is accounted across the
+instance (arrays, strings, struct/object fields, handle buffers and persistent custom child
+state). Indexed reads and writes mutate lvalue storage in place instead of cloning the owning
+array. Event handler signatures are validated in checking (`MQL3034`) and resolved ids are
+carried into metadata. `ArrayIsSeries` and `ArrayGetAsSeries` are separate timeseries/direction
+flags, and `BarsCalculated` returns `-1` for an invalid handle. `iCustom` handles keep a
+persistent child instance (compiled and initialized once) and advance `OnCalculate` with its
+own `prev_calculated`. Regression tests cover stale-handle refresh, handle chaining, persistent
+custom state, handler signatures, per-call budgets, deadlines, cumulative memory limits and
+linear array loops.

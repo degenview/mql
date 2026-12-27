@@ -17,7 +17,9 @@ use crate::syntax::ast::*;
 use super::builtins;
 use super::chart::ChartState;
 use super::host::{Bar, Host};
-use super::indicator::{BufferBinding, IndicatorBuffer, IndicatorResult, IndicatorState};
+use super::indicator::{
+    BufferBinding, CustomInstanceState, IndicatorBuffer, IndicatorResult, IndicatorState,
+};
 use super::value::*;
 
 #[derive(Clone, Debug)]
@@ -47,9 +49,29 @@ enum Flow {
 struct Frame {
     locals: HashMap<LocalId, Rc<RefCell<Value>>>,
     refs: HashMap<LocalId, LValue>,
+    /// Slots allocated by this call whose memory is released when the frame pops.
+    owned_locals: Vec<Rc<RefCell<Value>>>,
     this_target: Option<LValue>,
     return_type: Type,
     function: Option<FunctionId>,
+}
+
+/// Per-call execution accounting shared with nested `iCustom` interpreters.
+#[derive(Debug)]
+pub(crate) struct ExecutionBudget {
+    pub steps: u64,
+    pub start_tick_ms: i64,
+    pub memory_used: usize,
+}
+
+impl ExecutionBudget {
+    fn new(start_tick_ms: i64, memory_used: usize) -> Self {
+        Self {
+            steps: 0,
+            start_tick_ms,
+            memory_used,
+        }
+    }
 }
 
 enum HostRef<'a> {
@@ -61,11 +83,16 @@ pub struct Interpreter<'a> {
     pub(crate) lowered: LoweredProgram,
     host: HostRef<'a>,
     pub(crate) limits: crate::Limits,
-    pub(crate) steps: u64,
+    pub(crate) budget: Rc<RefCell<ExecutionBudget>>,
+    root_call: bool,
     /// Number of the running entry call. The host's data only changes between two of them.
     pub(crate) entry: u64,
     /// How many `iCustom` indicators deep this interpreter runs.
     pub(crate) custom_depth: u8,
+    /// Persistent custom-indicator instance metadata (used by `iCustom` children).
+    pub(crate) custom_initialized: bool,
+    pub(crate) custom_prev_calculated: i64,
+    pub(crate) custom_source_fingerprint: u64,
     pub(crate) globals: Vec<Rc<RefCell<Value>>>,
     pub(crate) statics: HashMap<LocalId, Rc<RefCell<Value>>>,
     frames: Vec<Frame>,
@@ -85,13 +112,16 @@ pub fn runtime_error(code: Code, span: Span, message: impl Into<String>) -> Diag
 
 impl<'a> Interpreter<'a> {
     pub fn new(lowered: LoweredProgram, host: &'a dyn Host, limits: crate::Limits) -> Self {
-        Self::with_host(lowered, HostRef::Borrowed(host), limits)
+        let budget = Rc::new(RefCell::new(ExecutionBudget::new(host.tick_ms(), 0)));
+        Self::with_host(lowered, HostRef::Borrowed(host), limits, budget, true)
     }
 
     /// Interpreter that owns its host, for embedding hosts that keep no separate borrow across
     /// calls (the host can be replaced with [`Self::set_host`] between calls).
     pub fn new_owned(lowered: LoweredProgram, host: Box<dyn Host>, limits: crate::Limits) -> Self {
-        Self::with_host(lowered, HostRef::Owned(host), limits)
+        let start = host.tick_ms();
+        let budget = Rc::new(RefCell::new(ExecutionBudget::new(start, 0)));
+        Self::with_host(lowered, HostRef::Owned(host), limits, budget, true)
     }
 
     /// Replaces an owned host (the bars/clock/cancellation of the next call).
@@ -230,7 +260,13 @@ impl<'a> Interpreter<'a> {
         std::mem::take(&mut self.outputs)
     }
 
-    fn with_host(lowered: LoweredProgram, host: HostRef<'a>, limits: crate::Limits) -> Self {
+    fn with_host(
+        lowered: LoweredProgram,
+        host: HostRef<'a>,
+        limits: crate::Limits,
+        budget: Rc<RefCell<ExecutionBudget>>,
+        root_call: bool,
+    ) -> Self {
         let count = lowered.program.table.globals.len();
         let indicator_metadata = lowered.indicator.clone();
         let mut globals = Vec::with_capacity(count);
@@ -238,9 +274,13 @@ impl<'a> Interpreter<'a> {
             lowered,
             host,
             limits,
-            steps: 0,
+            budget,
+            root_call,
             entry: 0,
             custom_depth: 0,
+            custom_initialized: false,
+            custom_prev_calculated: 0,
+            custom_source_fingerprint: 0,
             globals: Vec::new(),
             statics: HashMap::new(),
             frames: Vec::new(),
@@ -253,6 +293,7 @@ impl<'a> Interpreter<'a> {
             debug: None,
             profile: None,
         };
+        let mut default_bytes = 0usize;
         for index in 0..count {
             let (ty, dims) = default_interp
                 .lowered
@@ -268,10 +309,78 @@ impl<'a> Interpreter<'a> {
                 })
                 .unwrap_or((Type::Int, Vec::new()));
             let value = default_interp.default_for_decl(&ty, &dims);
+            mark_counted(&value);
+            default_bytes = default_bytes.saturating_add(value_bytes(&value));
             globals.push(Rc::new(RefCell::new(value)));
         }
         default_interp.globals = globals;
+        {
+            let mut state = default_interp.budget.borrow_mut();
+            state.memory_used = state.memory_used.saturating_add(default_bytes);
+        }
         default_interp
+    }
+
+    /// Creates a nested interpreter for `iCustom` that shares the parent call's instruction,
+    /// deadline and memory budget.
+    pub(crate) fn new_nested(
+        lowered: LoweredProgram,
+        host: &'a dyn Host,
+        limits: crate::Limits,
+        budget: Rc<RefCell<ExecutionBudget>>,
+    ) -> Self {
+        Self::with_host(lowered, HostRef::Borrowed(host), limits, budget, false)
+    }
+
+    pub(crate) fn into_custom_instance(mut self) -> CustomInstanceState {
+        self.frames.clear();
+        self.outputs.clear();
+        CustomInstanceState {
+            lowered: self.lowered,
+            globals: self.globals,
+            statics: self.statics,
+            indicator: Box::new(self.indicator),
+            chart: self.chart,
+            last_error: self.last_error,
+            rng: self.rng,
+            globals_initialized: self.globals_initialized,
+            initialized: self.custom_initialized,
+            prev_calculated: self.custom_prev_calculated,
+            entry: self.entry,
+            custom_depth: self.custom_depth,
+            source_fingerprint: self.custom_source_fingerprint,
+        }
+    }
+
+    pub(crate) fn from_custom_instance(
+        state: CustomInstanceState,
+        host: &'a dyn Host,
+        limits: crate::Limits,
+        budget: Rc<RefCell<ExecutionBudget>>,
+    ) -> Self {
+        Self {
+            lowered: state.lowered,
+            host: HostRef::Borrowed(host),
+            limits,
+            budget,
+            root_call: false,
+            entry: state.entry,
+            custom_depth: state.custom_depth,
+            custom_initialized: state.initialized,
+            custom_prev_calculated: state.prev_calculated,
+            custom_source_fingerprint: state.source_fingerprint,
+            globals: state.globals,
+            statics: state.statics,
+            frames: Vec::new(),
+            outputs: Vec::new(),
+            last_error: state.last_error,
+            rng: state.rng,
+            globals_initialized: state.globals_initialized,
+            indicator: *state.indicator,
+            chart: state.chart,
+            debug: None,
+            profile: None,
+        }
     }
 
     pub(crate) fn host_ref(&self) -> &dyn Host {
@@ -323,19 +432,12 @@ impl<'a> Interpreter<'a> {
     }
 
     pub fn steps(&self) -> u64 {
-        self.steps
-    }
-
-    /// Starts a call from the host. The instruction budget bounds one such call, not the life of
-    /// the script, and data derived from the host's bars is out of date again.
-    fn begin_entry(&mut self) {
-        self.steps = 0;
-        self.entry = self.entry.saturating_add(1);
+        self.budget.borrow().steps
     }
 
     /// Run a free function by name with already typed arguments. Globals are initialised first.
     pub fn run(&mut self, name: &str, args: Vec<Value>) -> Result<Value, Diagnostic> {
-        self.begin_entry();
+        self.begin_call(Span::dummy())?;
         self.ensure_globals()?;
         let candidates = self
             .lowered
@@ -375,7 +477,7 @@ impl<'a> Interpreter<'a> {
     }
 
     pub fn run_function(&mut self, id: FunctionId, args: Vec<Value>) -> Result<Value, Diagnostic> {
-        self.begin_entry();
+        self.begin_call(Span::dummy())?;
         self.ensure_globals()?;
         let call_args = args
             .into_iter()
@@ -388,8 +490,19 @@ impl<'a> Interpreter<'a> {
     }
 
     pub(crate) fn tick(&mut self, span: Span) -> Result<(), Diagnostic> {
-        self.steps = self.steps.saturating_add(1);
-        if self.steps > self.limits.max_instructions {
+        self.charge_work(1, span)
+    }
+
+    /// Charges native builtin work to the shared per-call budget and checks cancellation and
+    /// the wall-clock deadline at regular intervals.
+    pub(crate) fn charge_work(&mut self, units: u64, span: Span) -> Result<(), Diagnostic> {
+        let (before, after) = {
+            let mut state = self.budget.borrow_mut();
+            let before = state.steps;
+            state.steps = state.steps.saturating_add(units);
+            (before, state.steps)
+        };
+        if after > self.limits.max_instructions {
             return Err(runtime_error(
                 Code::RuntimeLimitExceeded,
                 span,
@@ -399,14 +512,55 @@ impl<'a> Interpreter<'a> {
                 ),
             ));
         }
-        if self.steps.is_multiple_of(1024) && self.host_ref().is_stopped() {
+        if after == 1 || before / 256 != after / 256 || units >= 256 {
+            self.check_interrupt(span)?;
+        }
+        Ok(())
+    }
+
+    fn check_interrupt(&mut self, span: Span) -> Result<(), Diagnostic> {
+        if self.host_ref().is_stopped() {
             return Err(runtime_error(
                 Code::RuntimeStopped,
                 span,
                 "script stopped by the host",
             ));
         }
+        let limit = self.limits.deadline_seconds;
+        if limit.is_finite() && limit > 0.0 {
+            let now = self.host_ref().tick_ms();
+            let start = self.budget.borrow().start_tick_ms;
+            let elapsed_ms = now.saturating_sub(start);
+            if elapsed_ms as f64 >= limit * 1000.0 {
+                return Err(runtime_error(
+                    Code::RuntimeLimitExceeded,
+                    span,
+                    format!("time limit of {limit} seconds exceeded"),
+                ));
+            }
+        }
         Ok(())
+    }
+
+    fn begin_call(&mut self, span: Span) -> Result<(), Diagnostic> {
+        self.entry = self.entry.saturating_add(1);
+        if self.root_call {
+            let now = self.host_ref().tick_ms();
+            let mut state = self.budget.borrow_mut();
+            state.steps = 0;
+            state.start_tick_ms = now;
+        }
+        if self.budget.borrow().memory_used > self.limits.max_memory_bytes {
+            return Err(runtime_error(
+                Code::RuntimeLimitExceeded,
+                span,
+                format!(
+                    "memory limit of {} bytes exceeded",
+                    self.limits.max_memory_bytes
+                ),
+            ));
+        }
+        self.check_interrupt(span)
     }
 
     fn ensure_globals(&mut self) -> Result<(), Diagnostic> {
@@ -417,6 +571,7 @@ impl<'a> Interpreter<'a> {
         self.frames.push(Frame {
             locals: HashMap::new(),
             refs: HashMap::new(),
+            owned_locals: Vec::new(),
             this_target: None,
             return_type: Type::Void,
             function: None,
@@ -427,47 +582,90 @@ impl<'a> Interpreter<'a> {
             let Some(global) = self.lowered.program.table.globals.get(index).cloned() else {
                 continue;
             };
-            let default = self.default_for_global(&global);
-            if let Some(slot) = self.globals.get(index) {
-                *slot.borrow_mut() = default;
+            if let Some(bytes) = self.static_decl_bytes(&global.dims_exprs) {
+                let fits = {
+                    let used = self.budget.borrow().memory_used;
+                    used.saturating_add(bytes) <= self.limits.max_memory_bytes
+                };
+                if !fits {
+                    result = Err(runtime_error(
+                        Code::RuntimeLimitExceeded,
+                        global.span,
+                        format!(
+                            "memory limit of {} bytes exceeded",
+                            self.limits.max_memory_bytes
+                        ),
+                    ));
+                    break;
+                }
             }
-            if let Some(init) = global.init {
-                let value = match self.eval_initializer(init, &global.type_, &global.dims_exprs) {
-                    Ok(value) => value,
+            let default = self.default_for_global(&global);
+            let slot = self.globals.get(index).cloned();
+            if let Some(slot) = &slot
+                && let Err(error) =
+                    self.write_lvalue(&LValue::Slot(slot.clone()), default, global.span)
+            {
+                result = Err(error);
+                break;
+            }
+            let value = if let Some(init) = global.init {
+                match self.eval_initializer(init, &global.type_, &global.dims_exprs) {
+                    Ok(value) => Some(value),
                     Err(error) => {
                         result = Err(error);
                         break;
                     }
-                };
-                if let Some(slot) = self.globals.get(index) {
-                    *slot.borrow_mut() = value;
                 }
             } else {
                 let base = strip_array_dims(global.type_.clone(), global.dims_exprs.len());
-                let value = match self.initial_decl_value(
+                match self.initial_decl_value(
                     &base,
                     &global.dims_exprs,
                     global.is_pointer,
                     global.span,
                 ) {
-                    Ok(value) => value,
+                    Ok(value) => Some(value),
                     Err(error) => {
                         result = Err(error);
                         break;
                     }
-                };
-                if let Some(slot) = self.globals.get(index) {
-                    *slot.borrow_mut() = value;
                 }
+            };
+            if let (Some(slot), Some(value)) = (&slot, value)
+                && let Err(error) =
+                    self.write_lvalue(&LValue::Slot(slot.clone()), value, global.span)
+            {
+                result = Err(error);
+                break;
             }
         }
-        self.frames.pop();
+        self.release_frame();
         result
     }
 
     fn default_for_global(&self, global: &crate::check::table::GlobalDef) -> Value {
         let base = strip_array_dims(global.type_.clone(), global.dims_exprs.len());
         self.default_for_decl(&base, &global.dims_exprs)
+    }
+
+    pub(crate) fn allocation_fits_new(&self, bytes: usize) -> bool {
+        let used = self.budget.borrow().memory_used;
+        used.saturating_add(bytes) <= self.limits.max_memory_bytes
+    }
+
+    fn static_decl_bytes(&self, dims_exprs: &[Option<ExprId>]) -> Option<usize> {
+        if dims_exprs.is_empty() {
+            return None;
+        }
+        let mut product = 1usize;
+        for dim in dims_exprs {
+            let size = dim.and_then(|id| self.const_int(id))?;
+            if size <= 0 {
+                return Some(0);
+            }
+            product = product.saturating_mul(usize::try_from(size).ok()?);
+        }
+        Some(product.saturating_mul(std::mem::size_of::<Value>()))
     }
 
     /// Default value for a declaration with the given resolved base type and dimension list.
@@ -495,7 +693,11 @@ impl<'a> Interpreter<'a> {
         let Some(size) = first else {
             return Value::array_with_default(Vec::new(), true, default_element);
         };
-        if *size <= 0 || *size > 10_000_000 {
+        if *size <= 0
+            || *size > 10_000_000
+            || (*size as usize).saturating_mul(std::mem::size_of::<Value>())
+                > self.limits.max_memory_bytes
+        {
             return Value::array_with_default(Vec::new(), dynamic, default_element);
         }
         let mut elements = Vec::new();
@@ -585,6 +787,17 @@ impl<'a> Interpreter<'a> {
                 Vec::new(),
                 dynamic,
                 default_element,
+            ));
+        }
+        let requested = (*size as usize).saturating_mul(std::mem::size_of::<Value>());
+        if !self.allocation_fits_new(requested) {
+            return Err(runtime_error(
+                Code::RuntimeLimitExceeded,
+                span,
+                format!(
+                    "memory limit of {} bytes exceeded",
+                    self.limits.max_memory_bytes
+                ),
             ));
         }
         let mut elements = Vec::new();
@@ -709,6 +922,7 @@ impl<'a> Interpreter<'a> {
             class_id,
             fields,
             alive: true,
+            counted: false,
         })));
         let constructors = self.lowered.program.table.lookup_constructors(class_id);
         if constructors.is_empty() {
@@ -729,7 +943,7 @@ impl<'a> Interpreter<'a> {
                 format!("class '{name}' has no default constructor"),
             ));
         };
-        let target = LValue::Slot(Rc::new(RefCell::new(object)));
+        let target = LValue::TempSlot(Rc::new(RefCell::new(object)));
         self.invoke_user(constructor, Vec::new(), Some(target.clone()), span)?;
         self.read_lvalue(&target, span)
     }
@@ -897,26 +1111,25 @@ impl<'a> Interpreter<'a> {
                 let raw = index_value.as_i64().ok_or_else(|| {
                     runtime_error(Code::RuntimeError, span, "array index must be an integer")
                 })?;
-                let container = self.read_lvalue(&target_lv, span)?;
-                let physical = match container {
+                let mut locate = |container: &Value| match container {
                     Value::Array(array) => {
-                        map_array_index(array.as_series, array.elements.len(), raw)
+                        map_array_index(array.as_series, array.elements.len(), raw).ok_or_else(
+                            || {
+                                runtime_error(
+                                    Code::RuntimeArrayOutOfBounds,
+                                    span,
+                                    "array index out of range",
+                                )
+                            },
+                        )
                     }
-                    _ => {
-                        return Err(runtime_error(
-                            Code::RuntimeError,
-                            span,
-                            "indexing a non-array",
-                        ));
-                    }
-                };
-                let physical = physical.ok_or_else(|| {
-                    runtime_error(
-                        Code::RuntimeArrayOutOfBounds,
+                    _ => Err(runtime_error(
+                        Code::RuntimeError,
                         span,
-                        "array index out of range",
-                    )
-                })?;
+                        "indexing a non-array",
+                    )),
+                };
+                let physical = Self::with_lvalue_ref(&target_lv, span, &mut locate)?;
                 Ok(LValue::Index(Box::new(target_lv), physical))
             }
             _ => Err(runtime_error(
@@ -977,9 +1190,16 @@ impl<'a> Interpreter<'a> {
         }
     }
 
-    pub(crate) fn read_lvalue(&self, lvalue: &LValue, span: Span) -> Result<Value, Diagnostic> {
+    fn with_lvalue_ref<R>(
+        lvalue: &LValue,
+        span: Span,
+        f: &mut dyn FnMut(&Value) -> Result<R, Diagnostic>,
+    ) -> Result<R, Diagnostic> {
         match lvalue {
-            LValue::Slot(slot) => Ok(slot.borrow().clone()),
+            LValue::Slot(slot) | LValue::TempSlot(slot) => {
+                let value = slot.borrow();
+                f(&value)
+            }
             LValue::ObjectField(object, index) => {
                 let instance = object.borrow();
                 if !instance.alive {
@@ -989,57 +1209,73 @@ impl<'a> Interpreter<'a> {
                         "object has been deleted",
                     ));
                 }
-                instance
-                    .fields
-                    .get(*index)
-                    .cloned()
-                    .ok_or_else(|| runtime_error(Code::RuntimeError, span, "invalid object field"))
+                let field = instance.fields.get(*index).ok_or_else(|| {
+                    runtime_error(Code::RuntimeError, span, "invalid object field")
+                })?;
+                f(field)
             }
-            LValue::StructField(inner, index) => match self.read_lvalue(inner, span)? {
-                Value::Struct(_, fields) => fields
-                    .get(*index)
-                    .cloned()
-                    .ok_or_else(|| runtime_error(Code::RuntimeError, span, "invalid struct field")),
-                Value::Object(object) => {
-                    let instance = object.borrow();
-                    if !instance.alive {
-                        return Err(runtime_error(
-                            Code::RuntimeInvalidPointer,
-                            span,
-                            "object has been deleted",
-                        ));
+            LValue::StructField(inner, index) => {
+                let index = *index;
+                let mut descend = |parent: &Value| match parent {
+                    Value::Struct(_, fields) => {
+                        let field = fields.get(index).ok_or_else(|| {
+                            runtime_error(Code::RuntimeError, span, "invalid struct field")
+                        })?;
+                        f(field)
                     }
-                    instance.fields.get(*index).cloned().ok_or_else(|| {
-                        runtime_error(Code::RuntimeError, span, "invalid object field")
-                    })
-                }
-                Value::Null => Err(runtime_error(Code::RuntimeNullObject, span, "NULL pointer")),
-                _ => Err(runtime_error(Code::RuntimeError, span, "not a struct")),
-            },
-            LValue::Index(inner, index) => match self.read_lvalue(inner, span)? {
-                Value::Array(array) => array.elements.get(*index).cloned().ok_or_else(|| {
-                    runtime_error(
-                        Code::RuntimeArrayOutOfBounds,
-                        span,
-                        "array index out of range",
-                    )
-                }),
-                Value::Null => Err(runtime_error(Code::RuntimeNullObject, span, "NULL pointer")),
-                _ => Err(runtime_error(Code::RuntimeError, span, "not an array")),
-            },
+                    Value::Object(object) => {
+                        let instance = object.borrow();
+                        if !instance.alive {
+                            return Err(runtime_error(
+                                Code::RuntimeInvalidPointer,
+                                span,
+                                "object has been deleted",
+                            ));
+                        }
+                        let field = instance.fields.get(index).ok_or_else(|| {
+                            runtime_error(Code::RuntimeError, span, "invalid object field")
+                        })?;
+                        f(field)
+                    }
+                    Value::Null => {
+                        Err(runtime_error(Code::RuntimeNullObject, span, "NULL pointer"))
+                    }
+                    _ => Err(runtime_error(Code::RuntimeError, span, "not a struct")),
+                };
+                Self::with_lvalue_ref(inner, span, &mut descend)
+            }
+            LValue::Index(inner, index) => {
+                let index = *index;
+                let mut descend = |parent: &Value| match parent {
+                    Value::Array(array) => {
+                        let element = array.elements.get(index).ok_or_else(|| {
+                            runtime_error(
+                                Code::RuntimeArrayOutOfBounds,
+                                span,
+                                "array index out of range",
+                            )
+                        })?;
+                        f(element)
+                    }
+                    Value::Null => {
+                        Err(runtime_error(Code::RuntimeNullObject, span, "NULL pointer"))
+                    }
+                    _ => Err(runtime_error(Code::RuntimeError, span, "not an array")),
+                };
+                Self::with_lvalue_ref(inner, span, &mut descend)
+            }
         }
     }
 
-    pub(crate) fn write_lvalue(
-        &mut self,
+    fn with_lvalue_mut<R>(
         lvalue: &LValue,
-        value: Value,
         span: Span,
-    ) -> Result<(), Diagnostic> {
+        f: &mut dyn FnMut(&mut Value) -> Result<R, Diagnostic>,
+    ) -> Result<R, Diagnostic> {
         match lvalue {
-            LValue::Slot(slot) => {
-                *slot.borrow_mut() = value;
-                Ok(())
+            LValue::Slot(slot) | LValue::TempSlot(slot) => {
+                let mut value = slot.borrow_mut();
+                f(&mut value)
             }
             LValue::ObjectField(object, index) => {
                 let mut instance = object.borrow_mut();
@@ -1050,30 +1286,19 @@ impl<'a> Interpreter<'a> {
                         "object has been deleted",
                     ));
                 }
-                if let Some(field) = instance.fields.get_mut(*index) {
-                    *field = value;
-                    Ok(())
-                } else {
-                    Err(runtime_error(
-                        Code::RuntimeError,
-                        span,
-                        "invalid object field",
-                    ))
-                }
+                let field = instance.fields.get_mut(*index).ok_or_else(|| {
+                    runtime_error(Code::RuntimeError, span, "invalid object field")
+                })?;
+                f(field)
             }
             LValue::StructField(inner, index) => {
-                let mut parent = self.read_lvalue(inner, span)?;
-                match &mut parent {
+                let index = *index;
+                let mut descend = |parent: &mut Value| match parent {
                     Value::Struct(_, fields) => {
-                        if let Some(field) = fields.get_mut(*index) {
-                            *field = value;
-                        } else {
-                            return Err(runtime_error(
-                                Code::RuntimeError,
-                                span,
-                                "invalid struct field",
-                            ));
-                        }
+                        let field = fields.get_mut(index).ok_or_else(|| {
+                            runtime_error(Code::RuntimeError, span, "invalid struct field")
+                        })?;
+                        f(field)
                     }
                     Value::Object(object) => {
                         let mut instance = object.borrow_mut();
@@ -1084,46 +1309,175 @@ impl<'a> Interpreter<'a> {
                                 "object has been deleted",
                             ));
                         }
-                        if let Some(field) = instance.fields.get_mut(*index) {
-                            *field = value;
-                        } else {
-                            return Err(runtime_error(
-                                Code::RuntimeError,
-                                span,
-                                "invalid object field",
-                            ));
-                        }
-                        return Ok(());
+                        let field = instance.fields.get_mut(index).ok_or_else(|| {
+                            runtime_error(Code::RuntimeError, span, "invalid object field")
+                        })?;
+                        f(field)
                     }
                     Value::Null => {
-                        return Err(runtime_error(Code::RuntimeNullObject, span, "NULL pointer"));
+                        Err(runtime_error(Code::RuntimeNullObject, span, "NULL pointer"))
                     }
-                    _ => return Err(runtime_error(Code::RuntimeError, span, "not a struct")),
-                }
-                self.write_lvalue(inner, parent, span)
+                    _ => Err(runtime_error(Code::RuntimeError, span, "not a struct")),
+                };
+                Self::with_lvalue_mut(inner, span, &mut descend)
             }
             LValue::Index(inner, index) => {
-                let mut parent = self.read_lvalue(inner, span)?;
-                match &mut parent {
+                let index = *index;
+                let mut descend = |parent: &mut Value| match parent {
                     Value::Array(array) => {
-                        if let Some(element) = array.elements.get_mut(*index) {
-                            *element = value;
-                        } else {
-                            return Err(runtime_error(
+                        let element = array.elements.get_mut(index).ok_or_else(|| {
+                            runtime_error(
                                 Code::RuntimeArrayOutOfBounds,
                                 span,
                                 "array index out of range",
-                            ));
-                        }
+                            )
+                        })?;
+                        f(element)
                     }
                     Value::Null => {
-                        return Err(runtime_error(Code::RuntimeNullObject, span, "NULL pointer"));
+                        Err(runtime_error(Code::RuntimeNullObject, span, "NULL pointer"))
                     }
-                    _ => return Err(runtime_error(Code::RuntimeError, span, "not an array")),
-                }
-                self.write_lvalue(inner, parent, span)
+                    _ => Err(runtime_error(Code::RuntimeError, span, "not an array")),
+                };
+                Self::with_lvalue_mut(inner, span, &mut descend)
             }
         }
+    }
+
+    pub(crate) fn read_lvalue(&self, lvalue: &LValue, span: Span) -> Result<Value, Diagnostic> {
+        let mut copy = |value: &Value| Ok(value.clone());
+        Self::with_lvalue_ref(lvalue, span, &mut copy)
+    }
+
+    fn lvalue_is_counted(lvalue: &LValue) -> bool {
+        match lvalue {
+            LValue::Slot(_) => true,
+            LValue::TempSlot(_) => false,
+            LValue::ObjectField(object, _) => object.borrow().counted,
+            LValue::StructField(inner, _) | LValue::Index(inner, _) => {
+                Self::lvalue_is_counted(inner)
+            }
+        }
+    }
+
+    pub(crate) fn write_lvalue(
+        &mut self,
+        lvalue: &LValue,
+        value: Value,
+        span: Span,
+    ) -> Result<(), Diagnostic> {
+        let tracked = Self::lvalue_is_counted(lvalue);
+        mark_counted(&value);
+        let budget = self.budget.clone();
+        let limit = self.limits.max_memory_bytes;
+        let mut pending = Some(value);
+        let mut replace = |slot: &mut Value| {
+            let Some(new_value) = pending.take() else {
+                return Err(runtime_error(
+                    Code::RuntimeError,
+                    span,
+                    "expression assignment target was written twice",
+                ));
+            };
+            let old_bytes = value_bytes(slot);
+            let new_bytes = value_bytes(&new_value);
+            if tracked {
+                let mut state = budget.borrow_mut();
+                let next = state
+                    .memory_used
+                    .saturating_sub(old_bytes)
+                    .saturating_add(new_bytes);
+                if next > limit {
+                    return Err(runtime_error(
+                        Code::RuntimeLimitExceeded,
+                        span,
+                        format!("memory limit of {limit} bytes exceeded"),
+                    ));
+                }
+                state.memory_used = next;
+            }
+            *slot = new_value;
+            Ok(())
+        };
+        Self::with_lvalue_mut(lvalue, span, &mut replace)
+    }
+
+    pub(crate) fn memory_fits_replacement(&self, old_bytes: usize, new_bytes: usize) -> bool {
+        let state = self.budget.borrow();
+        state
+            .memory_used
+            .saturating_sub(old_bytes)
+            .saturating_add(new_bytes)
+            <= self.limits.max_memory_bytes
+    }
+
+    pub(crate) fn reserve_memory(&mut self, bytes: usize, span: Span) -> Result<(), Diagnostic> {
+        let mut state = self.budget.borrow_mut();
+        let next = state.memory_used.saturating_add(bytes);
+        if next > self.limits.max_memory_bytes {
+            return Err(runtime_error(
+                Code::RuntimeLimitExceeded,
+                span,
+                format!(
+                    "memory limit of {} bytes exceeded",
+                    self.limits.max_memory_bytes
+                ),
+            ));
+        }
+        state.memory_used = next;
+        Ok(())
+    }
+
+    fn set_frame_local(
+        &mut self,
+        local_id: LocalId,
+        value: Value,
+        span: Span,
+    ) -> Result<(), Diagnostic> {
+        mark_counted(&value);
+        let existing = self
+            .frames
+            .last()
+            .and_then(|frame| frame.locals.get(&local_id).cloned());
+        if let Some(slot) = existing {
+            return self.write_lvalue(&LValue::Slot(slot), value, span);
+        }
+        self.reserve_memory(value_bytes(&value), span)?;
+        let slot = Rc::new(RefCell::new(value));
+        if let Some(frame) = self.frames.last_mut() {
+            frame.locals.insert(local_id, slot.clone());
+            frame.owned_locals.push(slot);
+        }
+        Ok(())
+    }
+
+    fn insert_static_local(
+        &mut self,
+        local_id: LocalId,
+        value: Value,
+        span: Span,
+    ) -> Result<(), Diagnostic> {
+        mark_counted(&value);
+        self.reserve_memory(value_bytes(&value), span)?;
+        let slot = Rc::new(RefCell::new(value));
+        self.statics.insert(local_id, slot.clone());
+        if let Some(frame) = self.frames.last_mut() {
+            frame.locals.insert(local_id, slot);
+        }
+        Ok(())
+    }
+
+    fn release_frame(&mut self) {
+        let Some(frame) = self.frames.pop() else {
+            return;
+        };
+        let bytes = frame
+            .owned_locals
+            .iter()
+            .map(|slot| value_bytes(&slot.borrow()))
+            .fold(0usize, usize::saturating_add);
+        let mut state = self.budget.borrow_mut();
+        state.memory_used = state.memory_used.saturating_sub(bytes);
     }
 
     // ------------------------------------------------------------------ expressions
@@ -1378,7 +1732,7 @@ impl<'a> Interpreter<'a> {
                             (left, right)
                         }
                     };
-                    let receiver_lv = LValue::Slot(Rc::new(RefCell::new(receiver)));
+                    let receiver_lv = LValue::TempSlot(Rc::new(RefCell::new(receiver)));
                     let args = vec![CallArg {
                         value: argument,
                         lvalue: None,
@@ -1622,6 +1976,24 @@ impl<'a> Interpreter<'a> {
                     .iter()
                     .map(|expr| expr.and_then(|id| self.const_int(id)))
                     .collect();
+                if !sizes.is_empty() && sizes.first().is_some_and(Option::is_some) {
+                    let mut requested = 1usize;
+                    for size in sizes.iter().flatten() {
+                        requested =
+                            requested.saturating_mul(usize::try_from(*size).unwrap_or(usize::MAX));
+                    }
+                    let requested = requested.saturating_mul(std::mem::size_of::<Value>());
+                    if !self.allocation_fits_new(requested) {
+                        return Err(runtime_error(
+                            Code::RuntimeLimitExceeded,
+                            span,
+                            format!(
+                                "memory limit of {} bytes exceeded",
+                                self.limits.max_memory_bytes
+                            ),
+                        ));
+                    }
+                }
                 let mut elements =
                     if !sizes.is_empty() && sizes.first().is_some_and(Option::is_some) {
                         match self.make_array(&sizes, &base) {
@@ -1954,12 +2326,28 @@ impl<'a> Interpreter<'a> {
             .unwrap_or(Type::Error);
         if !dims.is_empty() {
             let mut sizes = Vec::with_capacity(dims.len());
+            let mut requested = 1usize;
             for dim in dims {
                 let value = self.eval_expr(*dim)?;
                 let size = value
                     .as_i64()
                     .ok_or_else(|| invalid_new(span, "array size must be an integer"))?;
+                if size > 0 {
+                    requested =
+                        requested.saturating_mul(usize::try_from(size).unwrap_or(usize::MAX));
+                }
                 sizes.push(Some(size));
+            }
+            let requested = requested.saturating_mul(std::mem::size_of::<Value>());
+            if !self.allocation_fits_new(requested) {
+                return Err(runtime_error(
+                    Code::RuntimeLimitExceeded,
+                    span,
+                    format!(
+                        "memory limit of {} bytes exceeded",
+                        self.limits.max_memory_bytes
+                    ),
+                ));
             }
             return Ok(self.make_array(&sizes, &base));
         }
@@ -1979,6 +2367,7 @@ impl<'a> Interpreter<'a> {
                 class_id,
                 fields,
                 alive: true,
+                counted: false,
             })))
         } else {
             Value::Struct(class_id, fields)
@@ -1986,7 +2375,7 @@ impl<'a> Interpreter<'a> {
         let constructor = self.lowered.program.info.resolutions.get(&span).copied();
         if let Some(fid) = constructor {
             let call_args = self.eval_user_args(fid, args, span)?;
-            let temp = LValue::Slot(Rc::new(RefCell::new(initial)));
+            let temp = LValue::TempSlot(Rc::new(RefCell::new(initial)));
             let _ = self.invoke_user(fid, call_args, Some(temp.clone()), span)?;
             let value = self.read_lvalue(&temp, span)?;
             let _ = expr_id;
@@ -2032,7 +2421,7 @@ impl<'a> Interpreter<'a> {
                     Ok(lvalue) => lvalue,
                     Err(_) => {
                         let value = self.eval_expr(target)?;
-                        LValue::Slot(Rc::new(RefCell::new(value)))
+                        LValue::TempSlot(Rc::new(RefCell::new(value)))
                     }
                 };
                 let receiver_value = self.read_lvalue(&receiver, span)?;
@@ -2340,6 +2729,7 @@ impl<'a> Interpreter<'a> {
         self.frames.push(Frame {
             locals: HashMap::new(),
             refs: HashMap::new(),
+            owned_locals: Vec::new(),
             this_target,
             return_type: func.ret.clone(),
             function: Some(func.id),
@@ -2397,7 +2787,7 @@ impl<'a> Interpreter<'a> {
         };
         self.profile_exit(profiled);
         self.debug_leave_function();
-        self.frames.pop();
+        self.release_frame();
         outcome
     }
 
@@ -2576,25 +2966,14 @@ impl<'a> Interpreter<'a> {
                     {
                         frame.refs.insert(local_id, lvalue.clone());
                     }
-                    // Keep the slot bound too so static type defaults exist if needed.
-                    let slot = Rc::new(RefCell::new(arg.value.clone()));
-                    if let Some(frame) = self.frames.last_mut() {
-                        frame.locals.insert(local_id, slot);
-                    }
                 } else {
                     let value = coerce(arg.value.clone(), &param.type_)
                         .map_err(|message| runtime_error(Code::RuntimeError, span, message))?;
-                    let slot = Rc::new(RefCell::new(value));
-                    if let Some(frame) = self.frames.last_mut() {
-                        frame.locals.insert(local_id, slot);
-                    }
+                    self.set_frame_local(local_id, value, span)?;
                 }
             } else if let Some(default) = param.default_expr {
                 let value = self.eval_initializer(default, &param.type_, &[])?;
-                let slot = Rc::new(RefCell::new(value));
-                if let Some(frame) = self.frames.last_mut() {
-                    frame.locals.insert(local_id, slot);
-                }
+                self.set_frame_local(local_id, value, span)?;
             } else {
                 return Err(runtime_error(
                     Code::RuntimeInvalidArguments,
@@ -2782,6 +3161,15 @@ impl<'a> Interpreter<'a> {
                     Value::Object(object) => {
                         let mut instance = object.borrow_mut();
                         if instance.alive {
+                            let field_bytes = instance
+                                .fields
+                                .iter()
+                                .map(value_bytes)
+                                .fold(0usize, usize::saturating_add);
+                            if instance.counted {
+                                let mut state = self.budget.borrow_mut();
+                                state.memory_used = state.memory_used.saturating_sub(field_bytes);
+                            }
                             instance.alive = false;
                             instance.fields.clear();
                         }
@@ -2855,12 +3243,10 @@ impl<'a> Interpreter<'a> {
             } else {
                 self.initial_decl_value(&base, &dims_exprs, decl.is_pointer, decl.span)?
             };
-            let slot = Rc::new(RefCell::new(value));
             if is_static {
-                self.statics.insert(local_id, slot.clone());
-            }
-            if let Some(frame) = self.frames.last_mut() {
-                frame.locals.insert(local_id, slot);
+                self.insert_static_local(local_id, value, decl.span)?;
+            } else {
+                self.set_frame_local(local_id, value, decl.span)?;
             }
         }
         let _ = span;
@@ -2877,7 +3263,16 @@ impl<'a> Interpreter<'a> {
     }
 
     fn array_from_values(values: Vec<Value>, default: Value) -> Value {
-        Value::array_with_default(values, true, default)
+        // OnCalculate price arrays are terminal timeseries; their indexing direction is still
+        // whatever the script sets with ArraySetAsSeries.
+        Value::Array(super::value::ArrayValue {
+            elements: values,
+            is_series: true,
+            as_series: false,
+            dynamic: true,
+            is_buffer: false,
+            default_element: Box::new(default),
+        })
     }
 
     fn prepare_indicator_buffers(
@@ -2907,6 +3302,7 @@ impl<'a> Interpreter<'a> {
                 .collect();
             let array = Value::Array(super::value::ArrayValue {
                 elements,
+                is_series: false,
                 as_series,
                 dynamic: true,
                 is_buffer: true,
@@ -2968,9 +3364,17 @@ impl<'a> Interpreter<'a> {
                 let Ok(coerced) = coerce(value, &global.type_) else {
                     return false;
                 };
-                if let Some(slot) = self.globals.get(index) {
-                    *slot.borrow_mut() = coerced;
-                    return true;
+                if let Some(slot) = self.globals.get(index).cloned() {
+                    let span = self
+                        .lowered
+                        .program
+                        .table
+                        .globals
+                        .get(index)
+                        .map_or(Span::dummy(), |global| global.span);
+                    return self
+                        .write_lvalue(&LValue::Slot(slot), coerced, span)
+                        .is_ok();
                 }
                 return false;
             }
@@ -2980,7 +3384,7 @@ impl<'a> Interpreter<'a> {
 
     /// Runs `OnInit`, returning its integer result (`0` = INIT_SUCCEEDED when absent).
     pub fn run_on_init(&mut self) -> Result<i64, Diagnostic> {
-        self.begin_entry();
+        self.begin_call(Span::dummy())?;
         self.ensure_globals()?;
         let Some(function) = self.lowered.indicator.on_init else {
             return Ok(0);
@@ -2991,7 +3395,7 @@ impl<'a> Interpreter<'a> {
 
     /// Runs `OnTimer` if the program defines it.
     pub fn run_on_timer(&mut self) -> Result<(), Diagnostic> {
-        self.begin_entry();
+        self.begin_call(Span::dummy())?;
         self.ensure_globals()?;
         let Some(function) = self.lowered.indicator.on_timer else {
             return Ok(());
@@ -3008,7 +3412,7 @@ impl<'a> Interpreter<'a> {
         dparam: f64,
         sparam: &str,
     ) -> Result<(), Diagnostic> {
-        self.begin_entry();
+        self.begin_call(Span::dummy())?;
         self.ensure_globals()?;
         let Some(function) = self.lowered.indicator.on_chart_event else {
             return Ok(());
@@ -3056,7 +3460,7 @@ impl<'a> Interpreter<'a> {
 
     /// Runs `OnDeinit(reason)` after setting `_UninitReason`.
     pub fn run_on_deinit(&mut self, reason: i64) -> Result<(), Diagnostic> {
-        self.begin_entry();
+        self.begin_call(Span::dummy())?;
         self.indicator.uninit_reason = reason;
         let Some(function) = self.lowered.indicator.on_deinit else {
             return Ok(());
@@ -3077,7 +3481,7 @@ impl<'a> Interpreter<'a> {
         &mut self,
         prev_calculated: i64,
     ) -> Result<IndicatorResult, Diagnostic> {
-        self.begin_entry();
+        self.begin_call(Span::dummy())?;
         self.ensure_globals()?;
         let Some(function) = self.lowered.indicator.on_calculate else {
             return Err(runtime_error(
