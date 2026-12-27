@@ -819,6 +819,14 @@ pub fn builtin_struct_field_index(
 /// Approximate heap bytes owned by a value: array elements, struct fields and string contents.
 /// Fixed-size inline slot bytes are accounted by their owning container. A pointer owns nothing:
 /// the object is charged once, to itself (see [`ObjectCharge`]).
+/// A negative indefinite NaN (the value produced by `MathSqrt(-1)` on MT5). The payload
+/// distinguishes it from a regular negative NaN such as `StringToDouble("-nan")` for printf.
+pub const INDEFINITE_NAN: f64 = f64::from_bits(0xFFF8_0000_0000_0001);
+
+pub fn is_indefinite_nan(value: f64) -> bool {
+    value.is_nan() && (value.to_bits() & 0x7FFF_FFFF_FFFF_FFFF) == 0x7FF8_0000_0000_0001
+}
+
 pub fn value_bytes(value: &Value) -> usize {
     value_bytes_inner(value, 0)
 }

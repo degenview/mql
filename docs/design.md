@@ -661,7 +661,10 @@ on the Windows VM and wrote their results to `oracle/measurements/` (`probe*.txt
   optional time, UTC calendar fields and out-of-range month/day normalization) now match.
 - `PrintFormat`/`StringFormat` follow C-style printf for the measured specifiers/flags
   (`%d %i %u %x %X %o %f %e %E %g %G %s %c`, `- 0 + space #`, width/precision, `%g`'s
-  significant-digit rules and `%.Ns` truncation).
+  significant-digit rules and `%.Ns` truncation). Later probes added `%p`, integer length
+  modifiers (`l/ll/I/I32/I64/h`), NaN/Inf casing/signs/padding including `-nan(ind)` for
+  `MathSqrt(-1)`, `%#g`, unknown-specifier fallback and `(non-string passed)` for non-string
+  `%s`.
 
 Remaining approximations are recorded in `docs/known-differences.md`: MT5's 16th-decimal CRT
 rounding artifacts on some values, `NormalizeDouble` digits above the common 0-8 range,
@@ -925,4 +928,4 @@ own `prev_calculated`. Regression tests cover stale-handle refresh, handle chain
 custom state, history-rewrite cursor reset including closed-bar corrections and rolling
 windows, handler signatures, per-call budgets, deadlines, cumulative memory limits,
 queued-output accounting, future-shifted `CopyBuffer` reads and their exact range accounting,
-and linear array loops.
+formatting corners, and linear array loops.

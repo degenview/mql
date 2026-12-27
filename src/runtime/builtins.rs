@@ -273,7 +273,7 @@ pub(crate) fn invoke(
         MathSqrt => {
             let value = number(args, 0, span)?;
             Ok(Value::Float(if value < 0.0 {
-                -f64::NAN
+                INDEFINITE_NAN
             } else {
                 value.sqrt()
             }))
@@ -2652,44 +2652,52 @@ fn pad_formatted(prefix: &str, body: &str, width: usize, left: bool, zero: bool)
     }
 }
 
-fn special_float_text(negative: bool, nan: bool, uppercase: bool) -> String {
-    let word = if nan {
-        if uppercase { "NAN" } else { "nan" }
+fn special_float_word(nan: bool, uppercase: bool, indefinite: bool) -> &'static str {
+    if nan {
+        if indefinite {
+            if uppercase { "NAN(IND)" } else { "nan(ind)" }
+        } else if uppercase {
+            "NAN"
+        } else {
+            "nan"
+        }
     } else if uppercase {
         "INF"
     } else {
         "inf"
-    };
-    if negative {
-        format!("-{word}")
-    } else {
-        word.to_owned()
     }
 }
 
-fn format_general_float(value: f64, precision: usize, uppercase: bool) -> String {
-    if value.is_nan() || value.is_infinite() {
-        return special_float_text(value.is_sign_negative(), value.is_nan(), uppercase);
-    }
-    let negative = value.is_sign_negative();
-    let magnitude = value.abs();
+fn format_general_float(value: f64, precision: usize, uppercase: bool, alternate: bool) -> String {
     let precision = if precision == 0 { 1 } else { precision };
-    if magnitude == 0.0 {
-        return if negative { "-0" } else { "0" }.to_owned();
+    if value == 0.0 {
+        return if alternate {
+            format!("0.{}", "0".repeat(precision.saturating_sub(1)))
+        } else {
+            "0".to_owned()
+        };
     }
-    let scientific = format!("{:.*e}", precision.saturating_sub(1), magnitude);
+    let scientific = format!("{:.*e}", precision.saturating_sub(1), value);
     let Some((mantissa, exponent_text)) = scientific.split_once('e') else {
         return scientific;
     };
     let digits: String = mantissa.chars().filter(|ch| *ch != '.').collect();
     let exponent = exponent_text.parse::<i32>().unwrap_or(0);
-    let body = if exponent < -4 || exponent >= precision as i32 {
-        let trimmed = digits.trim_end_matches('0');
+    if exponent < -4 || exponent >= precision as i32 {
+        let trimmed = if alternate {
+            digits.as_str()
+        } else {
+            digits.trim_end_matches('0')
+        };
         let mut chars = trimmed.chars();
         let first = chars.next().unwrap_or('0');
         let rest: String = chars.collect();
         let mantissa_out = if rest.is_empty() {
-            first.to_string()
+            if alternate {
+                format!("{first}.")
+            } else {
+                first.to_string()
+            }
         } else {
             format!("{first}.{rest}")
         };
@@ -2717,17 +2725,26 @@ fn format_general_float(value: f64, precision: usize, uppercase: bool) -> String
             format!("{left}.{right}")
         };
         if let Some((whole, fraction)) = raw.split_once('.') {
-            let fraction = fraction.trim_end_matches('0');
+            let fraction = if alternate {
+                fraction
+            } else {
+                fraction.trim_end_matches('0')
+            };
             if fraction.is_empty() {
-                whole.to_owned()
+                if alternate {
+                    format!("{whole}.")
+                } else {
+                    whole.to_owned()
+                }
             } else {
                 format!("{whole}.{fraction}")
             }
+        } else if alternate {
+            format!("{raw}.")
         } else {
             raw
         }
-    };
-    if negative { format!("-{body}") } else { body }
+    }
 }
 
 fn format_exponent_pair(exponent: i32) -> String {
@@ -2761,6 +2778,58 @@ fn push_format_text(
     Ok(())
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FormatLength {
+    None,
+    Short,
+    Long,
+    LongLong,
+    I32,
+    I64,
+}
+
+impl FormatLength {
+    fn bits(self) -> u32 {
+        match self {
+            Self::Short => 16,
+            Self::LongLong | Self::I64 => 64,
+            Self::None | Self::Long | Self::I32 => 32,
+        }
+    }
+}
+
+fn pointer_bits(value: Option<&Value>) -> u64 {
+    match value {
+        Some(Value::Int(number)) => *number as u64,
+        Some(Value::Uint(number)) => *number,
+        Some(Value::Float(number)) => number.to_bits(),
+        Some(Value::Bool(flag)) => u64::from(*flag),
+        Some(Value::Color(color)) => u64::from(*color),
+        Some(Value::Datetime(time)) => *time as u64,
+        Some(Value::Function(id)) => u64::from(*id),
+        Some(Value::String(text)) => {
+            // MT5 prints the address of a string's storage; keep a deterministic surrogate.
+            let mut hash = 0xCBF2_9CE4_8422_2325u64;
+            for byte in text.as_bytes() {
+                hash ^= u64::from(*byte);
+                hash = hash.wrapping_mul(0x0000_0100_0000_01B3);
+            }
+            hash
+        }
+        _ => 0,
+    }
+}
+
+fn format_integer(bits: u32, raw: i128, signed: bool) -> (i64, u64) {
+    let signed = if signed {
+        fit_signed(raw, bits)
+    } else {
+        fit_unsigned(raw, bits) as i64
+    };
+    let unsigned = fit_unsigned(raw, bits);
+    (signed, unsigned)
+}
+
 pub(crate) fn format_mql(
     format: &str,
     args: &[Value],
@@ -2780,7 +2849,9 @@ pub(crate) fn format_mql(
             out.push(ch);
             continue;
         }
+        let body_start = index;
         let Some(spec_start) = chars.get(index).copied() else {
+            push_format_text(&mut out, "%", max_bytes, span)?;
             break;
         };
         if spec_start == '%' {
@@ -2840,9 +2911,64 @@ pub(crate) fn format_mql(
             }
             precision = Some(digits.parse::<usize>().unwrap_or(0));
         }
+        // Length modifiers measured on MT5: l is 32-bit, ll and I/I64 are 64-bit,
+        // I32 is 32-bit, h is 16-bit; hh and L are unsupported.
+        let modifier_start = index;
+        let mut length = FormatLength::None;
+        match chars.get(index).copied() {
+            Some('l') => {
+                index += 1;
+                if chars.get(index) == Some(&'l') {
+                    index += 1;
+                    length = FormatLength::LongLong;
+                } else {
+                    length = FormatLength::Long;
+                }
+            }
+            Some('I') => {
+                index += 1;
+                if chars.get(index) == Some(&'6') && chars.get(index + 1) == Some(&'4') {
+                    index += 2;
+                    length = FormatLength::I64;
+                } else if chars.get(index) == Some(&'3') && chars.get(index + 1) == Some(&'2') {
+                    index += 2;
+                    length = FormatLength::I32;
+                } else {
+                    length = FormatLength::I64;
+                }
+            }
+            Some('h') => {
+                index += 1;
+                if chars.get(index) == Some(&'h') {
+                    index = modifier_start;
+                } else {
+                    length = FormatLength::Short;
+                }
+            }
+            _ => {}
+        }
         let Some(kind) = chars.get(index).copied() else {
-            break;
+            push_format_text(&mut out, " ", max_bytes, span)?;
+            index = body_start;
+            continue;
         };
+        let valid = match kind {
+            'd' | 'i' | 'u' | 'o' | 'x' | 'X' => true,
+            'f' | 'e' | 'E' | 'g' | 'G' => {
+                matches!(
+                    length,
+                    FormatLength::None | FormatLength::Long | FormatLength::LongLong
+                )
+            }
+            's' | 'c' => !matches!(length, FormatLength::Short),
+            'p' => length == FormatLength::None,
+            _ => false,
+        };
+        if !valid {
+            push_format_text(&mut out, " ", max_bytes, span)?;
+            index = body_start;
+            continue;
+        }
         index += 1;
         let value = args.get(arg_index);
         let width_value = width.parse::<usize>().unwrap_or(0);
@@ -2855,17 +2981,21 @@ pub(crate) fn format_mql(
         {
             return Err(format_limit_error(span, max_bytes));
         }
-        let mut used_arg = true;
         let rendered = match kind {
             'd' | 'i' => {
-                let number = value.and_then(Value::as_i64).unwrap_or(0);
+                let raw = value.and_then(Value::as_i128).unwrap_or(0);
+                let (number, _) = format_integer(length.bits(), raw, true);
                 let negative = number < 0;
                 let magnitude = number.unsigned_abs().to_string();
-                let digits = match precision {
-                    Some(p) if magnitude.len() < p => {
-                        format!("{}{magnitude}", "0".repeat(p - magnitude.len()))
+                let digits = if precision == Some(0) && number == 0 {
+                    String::new()
+                } else {
+                    match precision {
+                        Some(p) if magnitude.len() < p => {
+                            format!("{}{magnitude}", "0".repeat(p - magnitude.len()))
+                        }
+                        _ => magnitude,
                     }
-                    _ => magnitude,
                 };
                 let sign = if negative {
                     "-"
@@ -2879,7 +3009,8 @@ pub(crate) fn format_mql(
                 pad_formatted(sign, &digits, width_value, left, zero && !left)
             }
             'u' | 'x' | 'X' | 'o' => {
-                let number = value.and_then(Value::as_i64).unwrap_or(0) as u32;
+                let raw = value.and_then(Value::as_i128).unwrap_or(0);
+                let (_, number) = format_integer(length.bits(), raw, false);
                 let raw = match kind {
                     'u' => number.to_string(),
                     'o' => format!("{number:o}"),
@@ -2887,9 +3018,13 @@ pub(crate) fn format_mql(
                     'X' => format!("{number:X}"),
                     _ => String::new(),
                 };
-                let digits = match precision {
-                    Some(p) if raw.len() < p => format!("{}{raw}", "0".repeat(p - raw.len())),
-                    _ => raw,
+                let digits = if precision == Some(0) && number == 0 {
+                    String::new()
+                } else {
+                    match precision {
+                        Some(p) if raw.len() < p => format!("{}{raw}", "0".repeat(p - raw.len())),
+                        _ => raw,
+                    }
                 };
                 let prefix = if alternate {
                     match kind {
@@ -2904,9 +3039,14 @@ pub(crate) fn format_mql(
                 pad_formatted(prefix, &digits, width_value, left, zero && !left)
             }
             'c' => {
-                let code = value.and_then(Value::as_i64).unwrap_or(0);
-                let text = char::from_u32((code as u32) & 0xFFFF)
-                    .map_or_else(String::new, |ch| ch.to_string());
+                let text = match value {
+                    Some(Value::String(_)) => "?".to_owned(),
+                    other => {
+                        let code = other.and_then(Value::as_i64).unwrap_or(0);
+                        char::from_u32((code as u32) & 0xFFFF)
+                            .map_or_else(String::new, |ch| ch.to_string())
+                    }
+                };
                 pad_formatted("", &text, width_value, left, false)
             }
             's' => {
@@ -2921,30 +3061,64 @@ pub(crate) fn format_mql(
                             text.clone()
                         }
                     }
-                    Some(other) => {
-                        let text = other.to_string_for_format();
-                        if text.len() > remaining {
-                            return Err(format_limit_error(span, max_bytes));
+                    Some(Value::Null | Value::Void) | None => String::new(),
+                    Some(_) => {
+                        let text = "(non-string passed)";
+                        if let Some(p) = precision {
+                            text.chars().take(p).collect()
+                        } else {
+                            text.to_owned()
                         }
-                        text
                     }
-                    None => String::new(),
                 };
                 if text.len() > remaining {
                     return Err(format_limit_error(span, max_bytes));
                 }
                 pad_formatted("", &text, width_value, left, false)
             }
-            'f' | 'F' | 'e' | 'E' | 'g' | 'G' => {
-                let number = value.and_then(Value::as_f64).unwrap_or(0.0);
-                let uppercase = matches!(kind, 'F' | 'E' | 'G');
-                let negative = number.is_sign_negative() && !number.is_nan();
+            'p' => {
+                let bits = pointer_bits(value);
+                let text = format!("{bits:016X}");
+                pad_formatted("", &text, width_value, left, zero && !left)
+            }
+            'f' | 'e' | 'E' | 'g' | 'G' => {
+                let number = match value {
+                    Some(Value::String(_)) => 0.0,
+                    other => other.and_then(Value::as_f64).unwrap_or(0.0),
+                };
+                let uppercase = matches!(kind, 'E' | 'G');
+                let special = number.is_nan() || number.is_infinite();
+                let negative = number.is_sign_negative();
                 let magnitude = number.abs();
-                let body = if number.is_nan() || number.is_infinite() {
-                    special_float_text(negative, number.is_nan(), uppercase)
+                if special {
+                    let word =
+                        special_float_word(number.is_nan(), uppercase, is_indefinite_nan(number));
+                    let sign = if negative {
+                        "-"
+                    } else if plus {
+                        "+"
+                    } else if space {
+                        " "
+                    } else {
+                        ""
+                    };
+                    let body = if alternate && precision == Some(0) && kind == 'f' {
+                        if negative {
+                            format!(".{word}")
+                        } else {
+                            let mut text = word.to_owned();
+                            if text.chars().count() > 1 {
+                                text.insert(1, '.');
+                            }
+                            text
+                        }
+                    } else {
+                        word.to_owned()
+                    };
+                    pad_formatted(sign, &body, width_value, left, false)
                 } else {
-                    match kind {
-                        'f' | 'F' => {
+                    let body = match kind {
+                        'f' => {
                             let p = precision.unwrap_or(6);
                             let mut text = format!("{magnitude:.p$}");
                             if alternate && p == 0 {
@@ -2955,6 +3129,16 @@ pub(crate) fn format_mql(
                         'e' | 'E' => {
                             let p = precision.unwrap_or(6);
                             let raw = format!("{magnitude:.p$e}");
+                            let raw = if alternate && p == 0 {
+                                if let Some(split) = raw.find('e') {
+                                    let (mantissa, exponent) = raw.split_at(split);
+                                    format!("{mantissa}.{exponent}")
+                                } else {
+                                    raw
+                                }
+                            } else {
+                                raw
+                            };
                             let patched = patch_exponent(&raw);
                             if uppercase {
                                 patched.replace('e', "E")
@@ -2962,53 +3146,31 @@ pub(crate) fn format_mql(
                                 patched
                             }
                         }
-                        _ => format_general_float(magnitude, precision.unwrap_or(6), uppercase),
-                    }
-                };
-                let sign = if number.is_nan() || number.is_infinite() {
-                    ""
-                } else if negative {
-                    "-"
-                } else if plus {
-                    "+"
-                } else if space {
-                    " "
-                } else {
-                    ""
-                };
-                pad_formatted(sign, &body, width_value, left, zero && !left)
+                        _ => format_general_float(
+                            magnitude,
+                            precision.unwrap_or(6),
+                            uppercase,
+                            alternate,
+                        ),
+                    };
+                    let sign = if negative {
+                        "-"
+                    } else if plus {
+                        "+"
+                    } else if space {
+                        " "
+                    } else {
+                        ""
+                    };
+                    pad_formatted(sign, &body, width_value, left, zero && !left)
+                }
             }
-            other => {
-                let mut pair = String::new();
-                pair.push('%');
-                pair.push(other);
-                push_format_text(&mut out, &pair, max_bytes, span)?;
-                used_arg = false;
-                String::new()
-            }
+            _ => String::new(),
         };
-        if used_arg {
-            arg_index += 1;
-        }
+        arg_index += 1;
         push_format_text(&mut out, &rendered, max_bytes, span)?;
     }
     Ok(out)
-}
-
-impl Value {
-    fn to_string_for_format(&self) -> String {
-        match self {
-            Self::String(text) => text.clone(),
-            Self::Bool(flag) => flag.to_string(),
-            Self::Int(value) => value.to_string(),
-            Self::Uint(value) => value.to_string(),
-            Self::Float(value) => format_double_default(*value),
-            Self::Color(value) => crate::colors::color_to_string(*value, true),
-            Self::Datetime(value) => value.to_string(),
-            Self::Null | Self::Void => String::new(),
-            other => other.type_name().to_owned(),
-        }
-    }
 }
 
 pub(crate) fn string_method_ref_args(method: StringMethodId) -> &'static [usize] {

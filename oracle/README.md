@@ -91,7 +91,9 @@ What the probes measured (MT5 build 6416):
   that fit in 9 decimals, and keeps `.0` for integer-valued doubles; `-nan` keeps its sign.
 - **`PrintFormat`/`StringFormat`:** C-style `%d/%i/%u/%x/%X/%o/%f/%e/%E/%g/%G/%s/%c`, flags
   `- 0 + space #`, width and precision, including `%g` significant-digit rules and truncating
-  `%.Ns` strings.
+  `%.Ns` strings. `FormatProbe.mq5`/`FormatProbe2.mq5` (2026-12-27) additionally measured `%p`,
+  integer length modifiers (`l/ll/I/I32/I64/h`), NaN/Inf casing/signs/padding (including
+  `-nan(ind)` from `MathSqrt(-1)`), `%#g`, unknown-specifier fallback and non-string `%s`.
 - **`NormalizeDouble`:** half-away decimal rounding with an `FLT_EPSILON` tolerance in the scaled
   domain (so `1.005` with 2 digits is `1.01`, while `0.00499999` stays `0` and
   `0.004999999` rounds to `0.01`); negative digits leave the value unchanged; zero drops sign.
