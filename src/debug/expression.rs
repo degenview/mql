@@ -288,6 +288,8 @@ pub(crate) fn allowed_builtin(id: BuiltinId) -> bool {
             | TimeLocal
             | TimeGMT
             | TimeTradeServer
+            | TimeGMTOffset
+            | TimeDaylightSavings
             | PeriodSeconds
             | GetLastError
             | GetTickCount

@@ -44,7 +44,10 @@ pub(crate) fn ref_args(id: BuiltinId) -> &'static [usize] {
             &[1]
         }
         BuiltinId::CharArrayToString | BuiltinId::ShortArrayToString => &[],
-        BuiltinId::TimeCurrent => &[0],
+        BuiltinId::TimeCurrent
+        | BuiltinId::TimeLocal
+        | BuiltinId::TimeGMT
+        | BuiltinId::TimeTradeServer => &[0],
         BuiltinId::ColorToPRGB => &[1, 2, 3],
         BuiltinId::SetIndexBuffer => &[1],
         BuiltinId::SymbolInfoTick => &[1],
@@ -665,8 +668,11 @@ pub(crate) fn invoke(
         }
         StringToTime => {
             let text = string(args, 0, span)?;
-            let now = interp.host_now_ms().div_euclid(1000);
-            Ok(Value::Datetime(parse_datetime(&text, now)))
+            let local_now = interp
+                .host_now_ms()
+                .div_euclid(1000)
+                .saturating_add(interp.host_ref().time_zone().local_offset_secs);
+            Ok(Value::Datetime(parse_datetime(&text, local_now)))
         }
         TimeToStruct => {
             let time = integer(args, 0, span)?;
@@ -987,15 +993,42 @@ pub(crate) fn invoke(
 
         // ------------------------------------------------------------------ date and time
         TimeCurrent => {
-            let seconds = interp.host_now_ms().div_euclid(1000);
-            if !args.is_empty() {
-                let fields = time_struct_values(seconds);
-                *value_mut(args, 0, span)? = Value::Struct(BUILTIN_STRUCT_ID, fields);
-            }
-            Ok(Value::Datetime(seconds))
+            let seconds = interp.host_ref().last_server_time_secs();
+            time_result(args, seconds, span)
         }
-        TimeLocal | TimeGMT | TimeTradeServer => {
-            Ok(Value::Datetime(interp.host_now_ms().div_euclid(1000)))
+        TimeLocal => {
+            let seconds = interp
+                .host_now_ms()
+                .div_euclid(1000)
+                .saturating_add(interp.host_ref().time_zone().local_offset_secs);
+            time_result(args, seconds, span)
+        }
+        TimeGMT => {
+            let seconds = interp.host_now_ms().div_euclid(1000);
+            time_result(args, seconds, span)
+        }
+        TimeTradeServer => {
+            let seconds = interp
+                .host_now_ms()
+                .div_euclid(1000)
+                .saturating_add(interp.host_ref().time_zone().server_offset_secs);
+            time_result(args, seconds, span)
+        }
+        TimeGMTOffset => {
+            let offset = interp
+                .host_ref()
+                .time_zone()
+                .local_offset_secs
+                .saturating_neg();
+            Ok(Value::Int(offset))
+        }
+        TimeDaylightSavings => {
+            let offset = interp
+                .host_ref()
+                .time_zone()
+                .daylight_savings_secs
+                .saturating_neg();
+            Ok(Value::Int(offset))
         }
         PeriodSeconds => {
             let period = if args.is_empty() {
@@ -2386,6 +2419,14 @@ fn compare_sort(a: &Value, b: &Value) -> std::cmp::Ordering {
     }
 }
 
+fn time_result(args: &mut [CallArg], seconds: i64, span: Span) -> Result<Value, Diagnostic> {
+    if !args.is_empty() {
+        let fields = time_struct_values(seconds);
+        *value_mut(args, 0, span)? = Value::Struct(BUILTIN_STRUCT_ID, fields);
+    }
+    Ok(Value::Datetime(seconds))
+}
+
 fn time_struct_values(seconds: i64) -> Vec<Value> {
     let days = seconds.div_euclid(86_400);
     let day_seconds = seconds.rem_euclid(86_400);
@@ -2538,9 +2579,9 @@ fn parse_time_token(token: &str) -> (i64, i64, i64) {
 }
 
 /// Parses the common MQL string forms (`YYYY.MM.DD`, `YYYY/MM/DD`, `YYYY-MM-DD`, compact
-/// `YYYYMMDD`, optional ` HH[:MM[:SS]]`) into a UTC epoch. The date defaults to `YYMMDD` from
-/// the host clock for time-only input, and non-empty unparseable input falls back to today's
-/// midnight, as measured. Empty input is 0.
+/// `YYYYMMDD`, optional ` HH[:MM[:SS]]`) into a wall-clock epoch. Time-only input uses the
+/// calendar date of `now_secs` (callers pass local wall-clock seconds), and non-empty
+/// unparseable input falls back to that date's midnight, as measured. Empty input is 0.
 pub(crate) fn parse_datetime(text: &str, now_secs: i64) -> i64 {
     let trimmed = text.trim();
     if trimmed.is_empty() {
@@ -4943,6 +4984,12 @@ struct ScopedHost<'a> {
 impl Host for ScopedHost<'_> {
     fn now_ms(&self) -> i64 {
         self.inner.now_ms()
+    }
+    fn time_zone(&self) -> super::host::TimeZoneOffsets {
+        self.inner.time_zone()
+    }
+    fn last_server_time_secs(&self) -> i64 {
+        self.inner.last_server_time_secs()
     }
     fn tick_ms(&self) -> i64 {
         self.inner.tick_ms()

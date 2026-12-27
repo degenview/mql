@@ -120,17 +120,25 @@ What the probes measured (MT5 build 6416):
 - **Date/time:** `TIME_DATE=1`, `TIME_MINUTES=2`, `TIME_SECONDS=4`; `TimeToString` defaults to
   flags 3 (`YYYY.MM.DD HH:MM`), flags 0 returns the epoch string, and flags compose date/time
   fields. Common `StringToTime` forms (`YYYY.MM.DD`, `YYYY/MM/DD`, `YYYY-MM-DD`, compact
-  `YYYYMMDD`, optional `HH[:MM[:SS]]`) parse as UTC; out-of-range month/day normalizes through
-  calendar arithmetic.
+  `YYYYMMDD`, optional `HH[:MM[:SS]]`) parse into wall-clock epoch fields; out-of-range
+  month/day normalizes through calendar arithmetic, and time-only or unparseable non-empty input
+  uses the local calendar date. `TimezoneProbe.mq5` (2026-12-27) ran under Windows zones Romance
+  Standard Time (UTC+1), New Zealand Standard Time (UTC+13 DST), Pacific SA Standard Time
+  (UTC-3 DST) and India Standard Time (UTC+5:30): `TimeToString`/`StringToTime`/`TimeToStruct`/
+  `StructToTime` stayed wall-clock fields, `TimeLocal` was UTC plus the local offset,
+  `TimeGMTOffset` was its negation, `TimeDaylightSavings` was the negated DST part,
+  `TimeTradeServer` was current trade-server time (GMT in these probes) while `TimeCurrent` was
+  the stale last tick, all four accepted an optional `MqlDateTime&`, and time-only/unparseable
+  `StringToTime` used the local date across the UTC date boundary. Results are in
+  `oracle/measurements/timezone_probe_*.txt`.
 - **Nonexistent names:** MetaEditor rejected `TimeDay`, `TimeDayOfWeek`, `TimeHour`,
   `TimeMinute`, `TimeMonth`, `TimeSeconds`, `TimeYear`, `TimeDayOfYear`,
   `PlotIndexGetDouble` and `PlotIndexGetString` as undeclared identifiers; they were removed
   from the catalogue.
 
 Not measured by these probes (still in `docs/known-differences.md`): runtime diagnostics for
-dynamic integer division by zero, allocator-dependent `StringBufferLen`, extreme `NormalizeDouble`
-digits beyond the common 0-8 range, `PrintFormat` of `nan`/`inf`, and terminal-specific timezone
-settings for `TimeCurrent`/`TimeLocal`/`TimeTradeServer`.
+dynamic integer division by zero, allocator-dependent `StringBufferLen`, and extreme
+`NormalizeDouble` digits beyond the common 0-8 range.
 
 ## Buffers, objects and screenshots (stages 4-5)
 

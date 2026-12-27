@@ -9,7 +9,7 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 use crate::debug::DebugInput;
 use crate::diagnostic::Code;
 use crate::runtime::Interpreter;
-use crate::runtime::host::{Bar, Host};
+use crate::runtime::host::{Bar, Host, TimeZoneOffsets};
 use crate::{Diagnostic, Limits, LoweredProgram, ParseOptions, SourceMap};
 
 use super::clock::{ClockSource, monotonic};
@@ -211,6 +211,14 @@ impl Host for ProfileHost {
         self.inner.now_ms()
     }
 
+    fn time_zone(&self) -> TimeZoneOffsets {
+        self.inner.time_zone()
+    }
+
+    fn last_server_time_secs(&self) -> i64 {
+        self.inner.last_server_time_secs()
+    }
+
     fn tick_ms(&self) -> i64 {
         self.inner.tick_ms()
     }
@@ -245,6 +253,10 @@ impl Host for ProfileHost {
 
     fn bars(&self, symbol: &str, period: i32) -> Option<&[Bar]> {
         self.inner.bars(symbol, period)
+    }
+
+    fn history_revision(&self, symbol: &str, period: i32) -> Option<u64> {
+        self.inner.history_revision(symbol, period)
     }
 
     fn symbol_info_double(&self, symbol: &str, property: i32) -> Option<f64> {

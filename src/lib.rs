@@ -45,7 +45,7 @@ pub use intern::{Interner, Symbol};
 pub use limits::Limits;
 pub use lower::{LoweredProgram, lower};
 pub use preprocessor::{FileResolver, NoFiles, PreprocessOptions, Preprocessed, preprocess};
-pub use runtime::{CallArg, FixedHost, Host, Interpreter, RuntimeOutput, Value};
+pub use runtime::{CallArg, FixedHost, Host, Interpreter, RuntimeOutput, TimeZoneOffsets, Value};
 pub use span::{FileId, SourceFile, SourceMap, Span};
 pub use symbols::{BUILTIN_CONSTANTS, BUILTIN_FUNCTIONS, KEYWORDS, SymbolCatalog};
 pub use syntax::SyntaxTree;

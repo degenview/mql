@@ -8,7 +8,7 @@ pub mod interpreter;
 pub mod value;
 
 pub use chart::{ChartObject, ChartState};
-pub use host::{Bar, FixedHost, Host};
+pub use host::{Bar, FixedHost, Host, TimeZoneOffsets};
 pub use indicator::{IndicatorBuffer, IndicatorResult};
 pub use interpreter::{CallArg, Interpreter, RuntimeOutput};
 pub use value::{ArrayValue, ObjectInstance, Value};

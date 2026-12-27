@@ -73,7 +73,8 @@ and logpoint messages arrive as ordered `DebugLog` entries with optional source 
 
 `DebugConfig` takes a `LoweredProgram`, the parse `SourceMap`, a `Box<dyn Host + Send>`, limits,
 input values (`DebugInput`) and optional initial breakpoints/watches. The host trait is the same one
-the normal runtime uses (`now_ms`, symbol/period/digits/point, bars for other timeframes, symbol
-properties and custom-indicator sources), so debugging sees identical data to a chart run. The
-session wraps the host to add its cancellation flag and runs the script in a bounded interpreter
+the normal runtime uses (`now_ms`, `time_zone`/`last_server_time_secs`, symbol/period/digits/point,
+bars for other timeframes, symbol properties and custom-indicator sources), so debugging sees
+identical data to a chart run. The session wraps the host to add its cancellation flag and runs
+the script in a bounded interpreter
 (instruction limit, call depth, deadline through the host clock where supplied by the embedding).

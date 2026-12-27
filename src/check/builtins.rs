@@ -247,9 +247,11 @@ pub fn builtin_functions() -> HashMap<&'static str, BuiltinFunction> {
     add("ArrayFree", &[Any], 1, false, Ret::Void);
 
     // ---- Date and time ----
-    add("TimeCurrent", &[Any], 0, false, Ret::Datetime);
-    for name in ["TimeLocal", "TimeGMT", "TimeTradeServer"] {
-        add(name, &[], 0, false, Ret::Datetime);
+    for name in ["TimeCurrent", "TimeLocal", "TimeGMT", "TimeTradeServer"] {
+        add(name, &[Any], 0, false, Ret::Datetime);
+    }
+    for name in ["TimeGMTOffset", "TimeDaylightSavings"] {
+        add(name, &[], 0, false, Ret::Int);
     }
 
     // ---- Common ----

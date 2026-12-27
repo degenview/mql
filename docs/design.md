@@ -47,7 +47,7 @@ lowering ──► compact IR (slot-addressed, no run-time name lookup)
         ▼
 bounded interpreter  ──► neutral outputs (plots, objects, alerts, logs, comments)
         ▲
-        │  Host trait: bars/series, symbol/timeframe, clock, indicator requests, output sink
+        │  Host trait: bars/series, symbol/timeframe, clock/zones, indicator requests, output sink
 ```
 
 The crate is pure: no `egui`, no filesystem, no network, no process or ambient clock, no
@@ -658,7 +658,15 @@ on the Windows VM and wrote their results to `oracle/measurements/` (`probe*.txt
   and `ArrayFree` only clearing dynamic arrays were all pinned.
 - `TIME_DATE=1`, `TIME_MINUTES=2`, `TIME_SECONDS=4`; `TimeToString` flags/defaults (flags 3,
   flags 0 returns epoch seconds) and common `StringToTime` forms (dot/slash/dash/compact dates,
-  optional time, UTC calendar fields and out-of-range month/day normalization) now match.
+  optional time, wall-clock calendar fields and out-of-range month/day normalization) now match.
+  Timezone probes (`TimezoneProbe.mq5`, 2026-12-27) established the host contract:
+  `datetime` calendar conversions stay wall-clock epoch fields; `Host::time_zone()` supplies
+  `TimeZoneOffsets` (local offset with DST, DST part, trade-server offset) and
+  `Host::last_server_time_secs()` the last trade-server tick for `TimeCurrent()`;
+  `TimeLocal`/`TimeGMT`/`TimeTradeServer`/`TimeCurrent` add the relevant offset and accept an
+  optional `MqlDateTime&`; `TimeGMTOffset` and `TimeDaylightSavings` return the negated local and
+  DST offsets; `StringToTime` time-only and unparseable fallbacks use the local calendar date.
+  The default host is UTC.
 - `PrintFormat`/`StringFormat` follow C-style printf for the measured specifiers/flags
   (`%d %i %u %x %X %o %f %e %E %g %G %s %c`, `- 0 + space #`, width/precision, `%g`'s
   significant-digit rules and `%.Ns` truncation). Later probes added `%p`, integer length
@@ -669,10 +677,9 @@ on the Windows VM and wrote their results to `oracle/measurements/` (`probe*.txt
 Remaining approximations are recorded in `docs/known-differences.md`: MT5's 16th-decimal CRT
 rounding artifacts on some values, `NormalizeDouble` digits above the common 0-8 range,
 allocator-dependent `StringBufferLen`, odd `StringToTime`/`StringToColor` partial inputs,
-`PrintFormat` special-value casing/unmeasured specifiers, unmeasured array operation edge cases,
-terminal timezone settings
-(stage 4/5 host clock) and unmeasured terminal runtime error codes. `TerminalInfo*`/`MQLInfo*`
-return neutral zero/empty values until the app host supplies properties.
+unmeasured array operation edge cases and unmeasured terminal runtime error codes.
+`TerminalInfo*`/`MQLInfo*` return neutral zero/empty values until the app host supplies
+properties.
 
 **Stage 4 core implementation (in progress, 2026-12-23).** `src/indicator.rs` extracts
 `#property indicator_*` metadata (`chart_window`/`separate_window`, buffer/plot counts, per-plot
@@ -765,9 +772,10 @@ returns and `_LastError` effects are tested per function when implemented.
   `ArrayBsearch`, `ArrayMaximum`, `ArrayMinimum`, `ArrayInsert`, `ArrayRemove`, `ArrayReverse`,
   `ArraySwap`, `ArrayFree`; multidimensional arrays with `arr[i][j]` and measured `arr[i, j]`
   shorthand, and resized global arrays default to scalar element values.
-- **Date/time:** `TimeCurrent`, `TimeLocal`, `TimeGMT`, `TimeTradeServer`, `PeriodSeconds`,
-  `TimeDay`, `TimeDayOfWeek`, `TimeHour`, `TimeMinute`, `TimeMonth`, `TimeSeconds`, `TimeYear`,
-  `TimeDayOfYear`.
+- **Date/time:** `TimeCurrent`, `TimeLocal`, `TimeGMT`, `TimeTradeServer` (each with optional
+  `MqlDateTime&` output), `TimeGMTOffset`, `TimeDaylightSavings`, `PeriodSeconds`; the host
+  supplies `TimeZoneOffsets` and the last server tick, and calendar conversions remain
+  wall-clock epoch fields.
 - **Common/error:** `Print`, `PrintFormat`, `Comment`, `Alert`, `GetLastError`,
   `ResetLastError`, `SetUserError`, `GetTickCount`, `GetTickCount64`, `GetMicrosecondCount`,
   `IsStopped`, `UninitializeReason`, allow-listed `TerminalInfoInteger/Double/String` and
@@ -928,4 +936,5 @@ own `prev_calculated`. Regression tests cover stale-handle refresh, handle chain
 custom state, history-rewrite cursor reset including closed-bar corrections and rolling
 windows, handler signatures, per-call budgets, deadlines, cumulative memory limits,
 queued-output accounting, future-shifted `CopyBuffer` reads and their exact range accounting,
-formatting corners, and linear array loops.
+formatting corners, the host timezone contract (`TimeZoneOffsets`, wall-clock current/local/server
+functions and local-date `StringToTime` fallback), and linear array loops.

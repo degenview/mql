@@ -506,7 +506,11 @@ impl Evaluator<'_, '_, '_> {
                 "'{name}' is a function of the script or is unavailable; functions cannot be called while debugging."
             ));
         };
-        if !allowed_builtin(id) || !crate::runtime::builtins::ref_args(id).is_empty() {
+        if !allowed_builtin(id)
+            || crate::runtime::builtins::ref_args(id)
+                .iter()
+                .any(|index| *index < args.len())
+        {
             return Err(format!(
                 "'{name}()' can change the script or its state and cannot be called while debugging."
             ));

@@ -1,0 +1,34 @@
+tc=1798134423
+tt=1798402060
+tl=1798405660
+tg=1798402060
+offset=-3600
+dst=0
+tc.fmt=2026.12.24 17:47:03
+tt.fmt=2026.12.27 20:07:40
+tl.fmt=2026.12.27 21:07:40
+tg.fmt=2026.12.27 20:07:40
+tc.struct=2026.12.24 17:47:3 dow=4 doy=357
+tl.struct=2026.12.27 21:7:40 dow=0 doy=360
+tg.struct=2026.12.27 20:7:40 dow=0 doy=360
+tc.parts.value=1798134423
+tc.parts.struct=2026.12.24 17:47:3 dow=4 doy=357
+tt.parts.value=1798402060
+tt.parts.struct=2026.12.27 20:7:40 dow=0 doy=360
+tl.parts.value=1798405660
+tl.parts.struct=2026.12.27 21:7:40 dow=0 doy=360
+tg.parts.value=1798402060
+tg.parts.struct=2026.12.27 20:7:40 dow=0 doy=360
+strtotime.winter=1798025459
+strtotime.summer=1782214259
+strtotime.dateonly=1797984000
+strtotime.timeonly=1798371000
+strtotime.timeonlysec=1798371059
+strtotime.invalid=1798329600
+strtotime.short=1798403160
+strtotime.monthonly=1796083200
+literal.fmt=2026.12.23 11:30:59
+literal.struct=2026.12.23 11:30:59 dow=3 doy=356
+structtotime=1798025459
+structtotime.summer=1782214259
+

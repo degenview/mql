@@ -1,6 +1,23 @@
 //! Host services the runtime may ask for: clock/cancellation plus the chart series, symbol
 //! properties and indicator data supplied by the embedding application (stage 4).
 
+/// Wall-clock offsets from UTC at the host's current instant.
+///
+/// MQL5 `datetime` values store calendar fields as seconds since the Unix epoch, and
+/// conversion functions (`TimeToStruct`, `TimeToString`, `StructToTime`, `StringToTime`) read
+/// them as if they were UTC. `TimeLocal` and the trade-server functions add their wall-clock
+/// offsets to the host's UTC clock instead of changing those calendar conversions.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TimeZoneOffsets {
+    /// Seconds east of UTC for local time, including daylight saving.
+    pub local_offset_secs: i64,
+    /// The daylight-saving part of `local_offset_secs`, in seconds east of standard time
+    /// (0 outside DST, normally 3600). `TimeDaylightSavings()` reports its negation.
+    pub daylight_savings_secs: i64,
+    /// Seconds east of UTC for the trade server's wall clock, including daylight saving.
+    pub server_offset_secs: i64,
+}
+
 /// One chart bar (OHLCV) supplied by the host.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Bar {
@@ -17,6 +34,19 @@ pub struct Bar {
 pub trait Host {
     /// Unix time in milliseconds (UTC).
     fn now_ms(&self) -> i64;
+    /// Local and trade-server wall-clock offsets from UTC at the current instant. Defaults to
+    /// UTC (zeros) so hosts that do not configure zones remain deterministic.
+    fn time_zone(&self) -> TimeZoneOffsets {
+        TimeZoneOffsets::default()
+    }
+    /// Trade-server wall-clock time (Unix-epoch seconds) of the latest known server tick, used
+    /// by `TimeCurrent()`. Defaults to the current trade-server time derived from `now_ms()`
+    /// and `time_zone().server_offset_secs`; a host with a stale last tick can override it.
+    fn last_server_time_secs(&self) -> i64 {
+        self.now_ms()
+            .div_euclid(1_000)
+            .saturating_add(self.time_zone().server_offset_secs)
+    }
     /// Monotonic tick counter for GetTickCount/GetTickCount64/GetMicrosecondCount.
     fn tick_ms(&self) -> i64 {
         self.now_ms()
@@ -96,11 +126,13 @@ pub trait Host {
     }
 }
 
-/// Deterministic host for tests: a fixed UTC clock.
+/// Deterministic host for tests: a fixed clock with optional zone offsets.
 #[derive(Clone, Copy, Debug)]
 pub struct FixedHost {
     pub now_ms: i64,
     pub stopped: bool,
+    pub time_zone: TimeZoneOffsets,
+    pub last_server_time_secs: Option<i64>,
 }
 
 impl FixedHost {
@@ -108,7 +140,23 @@ impl FixedHost {
         Self {
             now_ms,
             stopped: false,
+            time_zone: TimeZoneOffsets {
+                local_offset_secs: 0,
+                daylight_savings_secs: 0,
+                server_offset_secs: 0,
+            },
+            last_server_time_secs: None,
         }
+    }
+
+    pub const fn with_time_zone(mut self, time_zone: TimeZoneOffsets) -> Self {
+        self.time_zone = time_zone;
+        self
+    }
+
+    pub const fn with_last_server_time_secs(mut self, seconds: i64) -> Self {
+        self.last_server_time_secs = Some(seconds);
+        self
     }
 }
 
@@ -121,6 +169,18 @@ impl Default for FixedHost {
 impl Host for FixedHost {
     fn now_ms(&self) -> i64 {
         self.now_ms
+    }
+
+    fn time_zone(&self) -> TimeZoneOffsets {
+        self.time_zone
+    }
+
+    fn last_server_time_secs(&self) -> i64 {
+        self.last_server_time_secs.unwrap_or_else(|| {
+            self.now_ms
+                .div_euclid(1_000)
+                .saturating_add(self.time_zone.server_offset_secs)
+        })
     }
 
     fn is_stopped(&self) -> bool {
