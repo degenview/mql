@@ -1,8 +1,41 @@
 //! Stage 5 chart-object and chart-property neutral state tests.
 
 use degenview_mql::Diagnostic;
-use degenview_mql::runtime::{ChartObject, Host, RuntimeOutput};
+use degenview_mql::runtime::{Bar, ChartObject, Host, RuntimeOutput};
 use degenview_mql::{Interpreter, Limits, ParseOptions, Value, lower, parse};
+
+static CHART_BARS: [Bar; 3] = [
+    Bar {
+        time: 1000,
+        open: 0.0,
+        high: 0.0,
+        low: 0.0,
+        close: 0.0,
+        tick_volume: 0,
+        real_volume: 0,
+        spread: 0,
+    },
+    Bar {
+        time: 2000,
+        open: 0.0,
+        high: 0.0,
+        low: 0.0,
+        close: 0.0,
+        tick_volume: 0,
+        real_volume: 0,
+        spread: 0,
+    },
+    Bar {
+        time: 3000,
+        open: 0.0,
+        high: 0.0,
+        low: 0.0,
+        close: 0.0,
+        tick_volume: 0,
+        real_volume: 0,
+        spread: 0,
+    },
+];
 
 struct ChartHost;
 
@@ -18,6 +51,13 @@ impl Host for ChartHost {
     }
     fn period(&self) -> i32 {
         16385
+    }
+    fn bars(&self, symbol: &str, period: i32) -> Option<&[Bar]> {
+        if symbol == "EURUSD" && (period == 16385 || period == 0) {
+            Some(&CHART_BARS)
+        } else {
+            None
+        }
     }
 }
 

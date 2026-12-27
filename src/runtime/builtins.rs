@@ -2229,23 +2229,42 @@ pub(crate) fn invoke(
         ObjectGetTimeByValue => {
             let (chart_id, name, idx) = parse_chart_and_name(interp, args, span)?;
             let value = number(args, idx, span)?;
+            let line_id = optional_integer(args, idx + 1, 0, span)? as i32;
+            if chart_id != interp.host_ref().chart_id() {
+                interp.set_last_error(4101);
+                return Ok(Value::Datetime(0));
+            }
             let Some(object) = find_object_index(interp, chart_id, &name)
                 .and_then(|index| interp.chart.objects.get(index))
             else {
+                interp.set_last_error(4204);
                 return Ok(Value::Datetime(0));
             };
-            let time = object_time_for_value(object, value);
+            let Some(time) = object_time_by_value(interp, object, line_id, value) else {
+                interp.set_last_error(4204);
+                return Ok(Value::Datetime(0));
+            };
             Ok(Value::Datetime(time))
         }
         ObjectGetValueByTime => {
             let (chart_id, name, idx) = parse_chart_and_name(interp, args, span)?;
             let time = integer(args, idx, span)?;
+            let line_id = optional_integer(args, idx + 1, 0, span)? as i32;
+            if chart_id != interp.host_ref().chart_id() {
+                interp.set_last_error(4101);
+                return Ok(Value::Float(0.0));
+            }
             let Some(object) = find_object_index(interp, chart_id, &name)
                 .and_then(|index| interp.chart.objects.get(index))
             else {
+                interp.set_last_error(4205);
                 return Ok(Value::Float(0.0));
             };
-            Ok(Value::Float(object_value_for_time(object, time)))
+            let Some(value) = object_value_by_time(interp, object, line_id, time) else {
+                interp.set_last_error(4205);
+                return Ok(Value::Float(0.0));
+            };
+            Ok(Value::Float(value))
         }
         ChartID => Ok(Value::Int(interp.host_ref().chart_id())),
         ChartFirst => Ok(Value::Int(interp.host_ref().chart_id())),
@@ -5198,32 +5217,237 @@ fn get_object_property(
     })
 }
 
-fn object_time_for_value(object: &ChartObject, value: f64) -> i64 {
-    let Some(first) = object.points.first().copied() else {
-        return 0;
-    };
-    let Some(second) = object.points.get(1).copied() else {
-        return first.0;
-    };
-    if (second.1 - first.1).abs() < f64::EPSILON {
-        return first.0;
-    }
-    let ratio = (value - first.1) / (second.1 - first.1);
-    first.0 + (ratio * (second.0 - first.0) as f64) as i64
+struct ObjectLine {
+    start: (i64, f64),
+    end: (i64, f64),
+    allow_rays: bool,
+    ray_left: bool,
+    ray_right: bool,
 }
 
-fn object_value_for_time(object: &ChartObject, time: i64) -> f64 {
-    let Some(first) = object.points.first().copied() else {
-        return 0.0;
-    };
-    let Some(second) = object.points.get(1).copied() else {
-        return first.1;
-    };
-    if second.0 == first.0 {
-        return first.1;
+impl ObjectLine {
+    fn price_at_position(&self, start_pos: i64, end_pos: i64, position: i64) -> f64 {
+        let span = (end_pos - start_pos) as f64;
+        if span == 0.0 {
+            return self.start.1;
+        }
+        let ratio = (position - start_pos) as f64 / span;
+        self.start.1 + ratio * (self.end.1 - self.start.1)
     }
-    let ratio = (time - first.0) as f64 / (second.0 - first.0) as f64;
-    first.1 + ratio * (second.1 - first.1)
+}
+
+fn object_line(object: &ChartObject, line_id: i32) -> Option<ObjectLine> {
+    let first = object.points.first().copied()?;
+    let second = object.points.get(1).copied().unwrap_or(first);
+    let (start, end) = match object.object_type {
+        // OBJ_TREND, OBJ_GANNLINE and OBJ_FIBO all expose one line through their
+        // first two anchor points on MT5 build 6416.
+        2 | 9 | 12 => {
+            if line_id != 0 {
+                return None;
+            }
+            (first, second)
+        }
+        // OBJ_CHANNEL has two lines: the second starts at the third anchor and is
+        // the first line's time/price span shifted to that anchor.
+        5 => match line_id {
+            0 => (first, second),
+            1 => {
+                let offset = object.points.get(2).copied().unwrap_or(first);
+                let end = (
+                    offset.0.saturating_add(second.0.saturating_sub(first.0)),
+                    offset.1 + (second.1 - first.1),
+                );
+                (offset, end)
+            }
+            _ => return None,
+        },
+        _ => return None,
+    };
+    let allow_rays = object.object_type == 2;
+    let ray_left = allow_rays && object.integer_property(1003, 0).unwrap_or(0) != 0;
+    let ray_right = allow_rays && object.integer_property(1004, 0).unwrap_or(0) != 0;
+    Some(ObjectLine {
+        start,
+        end,
+        allow_rays,
+        ray_left,
+        ray_right,
+    })
+}
+
+fn chart_bar_position(interp: &Interpreter<'_>, time: i64) -> Option<i64> {
+    let host = interp.host_ref();
+    let bars = host.bars(host.symbol(), host.period())?;
+    let last = bars.last()?;
+    let period = period_seconds(interp, host.period());
+    if period > 0 && time >= last.time.saturating_add(period) {
+        let offset = time.saturating_sub(last.time).div_euclid(period);
+        let last_position = i64::try_from(bars.len()).ok()?.saturating_sub(1);
+        return Some(last_position.saturating_add(offset));
+    }
+    let count = bars.partition_point(|bar| bar.time <= time);
+    let count = i64::try_from(count).ok()?;
+    count.checked_sub(1)
+}
+
+fn chart_bar_time(interp: &Interpreter<'_>, position: i64) -> Option<i64> {
+    let host = interp.host_ref();
+    let bars = host.bars(host.symbol(), host.period())?;
+    let last = bars.last()?;
+    let index = usize::try_from(position).ok()?;
+    if let Some(bar) = bars.get(index) {
+        return Some(bar.time);
+    }
+    let period = period_seconds(interp, host.period());
+    if period <= 0 {
+        return None;
+    }
+    let last_position = i64::try_from(bars.len()).ok()?.checked_sub(1)?;
+    let extra = position.checked_sub(last_position)?;
+    last.time.checked_add(extra.checked_mul(period)?)
+}
+
+fn valid_line_bars(
+    interp: &Interpreter<'_>,
+    min_time: i64,
+    max_time: i64,
+    low_position: i64,
+    high_position: i64,
+) -> Option<(i64, i64)> {
+    let low = low_position.min(high_position).max(0);
+    let high = low_position.max(high_position);
+    let mut start = low;
+    let mut end = high.saturating_add(1);
+    while start < end {
+        let middle = start + (end - start) / 2;
+        if chart_bar_time(interp, middle)? >= min_time {
+            end = middle;
+        } else {
+            start = middle.saturating_add(1);
+        }
+    }
+    let first = start;
+    if first > high {
+        return None;
+    }
+    let mut start = first;
+    let mut end = high.saturating_add(1);
+    while start < end {
+        let middle = start + (end - start) / 2;
+        if chart_bar_time(interp, middle)? <= max_time {
+            start = middle.saturating_add(1);
+        } else {
+            end = middle;
+        }
+    }
+    let last = start.checked_sub(1)?;
+    if last < first {
+        return None;
+    }
+    Some((first, last))
+}
+
+fn object_value_by_time(
+    interp: &Interpreter<'_>,
+    object: &ChartObject,
+    line_id: i32,
+    time: i64,
+) -> Option<f64> {
+    let line = object_line(object, line_id)?;
+    let (start_time, start_price) = line.start;
+    let (end_time, end_price) = line.end;
+    let min_time = start_time.min(end_time);
+    let max_time = start_time.max(end_time);
+    if time < min_time {
+        if !(line.allow_rays && line.ray_left) {
+            return None;
+        }
+    } else if time > max_time && !(line.allow_rays && line.ray_right) {
+        return None;
+    }
+    let start_position = chart_bar_position(interp, start_time)?;
+    let end_position = chart_bar_position(interp, end_time)?;
+    let time_position = chart_bar_position(interp, time)?;
+    if start_position == end_position {
+        return None;
+    }
+    let ratio = (time_position - start_position) as f64 / (end_position - start_position) as f64;
+    Some(start_price + ratio * (end_price - start_price))
+}
+
+fn object_time_by_value(
+    interp: &Interpreter<'_>,
+    object: &ChartObject,
+    line_id: i32,
+    value: f64,
+) -> Option<i64> {
+    let line = object_line(object, line_id)?;
+    let (start_time, start_price) = line.start;
+    let (end_time, end_price) = line.end;
+    if start_time == end_time || start_price == end_price {
+        return None;
+    }
+    if value == start_price {
+        return Some(start_time);
+    }
+    if value == end_price {
+        return Some(end_time);
+    }
+    let start_position = chart_bar_position(interp, start_time)?;
+    let end_position = chart_bar_position(interp, end_time)?;
+    let (min_time, max_time) = (start_time.min(end_time), start_time.max(end_time));
+    let (left_price, right_price) = if start_time <= end_time {
+        (start_price, end_price)
+    } else {
+        (end_price, start_price)
+    };
+    let (min_price, max_price) = (start_price.min(end_price), start_price.max(end_price));
+    let extrapolating = value < min_price || value > max_price;
+    let ray_allowed = if extrapolating {
+        if !line.allow_rays {
+            return None;
+        }
+        let want_left = if left_price <= right_price {
+            value < min_price
+        } else {
+            value > max_price
+        };
+        if want_left {
+            line.ray_left
+        } else {
+            line.ray_right
+        }
+    } else {
+        false
+    };
+    if extrapolating && !ray_allowed {
+        return None;
+    }
+    if start_position == end_position {
+        return chart_bar_time(interp, start_position);
+    }
+    let (first_valid, last_valid) =
+        valid_line_bars(interp, min_time, max_time, start_position, end_position)?;
+    if !extrapolating {
+        let price_at_first = line.price_at_position(start_position, end_position, first_valid);
+        let price_at_last = line.price_at_position(start_position, end_position, last_valid);
+        let low = price_at_first.min(price_at_last);
+        let high = price_at_first.max(price_at_last);
+        if value < low || value > high {
+            return None;
+        }
+    }
+    let ratio = (value - start_price) / (end_price - start_price);
+    let position = start_position as f64 + ratio * (end_position - start_position) as f64;
+    // Nearest bar; the tiny relative nudge keeps fractions measured on half-bar
+    // boundaries from slipping a bar through binary division residue.
+    let epsilon = 1e-9_f64.max(position.abs() * 1e-12);
+    let mut rounded = (position + 0.5 + epsilon).floor() as i64;
+    if !extrapolating {
+        rounded = rounded.clamp(first_valid, last_valid);
+    }
+    chart_bar_time(interp, rounded)
 }
 
 fn chart_property_head(

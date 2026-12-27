@@ -144,6 +144,15 @@ dynamic integer division by zero, allocator-dependent `StringBufferLen`, and ext
 
 Original helpers:
 
+- `oracle/probes/ChartObjectProbe.mq5` — chart-object interpolation across bar grids, a weekend
+  gap, channels, Fibo, rays, error codes and a future anchor; measured output is
+  `oracle/measurements/chart_object_probe.txt` (EURUSD H1, build 6416, 2026-12-27). It measured
+  that `ObjectGetValueByTime`/`ObjectGetTimeByValue` interpolate on whole chart bar positions
+  rather than clock seconds: a query inside a bar holds that bar's value, a weekend query maps
+  to the last bar before the gap, channel line 1 starts at anchor 2 with line 0's span, Fibo
+  line 0 behaves as a line, exact anchor prices return raw anchor times, one-sided trend rays
+  extend only their side, and failures return 0 with 4204 (time) or 4205 (value), or 4101 for
+  a wrong chart id. Unsupported mapped shapes return those same object errors.
 - `oracle/scripts/Shot.mq5` — fixed-size `ChartScreenShot` for paired visual comparison.
 - `oracle/indicators/PairedEmas.mq5` — original three-EMA chart-window indicator used for paired
   screenshots; draws Fast/Slow/Trend EMA lines (12/26/50) in Aqua/Orange/Yellow.

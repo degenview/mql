@@ -717,9 +717,15 @@ prefix and optional type, property get returns `0`/`0.0`/`""` when unset) and
 `ChartGet/SetInteger/Double/String`, `ChartID`, `ChartWindowFind`, `ChartRedraw`. `RuntimeOutput`
 adds `ChartRedraw`, `ChartObjectChanged`, `ChartObjectDeleted`; the application reads
 `Interpreter::chart_objects()`/`chart_state()`. `tests/chart_objects.rs` covers lifecycle,
-duplicate/invalid names, property modifiers, interpolation (`ObjectGetTimeByValue`/
-`ObjectGetValueByTime`), deletion prefixes, chart properties and `MQL7xxx` warning outputs for
-unmapped object types/properties (stored in the neutral fallback maps). Mapping objects to DegenView
+duplicate/invalid names, property modifiers, deletion prefixes, chart properties and `MQL7xxx`
+warning outputs for unmapped object types/properties (stored in the neutral fallback maps).
+`tests/chart_interpolation.rs` pins the measured `ObjectGetTimeByValue`/`ObjectGetValueByTime`
+contract from `ChartObjectProbe.mq5` (EURUSD H1, build 6416): interpolation uses the host
+chart's whole bar positions rather than clock seconds (weekend gaps preserve bar indices),
+trend rays extrapolate one side at a time, channels expose lines 0 and 1 (line 1 starts at the
+third anchor with the first line's span), Fibo/Gann line 0 behave as lines, raw anchor prices
+return anchor times, and missing/unsupported/invalid cases return 0 with measured last-error
+codes 4101/4204/4205. Mapping objects to DegenView
 drawings and UI/MCP integration live in the application repo; paired MT5-vs-DegenView EURUSD H1
 screenshots are checked in under `oracle/screenshots/` (2026-12-24).
 
