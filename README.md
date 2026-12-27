@@ -70,8 +70,10 @@ and its reason, is in [docs/design.md](docs/design.md):
   `SeriesInfoInteger`'s value and optional output overloads, and nested `iCustom` execution from
   host-supplied MQL source and include files. Indicator handles own their calculation
   specification and refresh at the first read of each entry, never serving failed refreshes;
-  `iCustom` handles keep a persistent child instance, and applied-price indicator handles
-  resolve dependencies. Event handler signatures are checked (`MQL3034`). Per-call
+  `iCustom` handles keep a persistent child instance and reset its cursor on history rewrites;
+  applied-price indicator handles resolve dependencies. `CopyBuffer` reads borrow the host
+  history and reserve only the requested range, and queued outputs count against the instance
+  memory cap. Event handler signatures are checked (`MQL3034`). Per-call
   instruction/deadline budgets and the per-instance memory cap are shared with native work and
   nested `iCustom` runs. The original `SmaSample` indicator matches
   MetaTrader 5 buffers on exported EURUSD H1 and GBPUSD H4 fixtures

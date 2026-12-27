@@ -93,10 +93,12 @@ pub struct Interpreter<'a> {
     pub(crate) custom_initialized: bool,
     pub(crate) custom_prev_calculated: i64,
     pub(crate) custom_source_fingerprint: u64,
+    pub(crate) custom_history_times: Vec<i64>,
     pub(crate) globals: Vec<Rc<RefCell<Value>>>,
     pub(crate) statics: HashMap<LocalId, Rc<RefCell<Value>>>,
     frames: Vec<Frame>,
     pub(crate) outputs: Vec<RuntimeOutput>,
+    output_bytes: usize,
     pub(crate) last_error: i32,
     pub(crate) rng: u64,
     globals_initialized: bool,
@@ -104,6 +106,39 @@ pub struct Interpreter<'a> {
     pub(crate) chart: ChartState,
     pub(crate) debug: Option<Box<crate::debug::DebugRuntime>>,
     pub(crate) profile: Option<Box<crate::profile::ProfileRuntime>>,
+}
+
+pub(crate) struct MemoryReservation {
+    budget: Rc<RefCell<ExecutionBudget>>,
+    bytes: usize,
+}
+
+impl Drop for MemoryReservation {
+    fn drop(&mut self) {
+        if let Ok(mut state) = self.budget.try_borrow_mut() {
+            state.memory_used = state.memory_used.saturating_sub(self.bytes);
+        }
+    }
+}
+
+fn runtime_output_bytes(output: &RuntimeOutput) -> usize {
+    let base = std::mem::size_of::<RuntimeOutput>();
+    let extra = match output {
+        RuntimeOutput::Print(text)
+        | RuntimeOutput::Alert(text)
+        | RuntimeOutput::Comment(text)
+        | RuntimeOutput::ChartObjectChanged(text)
+        | RuntimeOutput::ChartObjectDeleted(text) => text.len(),
+        RuntimeOutput::Warning(diagnostic) => diagnostic.message.len().saturating_add(
+            diagnostic
+                .notes
+                .iter()
+                .map(String::len)
+                .fold(0usize, usize::saturating_add),
+        ),
+        RuntimeOutput::ChartRedraw => 0,
+    };
+    base.saturating_add(extra)
 }
 
 pub fn runtime_error(code: Code, span: Span, message: impl Into<String>) -> Diagnostic {
@@ -257,6 +292,7 @@ impl<'a> Interpreter<'a> {
     }
 
     pub(crate) fn debug_outputs_take(&mut self) -> Vec<RuntimeOutput> {
+        self.release_output_memory();
         std::mem::take(&mut self.outputs)
     }
 
@@ -281,10 +317,12 @@ impl<'a> Interpreter<'a> {
             custom_initialized: false,
             custom_prev_calculated: 0,
             custom_source_fingerprint: 0,
+            custom_history_times: Vec::new(),
             globals: Vec::new(),
             statics: HashMap::new(),
             frames: Vec::new(),
             outputs: Vec::new(),
+            output_bytes: 0,
             last_error: 0,
             rng: 0x1234_5678_9ABC_DEF0,
             globals_initialized: false,
@@ -334,6 +372,7 @@ impl<'a> Interpreter<'a> {
 
     pub(crate) fn into_custom_instance(mut self) -> CustomInstanceState {
         self.frames.clear();
+        self.release_output_memory();
         self.outputs.clear();
         CustomInstanceState {
             lowered: self.lowered,
@@ -349,6 +388,7 @@ impl<'a> Interpreter<'a> {
             entry: self.entry,
             custom_depth: self.custom_depth,
             source_fingerprint: self.custom_source_fingerprint,
+            history_times: self.custom_history_times,
         }
     }
 
@@ -369,10 +409,12 @@ impl<'a> Interpreter<'a> {
             custom_initialized: state.initialized,
             custom_prev_calculated: state.prev_calculated,
             custom_source_fingerprint: state.source_fingerprint,
+            custom_history_times: state.history_times,
             globals: state.globals,
             statics: state.statics,
             frames: Vec::new(),
             outputs: Vec::new(),
+            output_bytes: 0,
             last_error: state.last_error,
             rng: state.rng,
             globals_initialized: state.globals_initialized,
@@ -424,7 +466,17 @@ impl<'a> Interpreter<'a> {
     }
 
     pub fn take_outputs(&mut self) -> Vec<RuntimeOutput> {
+        self.release_output_memory();
         std::mem::take(&mut self.outputs)
+    }
+
+    fn release_output_memory(&mut self) {
+        if self.output_bytes > 0 {
+            let bytes = self.output_bytes;
+            self.output_bytes = 0;
+            let mut state = self.budget.borrow_mut();
+            state.memory_used = state.memory_used.saturating_sub(bytes);
+        }
     }
 
     pub fn last_error(&self) -> i32 {
@@ -3589,8 +3641,38 @@ impl<'a> Interpreter<'a> {
         self.last_error = value;
     }
 
-    pub(crate) fn push_output(&mut self, output: RuntimeOutput) {
+    pub(crate) fn push_output(&mut self, output: RuntimeOutput) -> Result<(), Diagnostic> {
+        let bytes = runtime_output_bytes(&output);
+        let limit = self.limits.max_memory_bytes;
+        {
+            let mut state = self.budget.borrow_mut();
+            let next = state.memory_used.saturating_add(bytes);
+            if next > limit {
+                return Err(runtime_error(
+                    Code::RuntimeLimitExceeded,
+                    Span::dummy(),
+                    format!("memory limit of {limit} bytes exceeded"),
+                ));
+            }
+            state.memory_used = next;
+        }
+        self.output_bytes = self.output_bytes.saturating_add(bytes);
         self.outputs.push(output);
+        Ok(())
+    }
+
+    /// Reserves transient native memory against the instance cap for the lifetime of the guard.
+    pub(crate) fn try_reserve_transient(&self, bytes: usize) -> Option<MemoryReservation> {
+        let mut state = self.budget.try_borrow_mut().ok()?;
+        let next = state.memory_used.saturating_add(bytes);
+        if next > self.limits.max_memory_bytes {
+            return None;
+        }
+        state.memory_used = next;
+        Some(MemoryReservation {
+            budget: self.budget.clone(),
+            bytes,
+        })
     }
 
     pub(crate) fn host_now_ms(&self) -> i64 {

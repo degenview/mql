@@ -231,6 +231,10 @@ Reason is shown for every `R`/`W` and for deferred items.
   (§14).
 - **Cancellation/limits:** `IsStopped()` reflects host cancellation; instruction, memory and
   deadline checks stop the script with a clear diagnostic and leave the previous valid buffers.
+- **History rewrites:** persistent `iCustom` children remember the bar times of their series.
+  Extending the series at the end (or updating the forming bar) keeps the child's
+  `prev_calculated`; loading older history, filling a gap, shrinking or otherwise rewriting the
+  series resets the child's cursor to 0 before `OnCalculate`.
 
 ## 6. Types, literals, conversions and formatting
 
@@ -450,7 +454,7 @@ program's metadata for reporting:
 | Instructions | 50,000,000 per top-level call (OnInit/OnCalculate/event, configurable), shared by nested `iCustom` interpreters and native builtin/indicator work; checked every loop/back-edge and call | `MQL4xxx` |
 | Wall-clock deadline | host-provided via the host monotonic tick (`Limits::deadline_seconds`, e.g. 10 s per call), enforced at instruction and native-work boundaries and shared with nested `iCustom` | `MQL4xxx` |
 | Call depth | 128 frames; 64 template depth | `MQL4xxx` |
-| Memory | 64 MiB per instance for arrays/strings/objects and indicator handle buffers, accounted across roots, writes, allocations and nested `iCustom` instances; string ≤ 65,534 chars (measured); arrays ≤ 2,147,483,647 elements and 4 dimensions | `MQL4xxx` |
+| Memory | 64 MiB per instance for arrays/strings/objects, indicator handle buffers, persistent custom child state, queued outputs and transient native copies (reserved before allocation), accounted across roots, writes, allocations and nested `iCustom` instances; string ≤ 65,534 chars (measured); arrays ≤ 2,147,483,647 elements and 4 dimensions | `MQL4xxx` |
 | Outputs | bounded plots/buffers (declared count ≤ 512), objects, alerts and log lines per call; excess produces a diagnostic | `MQL4xxx`/`MQL7xxx` |
 
 The instruction budget resets at every top-level call (cheap `OnCalculate` updates do not
@@ -784,8 +788,13 @@ returns and `_LastError` effects are tested per function when implemented.
   result independently.
 - **Custom instances:** each `iCustom` handle owns a persistent child instance: the source is
   parsed/checked/lowered once, `OnInit` runs once, and later refreshes advance the same child
-  globals/statics/state with its own `prev_calculated`. Recursive `iCustom` depth is bounded and
-  nested execution shares the parent call's instruction, deadline and memory budget.
+  globals/statics/state with its own `prev_calculated`. The child's bar-time history resets that
+  cursor when older bars are prepended or a gap is filled. Recursive `iCustom` depth is bounded
+  and nested execution shares the parent call's instruction, deadline and memory budget.
+- **Reads and transient memory:** `CopyBuffer` borrows the selected buffer and host bar slice
+  and copies only the requested range; its transient values are reserved against the instance
+  memory cap before allocation. Queued runtime outputs are charged to the same cap until the
+  host takes them.
 - **Built-in indicator handles:** `iMA`, `iRSI`, `iATR`, `iMACD`, `iBands`, `iStochastic`,
   `iADX`, `iWPR`, `iDeMarker`, `iCCI`, `iStdDev`, `iMomentum`, `iOBV`, `iVolumes`, `iSAR`,
   `iCustom` (further built-ins added from corpus frequency, each measured against MT5). Each
@@ -905,5 +914,5 @@ carried into metadata. `ArrayIsSeries` and `ArrayGetAsSeries` are separate times
 flags, and `BarsCalculated` returns `-1` for an invalid handle. `iCustom` handles keep a
 persistent child instance (compiled and initialized once) and advance `OnCalculate` with its
 own `prev_calculated`. Regression tests cover stale-handle refresh, handle chaining, persistent
-custom state, handler signatures, per-call budgets, deadlines, cumulative memory limits and
-linear array loops.
+custom state, history-rewrite cursor reset, handler signatures, per-call budgets, deadlines,
+cumulative memory limits, queued-output accounting and linear array loops.

@@ -1248,28 +1248,43 @@ pub(crate) fn invoke(
                 }
                 RefreshOutcome::Unavailable => return Ok(Value::Int(-1)),
             }
-            let Some(handle_data) = interp.indicator.handles.get(&handle).cloned() else {
+            let max_copy = interp
+                .indicator
+                .handles
+                .get(&handle)
+                .and_then(|handle| handle.buffers.get(buffer_number as usize))
+                .map_or(0, |buffer| {
+                    usize::try_from(count.max(0))
+                        .unwrap_or(usize::MAX)
+                        .min(buffer.len())
+                });
+            let transient_bytes = max_copy.saturating_mul(
+                std::mem::size_of::<f64>().saturating_add(std::mem::size_of::<Value>()),
+            );
+            let Some(_reservation) = interp.try_reserve_transient(transient_bytes) else {
+                interp.set_last_error(4004);
                 return Ok(Value::Int(-1));
             };
-            let Some(buffer) = handle_data.buffers.get(buffer_number as usize) else {
-                return Ok(Value::Int(-1));
+            interp.charge_work(max_copy.max(1) as u64, span)?;
+            let (values, date_start, source_len) = {
+                let Some(handle_data) = interp.indicator.handles.get(&handle) else {
+                    return Ok(Value::Int(-1));
+                };
+                let Some(buffer) = handle_data.buffers.get(buffer_number as usize) else {
+                    return Ok(Value::Int(-1));
+                };
+                let bars = interp
+                    .host_ref()
+                    .bars(&handle_data.symbol, handle_data.period);
+                let source_len = bars.map(<[Bar]>::len);
+                let (values, date_start) = select_handle_values(buffer, bars, &start, count);
+                (values, date_start, source_len)
             };
-            let bars = interp
-                .host_ref()
-                .bars(&handle_data.symbol, handle_data.period)
-                .map(|bars| bars.to_vec());
-            let (values, date_start) = select_handle_values(buffer, bars.as_deref(), &start, count);
             let copied = values.len() as i64;
             if args.len() > 4 {
                 let target = value_mut(args, 4, span)?;
                 if matches!(target, Value::Array(array) if array.is_buffer) {
-                    write_indicator_buffer_copy(
-                        target,
-                        &values,
-                        &start,
-                        date_start,
-                        bars.as_deref(),
-                    );
+                    write_indicator_buffer_copy(target, &values, &start, date_start, source_len);
                 } else {
                     let elements: Vec<Value> = values.into_iter().map(Value::Float).collect();
                     set_series_array(target, elements, Value::Float(0.0));
@@ -1971,7 +1986,7 @@ pub(crate) fn invoke(
                         object_type_name(object_type),
                         object_type
                     ),
-                );
+                )?;
             }
             idx += 1;
             let window = optional_integer(args, idx, 0, span)? as i32;
@@ -1999,14 +2014,14 @@ pub(crate) fn invoke(
                 double_props: std::collections::BTreeMap::new(),
                 string_props: std::collections::BTreeMap::new(),
             });
-            interp.push_output(RuntimeOutput::ChartObjectChanged(name));
+            interp.push_output(RuntimeOutput::ChartObjectChanged(name))?;
             Ok(Value::Bool(true))
         }
         ObjectDelete => {
             let (chart_id, name, _) = parse_chart_and_name(interp, args, span)?;
             if let Some(index) = find_object_index(interp, chart_id, &name) {
                 interp.chart.objects.remove(index);
-                interp.push_output(RuntimeOutput::ChartObjectDeleted(name));
+                interp.push_output(RuntimeOutput::ChartObjectDeleted(name))?;
                 Ok(Value::Bool(true))
             } else {
                 Ok(Value::Bool(false))
@@ -2112,7 +2127,7 @@ pub(crate) fn invoke(
             interp.chart.objects = keep;
             let count = removed_names.len() as i64;
             for name in removed_names {
-                interp.push_output(RuntimeOutput::ChartObjectDeleted(name));
+                interp.push_output(RuntimeOutput::ChartObjectDeleted(name))?;
             }
             Ok(Value::Int(count))
         }
@@ -2137,7 +2152,7 @@ pub(crate) fn invoke(
             if let Some(point) = object.points.get_mut(slot) {
                 *point = (time, price);
             }
-            interp.push_output(RuntimeOutput::ChartObjectChanged(name));
+            interp.push_output(RuntimeOutput::ChartObjectChanged(name))?;
             Ok(Value::Bool(true))
         }
         ObjectSetInteger => Ok(Value::Bool(set_object_property(
@@ -2187,7 +2202,7 @@ pub(crate) fn invoke(
         ChartNext => Ok(Value::Int(-1)),
         ChartRedraw => {
             interp.chart.redraws = interp.chart.redraws.saturating_add(1);
-            interp.push_output(RuntimeOutput::ChartRedraw);
+            interp.push_output(RuntimeOutput::ChartRedraw)?;
             Ok(Value::Void)
         }
         ChartWindowFind => Ok(Value::Int(0)),
@@ -2277,14 +2292,14 @@ pub(crate) fn invoke(
             for arg in args.iter() {
                 line.push_str(&interp.value_to_string(&arg.value)?);
             }
-            interp.push_output(RuntimeOutput::Print(line));
+            interp.push_output(RuntimeOutput::Print(line))?;
             Ok(Value::Void)
         }
         PrintFormat => {
             let format = string(args, 0, span)?;
             let values: Vec<Value> = args.iter().skip(1).map(|arg| arg.value.clone()).collect();
             let line = format_mql(&format, &values, span)?;
-            interp.push_output(RuntimeOutput::Print(line));
+            interp.push_output(RuntimeOutput::Print(line))?;
             Ok(Value::Void)
         }
         Comment => {
@@ -2292,7 +2307,7 @@ pub(crate) fn invoke(
             for arg in args.iter() {
                 line.push_str(&interp.value_to_string(&arg.value)?);
             }
-            interp.push_output(RuntimeOutput::Comment(line));
+            interp.push_output(RuntimeOutput::Comment(line))?;
             Ok(Value::Void)
         }
         Alert => {
@@ -2300,7 +2315,7 @@ pub(crate) fn invoke(
             for arg in args.iter() {
                 line.push_str(&interp.value_to_string(&arg.value)?);
             }
-            interp.push_output(RuntimeOutput::Alert(line));
+            interp.push_output(RuntimeOutput::Alert(line))?;
             Ok(Value::Void)
         }
         GetLastError => Ok(Value::Int(i64::from(interp.last_error))),
@@ -3218,7 +3233,7 @@ fn write_indicator_buffer_copy(
     values: &[f64],
     start: &Value,
     date_start: Option<usize>,
-    source_bars: Option<&[Bar]>,
+    source_len: Option<usize>,
 ) {
     let Value::Array(array) = target else {
         return;
@@ -3228,7 +3243,7 @@ fn write_indicator_buffer_copy(
         return;
     }
     let begin = if let Some(index) = date_start {
-        let source_len = source_bars.map_or(len, |bars| bars.len());
+        let source_len = source_len.unwrap_or(len);
         let signed = len as isize - source_len as isize + index as isize;
         signed.max(0) as usize
     } else {
@@ -3989,6 +4004,13 @@ fn build_custom_instance(
     Ok(Some(Box::new(child.into_custom_instance())))
 }
 
+fn history_was_rewritten(old_times: &[i64], new_times: &[i64]) -> bool {
+    if old_times.is_empty() {
+        return false;
+    }
+    new_times.len() < old_times.len() || new_times.get(..old_times.len()) != Some(old_times)
+}
+
 fn refresh_custom_handle(
     interp: &mut Interpreter<'_>,
     id: i64,
@@ -4031,7 +4053,7 @@ fn refresh_custom_handle(
         .handles
         .get_mut(&id)
         .and_then(|handle| handle.custom.take());
-    let state = match existing {
+    let mut state = match existing {
         Some(state) if state.source_fingerprint == fingerprint => state,
         existing => {
             if let Some(old) = existing {
@@ -4057,6 +4079,44 @@ fn refresh_custom_handle(
             }
         }
     };
+    let current_count = interp
+        .host_ref()
+        .bars(symbol, period)
+        .map_or(0, <[Bar]>::len);
+    let old_history_bytes = state
+        .history_times
+        .len()
+        .saturating_mul(std::mem::size_of::<i64>());
+    let new_history_bytes = current_count.saturating_mul(std::mem::size_of::<i64>());
+    let Some(history_reservation) = interp.try_reserve_transient(new_history_bytes) else {
+        if let Some(handle) = interp.indicator.handles.get_mut(&id) {
+            handle.custom = Some(state);
+        }
+        mark_handle_failed(interp, id, entry);
+        return Err(runtime_error(
+            Code::RuntimeLimitExceeded,
+            span,
+            format!(
+                "memory limit of {} bytes exceeded",
+                interp.limits.max_memory_bytes
+            ),
+        ));
+    };
+    let current_times: Vec<i64> = interp
+        .host_ref()
+        .bars(symbol, period)
+        .map(|bars| bars.iter().map(|bar| bar.time).collect())
+        .unwrap_or_default();
+    drop(history_reservation);
+    let history_rewritten = history_was_rewritten(&state.history_times, &current_times);
+    {
+        let mut budget = interp.budget.borrow_mut();
+        budget.memory_used = budget
+            .memory_used
+            .saturating_sub(old_history_bytes)
+            .saturating_add(new_history_bytes);
+    }
+    state.history_times = current_times;
     let limits = interp.limits.clone();
     let budget = interp.budget.clone();
     let scoped = ScopedHost {
@@ -4065,6 +4125,9 @@ fn refresh_custom_handle(
         period,
     };
     let mut child = Interpreter::from_custom_instance(*state, &scoped, limits, budget);
+    if history_rewritten {
+        child.custom_prev_calculated = 0;
+    }
     let mut init_failed = false;
     let outcome = (|| -> Result<Option<Vec<Vec<f64>>>, Diagnostic> {
         if !child.custom_initialized {
@@ -4784,7 +4847,7 @@ fn set_object_property(
                 object_property_name(property),
                 property
             ),
-        );
+        )?;
     }
     let remaining = args.len().saturating_sub(idx + 1);
     let (modifier, value_index) = if remaining >= 2 {
@@ -4809,7 +4872,7 @@ fn set_object_property(
             object.set_string(property, modifier, string(args, value_index, span)?)
         }
     }
-    interp.push_output(RuntimeOutput::ChartObjectChanged(name));
+    interp.push_output(RuntimeOutput::ChartObjectChanged(name))?;
     Ok(true)
 }
 
@@ -4830,7 +4893,7 @@ fn get_object_property(
                 object_property_name(property),
                 property
             ),
-        );
+        )?;
     }
     let modifier = if args.len() > idx + 1 {
         integer(args, idx + 1, span)? as i32
@@ -4897,7 +4960,12 @@ fn chart_property_head(
     Ok((chart_id, property))
 }
 
-fn push_chart_warning(interp: &mut Interpreter<'_>, span: Span, message: String) {
+fn push_chart_warning(
+    interp: &mut Interpreter<'_>,
+    span: Span,
+    message: String,
+) -> Result<(), Diagnostic> {
     let diagnostic = Diagnostic::warning(Code::UnsupportedFeature, span, message);
-    interp.push_output(RuntimeOutput::Warning(diagnostic));
+    interp.push_output(RuntimeOutput::Warning(diagnostic))?;
+    Ok(())
 }

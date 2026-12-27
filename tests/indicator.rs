@@ -85,6 +85,8 @@ impl Host for TestHost {
             Some(LOOP_INDICATOR)
         } else if name == "Counter" {
             Some(COUNTER_INDICATOR)
+        } else if name == "History" {
+            Some(HISTORY_INDICATOR)
         } else {
             None
         }
@@ -117,6 +119,26 @@ int OnCalculate(const int rates_total, const int prev_calculated, const datetime
     for(int i = 0; i < rates_total; i++)
         Out[i] = (double)calls * 1000.0 + last_prev;
     return rates_total;
+}
+"#;
+
+const HISTORY_INDICATOR: &str = r#"
+#property indicator_chart_window
+#property indicator_buffers 2
+#property indicator_plots 2
+double Prev[];
+double Seen[];
+int OnInit()
+{
+    SetIndexBuffer(0, Prev, INDICATOR_DATA);
+    SetIndexBuffer(1, Seen, INDICATOR_DATA);
+    return INIT_SUCCEEDED;
+}
+int OnCalculate(const int rates_total, const int prev_calculated, const datetime &time[], const double &open[], const double &high[], const double &low[], const double &close[], const long &tick_volume[], const long &volume[], const int &spread[])
+{
+    Seen[rates_total - 1] = (double)rates_total;
+    Prev[rates_total - 1] = (double)prev_calculated;
+    return 1;
 }
 "#;
 
@@ -1703,4 +1725,61 @@ int OnCalculate(const int rates_total, const int prev_calculated, const datetime
     assert_eq!(interp.run_on_init().unwrap(), 0);
     let error = interp.run_on_calculate(0).unwrap_err();
     assert_eq!(error.code.id(), "MQL4008");
+}
+
+#[test]
+fn prepended_history_resets_the_child_prev_calculated() {
+    let source = r#"
+#property indicator_chart_window
+#property indicator_buffers 1
+#property indicator_plots 1
+double Out[];
+int handle = INVALID_HANDLE;
+int OnInit()
+{
+    SetIndexBuffer(0, Out, INDICATOR_DATA);
+    handle = iCustom(_Symbol, _Period, "History");
+    return handle == INVALID_HANDLE ? INIT_FAILED : INIT_SUCCEEDED;
+}
+int OnCalculate(const int rates_total, const int prev_calculated, const datetime &time[], const double &open[], const double &high[], const double &low[], const double &close[], const long &tick_volume[], const long &volume[], const int &spread[])
+{
+    double values[];
+    int copied = CopyBuffer(handle, 0, 0, 1, values);
+    Out[rates_total - 1] = copied == 1 ? values[0] : -1.0;
+    return rates_total;
+}
+"#;
+    let parsed = parse(source, &ParseOptions::default());
+    assert!(
+        parsed.diagnostics.is_empty(),
+        "{}",
+        parsed.render_diagnostics()
+    );
+    let checked = parsed.check();
+    assert!(checked.is_ok(), "{:?}", checked.diagnostics);
+    let lowered = lower(checked.program);
+    let mut interp = Interpreter::new_owned(
+        lowered,
+        Box::new(TestHost::new(make_bars(4))),
+        Limits::default(),
+    );
+    assert_eq!(interp.run_on_init().unwrap(), 0);
+    let first = interp.run_on_calculate(0).unwrap();
+    assert_eq!(first.buffers[0].values[3], 0.0);
+
+    assert!(interp.set_host(Box::new(TestHost::new(make_bars(5)))));
+    let second = interp.run_on_calculate(first.return_value).unwrap();
+    assert_eq!(second.buffers[0].values[4], 1.0);
+
+    let mut prepended = make_bars(6);
+    let base = 1_700_000_000;
+    for (index, bar) in prepended.iter_mut().enumerate() {
+        bar.time = base - 3_600 + index as i64 * 3_600;
+    }
+    assert!(interp.set_host(Box::new(TestHost::new(prepended))));
+    let third = interp.run_on_calculate(second.return_value).unwrap();
+    assert_eq!(
+        third.buffers[0].values[5], 0.0,
+        "prepended history must reset the child's prev_calculated"
+    );
 }

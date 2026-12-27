@@ -290,3 +290,20 @@ int OnCalculate(const int rates_total, const int prev_calculated, const datetime
     let result = interp.run_on_calculate(0).unwrap();
     assert_eq!(result.buffers[0].values[15999], 31998.0);
 }
+
+#[test]
+fn queued_output_is_bounded_by_the_memory_limit() {
+    let source = r#"
+int Spam()
+{
+    for(int i = 0; i < 100; i++)
+        Print("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+    return 0;
+}
+"#;
+    let limits = Limits {
+        max_memory_bytes: 2_048,
+        ..Limits::default()
+    };
+    assert_eq!(run(source, "Spam", limits), Err("MQL4008".to_owned()));
+}

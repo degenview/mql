@@ -151,6 +151,8 @@ pub struct CustomInstanceState {
     pub entry: u64,
     pub custom_depth: u8,
     pub source_fingerprint: u64,
+    /// Bar times of the child's series from the last refresh, used to detect history rewrites.
+    pub history_times: Vec<i64>,
 }
 
 #[derive(Clone, Debug)]
@@ -234,6 +236,12 @@ pub fn custom_instance_bytes(state: &CustomInstanceState) -> usize {
         }
     }
     bytes = bytes.saturating_add(indicator_state_bytes(&state.indicator));
+    bytes = bytes.saturating_add(
+        state
+            .history_times
+            .len()
+            .saturating_mul(std::mem::size_of::<i64>()),
+    );
     bytes
 }
 
