@@ -4,6 +4,7 @@ use super::value::LValue;
 use std::collections::HashMap;
 
 use crate::indicator::IndicatorMetadata;
+use crate::lower::LoweredProgram;
 use crate::runtime::value::Value;
 
 #[derive(Clone, Debug)]
@@ -108,6 +109,9 @@ pub struct IndicatorState {
     pub timer_millisecond: bool,
     pub handles: HashMap<i64, IndicatorHandle>,
     pub next_handle: i64,
+    /// Compiled `iCustom` indicators by name, each with the source it came from, so that
+    /// computing a handle again does not compile it again.
+    pub custom_programs: HashMap<String, (String, LoweredProgram)>,
     pub custom_events: Vec<(i64, i64, f64, String)>,
 }
 
@@ -123,6 +127,7 @@ impl IndicatorState {
             timer_millisecond: false,
             handles: HashMap::new(),
             next_handle: 10,
+            custom_programs: HashMap::new(),
             custom_events: Vec::new(),
         }
     }

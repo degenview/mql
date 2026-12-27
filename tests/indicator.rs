@@ -1277,3 +1277,30 @@ int OnCalculate(const int rates_total, const int prev_calculated, const int begi
     let mut interp = Interpreter::new(lower(checked.program), &host, Limits::default());
     assert_eq!(interp.run_on_init().expect("OnInit"), 1);
 }
+
+#[test]
+fn an_icustom_handle_follows_the_bars() {
+    let source = r#"
+#property indicator_chart_window
+#property indicator_buffers 1
+#property indicator_plots 1
+double Latest[];
+int saved;
+int OnInit()
+{
+    SetIndexBuffer(0, Latest, INDICATOR_DATA);
+    saved = iCustom(_Symbol, _Period, "Included");
+    return INIT_SUCCEEDED;
+}
+int OnCalculate(const int rates_total, const int prev_calculated, const datetime &time[], const double &open[], const double &high[], const double &low[], const double &close[], const long &tick_volume[], const long &volume[], const int &spread[])
+{
+    double values[];
+    if(CopyBuffer(saved, 0, 0, 1, values) == 1) Latest[rates_total - 1] = values[0];
+    return rates_total;
+}
+"#;
+    let mut interp = owned(source, Limits::default(), make_bars(5));
+    assert_eq!(interp.run_on_init().expect("OnInit"), 0);
+    assert_eq!(calculate(&mut interp, make_bars(5)).last(), Some(&15.0));
+    assert_eq!(calculate(&mut interp, make_bars(8)).last(), Some(&24.0));
+}

@@ -9,7 +9,7 @@ use super::indicator::{BufferBinding, IndicatorHandle, IndicatorSpec};
 use super::interpreter::{CallArg, Interpreter, RuntimeOutput, runtime_error};
 use super::value::*;
 use crate::diagnostic::{Code, Diagnostic};
-use crate::lower::{BuiltinId, StringMethodId};
+use crate::lower::{BuiltinId, LoweredProgram, StringMethodId};
 use crate::runtime::value::patch_exponent;
 use crate::span::Span;
 use crate::{ParseOptions, parse};
@@ -3297,7 +3297,7 @@ fn compute_indicator(
 
 /// Runs a saved indicator for `iCustom` in its own interpreter over `symbol`/`period`.
 fn compute_custom_indicator(
-    interp: &Interpreter<'_>,
+    interp: &mut Interpreter<'_>,
     symbol: &str,
     period: i32,
     name: &str,
@@ -3307,26 +3307,7 @@ fn compute_custom_indicator(
     if interp.custom_depth >= MAX_CUSTOM_DEPTH {
         return None;
     }
-    let source = interp.host_ref().custom_indicator_source(name)?.to_owned();
-    let parsed = {
-        let files = |path: &str, _including: &str| interp.host_ref().custom_indicator_file(path);
-        parse(
-            &source,
-            &ParseOptions {
-                files: &files,
-                root_name: "indicator.mq5",
-                ..ParseOptions::default()
-            },
-        )
-    };
-    if !parsed.is_ok() {
-        return None;
-    }
-    let checked = parsed.check();
-    if !checked.is_ok() {
-        return None;
-    }
-    let lowered = crate::lower::lower(checked.program);
+    let lowered = custom_program(interp, name)?;
     let scoped = ScopedHost {
         inner: interp.host_ref(),
         symbol: symbol.to_owned(),
@@ -3355,6 +3336,40 @@ fn compute_custom_indicator(
         buffers.push(Vec::new());
     }
     Some(buffers)
+}
+
+/// The compiled form of the saved indicator `name`, compiled once for each source it has had.
+fn custom_program(interp: &mut Interpreter<'_>, name: &str) -> Option<LoweredProgram> {
+    let source = interp.host_ref().custom_indicator_source(name)?.to_owned();
+    if let Some((compiled, lowered)) = interp.indicator.custom_programs.get(name)
+        && *compiled == source
+    {
+        return Some(lowered.clone());
+    }
+    let parsed = {
+        let files = |path: &str, _including: &str| interp.host_ref().custom_indicator_file(path);
+        parse(
+            &source,
+            &ParseOptions {
+                files: &files,
+                root_name: "indicator.mq5",
+                ..ParseOptions::default()
+            },
+        )
+    };
+    if !parsed.is_ok() {
+        return None;
+    }
+    let checked = parsed.check();
+    if !checked.is_ok() {
+        return None;
+    }
+    let lowered = crate::lower::lower(checked.program);
+    interp
+        .indicator
+        .custom_programs
+        .insert(name.to_owned(), (source, lowered.clone()));
+    Some(lowered)
 }
 
 const MAX_CUSTOM_DEPTH: u8 = 4;
