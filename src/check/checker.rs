@@ -1876,6 +1876,19 @@ impl Checker<'_> {
                         }
                     }
                     Type::String => {
+                        if matches!(name_text.as_str(), "TrimLeft" | "TrimRight" | "Split")
+                            && !self.is_lvalue(*target)
+                        {
+                            let target_span =
+                                self.tree.expr(*target).map_or(span, |expr| expr.span);
+                            self.report(
+                                Code::InvalidAssignmentTarget,
+                                target_span,
+                                format!(
+                                    "string method '{name_text}' needs a modifiable string receiver"
+                                ),
+                            );
+                        }
                         let result = self.check_string_method(&name_text, args, span);
                         self.bindings
                             .uses

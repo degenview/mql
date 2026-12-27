@@ -667,7 +667,7 @@ Remaining approximations are recorded in `docs/known-differences.md`: MT5's 16th
 rounding artifacts on some values, `NormalizeDouble` digits above the common 0-8 range,
 allocator-dependent `StringBufferLen`, odd `StringToTime`/`StringToColor` partial inputs,
 `PrintFormat` special-value casing/unmeasured specifiers, unmeasured array operation edge cases,
-literal-receiver lvalue diagnostics for three string methods, terminal timezone settings
+terminal timezone settings
 (stage 4/5 host clock) and unmeasured terminal runtime error codes. `TerminalInfo*`/`MQLInfo*`
 return neutral zero/empty values until the app host supplies properties.
 
