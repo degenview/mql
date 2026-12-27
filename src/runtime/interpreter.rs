@@ -112,7 +112,7 @@ pub struct Interpreter<'a> {
     calculated_times: Vec<i64>,
     /// The last `OnCalculate` failed, so nothing counts as calculated.
     recalculate: bool,
-    calculated_closed_hash: u64,
+    calculated_closed_bars: Vec<u64>,
     calculated_history_revision: Option<u64>,
     pub(crate) globals: Vec<Rc<RefCell<Value>>>,
     pub(crate) statics: HashMap<LocalId, Rc<RefCell<Value>>>,
@@ -339,7 +339,7 @@ impl<'a> Interpreter<'a> {
             custom_source_fingerprint: 0,
             calculated_times: Vec::new(),
             recalculate: false,
-            calculated_closed_hash: 0,
+            calculated_closed_bars: Vec::new(),
             calculated_history_revision: None,
             globals: Vec::new(),
             statics: HashMap::new(),
@@ -412,7 +412,7 @@ impl<'a> Interpreter<'a> {
             source_fingerprint: self.custom_source_fingerprint,
             calculated_times: self.calculated_times,
             recalculate: self.recalculate,
-            calculated_closed_hash: self.calculated_closed_hash,
+            calculated_closed_bars: self.calculated_closed_bars,
             calculated_history_revision: self.calculated_history_revision,
         }
     }
@@ -436,7 +436,7 @@ impl<'a> Interpreter<'a> {
             custom_source_fingerprint: state.source_fingerprint,
             calculated_times: state.calculated_times,
             recalculate: state.recalculate,
-            calculated_closed_hash: state.calculated_closed_hash,
+            calculated_closed_bars: state.calculated_closed_bars,
             calculated_history_revision: state.calculated_history_revision,
             globals: state.globals,
             statics: state.statics,
@@ -3628,11 +3628,15 @@ impl<'a> Interpreter<'a> {
             false
         } else if let Some(revision) = current_revision {
             self.calculated_history_revision != Some(revision)
-        } else if carried.is_some() {
-            let old_closed_len = old_len.saturating_sub(1);
-            old_closed_len > 0
-                && (bars.len() < old_closed_len
-                    || bars_prefix_hash(&bars, old_closed_len) != self.calculated_closed_hash)
+        } else if let Some(dropped) = carried {
+            let old_closed = &self.calculated_closed_bars;
+            let retained_closed = old_closed.len().saturating_sub(dropped);
+            bars.len() < retained_closed
+                || old_closed
+                    .iter()
+                    .skip(dropped)
+                    .zip(bars.iter().take(retained_closed))
+                    .any(|(old, bar)| *old != bar_signature(bar))
         } else {
             // Timestamps already disagree; `carried` is None and the cursor resets below.
             false
@@ -3649,10 +3653,10 @@ impl<'a> Interpreter<'a> {
         let closed_len = times.len().saturating_sub(1);
         self.calculated_times = times;
         self.calculated_history_revision = current_revision;
-        self.calculated_closed_hash = if current_revision.is_some() {
-            0
+        self.calculated_closed_bars = if current_revision.is_some() {
+            Vec::new()
         } else {
-            bars_prefix_hash(&bars, closed_len)
+            bars.iter().take(closed_len).map(bar_signature).collect()
         };
         self.recalculate = true;
         let kind = self.lowered.indicator.calculate_kind;
@@ -3862,23 +3866,20 @@ fn invalid_new(span: Span, message: &str) -> Diagnostic {
 
 /// How many bars left the front of the history since `old`, if that and new bars at the end
 /// are all that changed.
-fn bars_prefix_hash(bars: &[Bar], count: usize) -> u64 {
+fn bar_signature(bar: &Bar) -> u64 {
     let mut hash = 0xCBF2_9CE4_8422_2325u64;
     let mut mix = |value: u64| {
         hash ^= value;
         hash = hash.wrapping_mul(0x0000_0100_0000_01B3);
     };
-    mix(count as u64);
-    for bar in bars.iter().take(count) {
-        mix(bar.time as u64);
-        mix(bar.open.to_bits());
-        mix(bar.high.to_bits());
-        mix(bar.low.to_bits());
-        mix(bar.close.to_bits());
-        mix(bar.tick_volume as u64);
-        mix(bar.real_volume as u64);
-        mix(bar.spread as u64);
-    }
+    mix(bar.time as u64);
+    mix(bar.open.to_bits());
+    mix(bar.high.to_bits());
+    mix(bar.low.to_bits());
+    mix(bar.close.to_bits());
+    mix(bar.tick_volume as u64);
+    mix(bar.real_volume as u64);
+    mix(bar.spread as u64);
     hash
 }
 

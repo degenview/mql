@@ -1252,34 +1252,7 @@ pub(crate) fn invoke(
                 }
                 RefreshOutcome::Unavailable => return Ok(Value::Int(-1)),
             }
-            let max_copy = interp
-                .indicator
-                .handles
-                .get(&handle)
-                .and_then(|handle| handle.buffers.get(buffer_number as usize))
-                .map_or(0, |buffer| {
-                    usize::try_from(count.max(0))
-                        .unwrap_or(usize::MAX)
-                        .min(buffer.len())
-                });
-            let transient_bytes = max_copy.saturating_mul(
-                std::mem::size_of::<f64>().saturating_add(std::mem::size_of::<Value>()),
-            );
-            let Some(_reservation) = interp.try_reserve_transient(transient_bytes) else {
-                interp.set_last_error(4004);
-                return Ok(Value::Int(-1));
-            };
-            interp.charge_work(max_copy.max(1) as u64, span)?;
-            if interp
-                .indicator
-                .handles
-                .get(&handle)
-                .is_some_and(|handle| handle.custom.is_some() && handle.calculated == 0)
-            {
-                interp.set_last_error(4806);
-                return Ok(Value::Int(-1));
-            }
-            let (values, date_start, source_len) = {
+            let selection = {
                 let Some(handle_data) = interp.indicator.handles.get(&handle) else {
                     return Ok(Value::Int(-1));
                 };
@@ -1289,11 +1262,42 @@ pub(crate) fn invoke(
                 let bars = interp
                     .host_ref()
                     .bars(&handle_data.symbol, handle_data.period);
-                let source_len = bars.map(<[Bar]>::len);
-                let (values, date_start) =
-                    select_handle_values(buffer, handle_data.shift, bars, &start, count);
-                (values, date_start, source_len)
+                let Some(selection) =
+                    select_handle_range(buffer.len(), handle_data.shift, bars, &start, count)
+                else {
+                    return Ok(Value::Int(0));
+                };
+                selection
             };
+            let copy_len = selection.len();
+            let transient_bytes = copy_len.saturating_mul(
+                std::mem::size_of::<f64>().saturating_add(std::mem::size_of::<Value>()),
+            );
+            let Some(_reservation) = interp.try_reserve_transient(transient_bytes) else {
+                interp.set_last_error(4004);
+                return Ok(Value::Int(-1));
+            };
+            interp.charge_work(copy_len.max(1) as u64, span)?;
+            if interp
+                .indicator
+                .handles
+                .get(&handle)
+                .is_some_and(|handle| handle.custom.is_some() && handle.calculated == 0)
+            {
+                interp.set_last_error(4806);
+                return Ok(Value::Int(-1));
+            }
+            let values = {
+                let Some(handle_data) = interp.indicator.handles.get(&handle) else {
+                    return Ok(Value::Int(-1));
+                };
+                let Some(buffer) = handle_data.buffers.get(buffer_number as usize) else {
+                    return Ok(Value::Int(-1));
+                };
+                selection.copy_from(buffer, handle_data.shift)
+            };
+            let date_start = selection.date_start;
+            let source_len = selection.source_len;
             let copied = values.len() as i64;
             if args.len() > 4 {
                 let target = value_mut(args, 4, span)?;
@@ -4697,51 +4701,75 @@ fn sar_values(bars: &[Bar], step: f64, maximum: f64) -> Vec<f64> {
     out
 }
 
-fn select_handle_values(
-    values: &[f64],
+struct HandleSelection {
+    begin: i64,
+    end: i64,
+    date_start: Option<usize>,
+    source_len: Option<usize>,
+}
+
+impl HandleSelection {
+    fn len(&self) -> usize {
+        usize::try_from(self.end.saturating_sub(self.begin)).unwrap_or(usize::MAX)
+    }
+
+    fn copy_from(&self, values: &[f64], shift: i64) -> Vec<f64> {
+        (self.begin..self.end)
+            .map(|index| shifted_buffer_value(values, shift, index))
+            .collect()
+    }
+}
+
+fn select_handle_range(
+    values_len: usize,
     shift: i64,
     bars: Option<&[Bar]>,
     start_value: &Value,
     count: i64,
-) -> (Vec<f64>, Option<usize>) {
-    if values.is_empty() || count <= 0 {
-        return (Vec::new(), None);
+) -> Option<HandleSelection> {
+    if values_len == 0 || count <= 0 {
+        return None;
     }
     if let Value::Datetime(start_time) = start_value {
-        let Some(bars) = bars else {
-            return (Vec::new(), None);
-        };
-        if bars.len() != values.len() {
-            return (Vec::new(), None);
+        let bars = bars?;
+        if bars.len() != values_len {
+            return None;
         }
         let index = bars.partition_point(|bar| bar.time < *start_time);
         if index >= bars.len() {
-            return (Vec::new(), None);
+            return None;
         }
         let end = index.saturating_add(usize::try_from(count).unwrap_or(usize::MAX));
         let end = end.min(bars.len());
-        let selected = (index..end)
-            .map(|bar_index| shifted_buffer_value(values, shift, bar_index as i64))
-            .collect();
-        return (selected, Some(index));
+        if end <= index {
+            return None;
+        }
+        return Some(HandleSelection {
+            begin: index as i64,
+            end: end as i64,
+            date_start: Some(index),
+            source_len: Some(bars.len()),
+        });
     }
     let start = start_value.as_i64().unwrap_or(0);
-    let len = values.len() as i64;
+    let len = values_len as i64;
     let end = len.saturating_sub(start);
     if end <= 0 {
-        return (Vec::new(), None);
+        return None;
     }
     let requested = count.max(0);
     let begin = end.saturating_sub(requested).max(0);
     let domain_end = len.saturating_add(shift.max(0));
     let end = end.min(domain_end);
     if begin >= end {
-        return (Vec::new(), None);
+        return None;
     }
-    let selected = (begin..end)
-        .map(|index| shifted_buffer_value(values, shift, index))
-        .collect();
-    (selected, None)
+    Some(HandleSelection {
+        begin,
+        end,
+        date_start: None,
+        source_len: bars.map(<[Bar]>::len),
+    })
 }
 
 struct ScopedHost<'a> {

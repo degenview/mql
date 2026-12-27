@@ -234,7 +234,10 @@ Reason is shown for every `R`/`W` and for deferred items.
 - **History rewrites:** the runtime tracks each series' closed history, preferring the host's
   optional `Host::history_revision` and otherwise fingerprinting closed bars. Appending a bar
   or updating the forming bar keeps `prev_calculated`; loading older history, filling a gap,
-  shrinking, or correcting any closed bar's values resets the cursor to 0 before `OnCalculate`.
+  shrinking, or correcting any retained closed bar's values resets the cursor to 0 before
+  `OnCalculate`. A rolling window reduces `prev_calculated` by the dropped front bars and
+  compares only the retained closed-bar overlap, so fixed-size windows keep their cursor and
+  aligned buffers.
 
 ## 6. Types, literals, conversions and formatting
 
@@ -794,8 +797,9 @@ returns and `_LastError` effects are tested per function when implemented.
 - **Reads and transient memory:** `CopyBuffer` borrows the selected buffer and host bar slice
   and copies only the requested range; datetime starts use binary search on sorted bar times.
   Applied-price plot shifts are handle metadata applied when selecting: negative offsets read
-  values shifted past the latest bar instead of being rejected. Transient copy values are
-  reserved against the instance memory cap before allocation. Queued runtime outputs are
+  values shifted past the latest bar instead of being rejected. The exact selection range is
+  computed once and its length is used for both transient reservation/charging and copying.
+  Transient copy values are reserved against the instance memory cap before allocation. Queued runtime outputs are
   charged to the same cap until the host takes them, and `PrintFormat` enforces the allowance
   while formatting rather than allocating before the output check.
 - **Built-in indicator handles:** `iMA`, `iRSI`, `iATR`, `iMACD`, `iBands`, `iStochastic`,
@@ -917,6 +921,7 @@ carried into metadata. `ArrayIsSeries` and `ArrayGetAsSeries` are separate times
 flags, and `BarsCalculated` returns `-1` for an invalid handle. `iCustom` handles keep a
 persistent child instance (compiled and initialized once) and advance `OnCalculate` with its
 own `prev_calculated`. Regression tests cover stale-handle refresh, handle chaining, persistent
-custom state, history-rewrite cursor reset including closed-bar corrections, handler
-signatures, per-call budgets, deadlines, cumulative memory limits, queued-output accounting,
-future-shifted `CopyBuffer` reads and linear array loops.
+custom state, history-rewrite cursor reset including closed-bar corrections and rolling
+windows, handler signatures, per-call budgets, deadlines, cumulative memory limits,
+queued-output accounting, future-shifted `CopyBuffer` reads and their exact range accounting,
+and linear array loops.

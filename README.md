@@ -72,10 +72,12 @@ and its reason, is in [docs/design.md](docs/design.md):
   specification and refresh at the first read of each entry, never serving failed refreshes;
   `iCustom` handles keep a persistent child instance and reset its cursor on history rewrites,
   including closed-bar corrections covered by `Host::history_revision` or closed-bar
-  fingerprints; applied-price indicator handles resolve dependencies. `CopyBuffer` reads
-  borrow the host history, support forward-shifted negative offsets, binary-search datetime
-  starts and reserve only the requested range; `PrintFormat` enforces its output allowance
-  while formatting and queued outputs count against the instance memory cap. Event handler signatures are checked (`MQL3034`). Per-call
+  fingerprints, while rolling windows retain their retained-bar cursor; applied-price
+  indicator handles resolve dependencies. `CopyBuffer` reads borrow the host history, support
+  forward-shifted negative offsets, binary-search datetime starts and reserve the exact
+  selected range once for both charging and copying; `PrintFormat` enforces its output
+  allowance while formatting and queued outputs count against the instance memory cap.
+  Event handler signatures are checked (`MQL3034`). Per-call
   instruction/deadline budgets and the per-instance memory cap are shared with native work and
   nested `iCustom` runs. The original `SmaSample` indicator matches
   MetaTrader 5 buffers on exported EURUSD H1 and GBPUSD H4 fixtures

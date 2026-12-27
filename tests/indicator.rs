@@ -2029,3 +2029,32 @@ int OnCalculate(const int rates_total, const int prev_calculated, const datetime
     assert_eq!(out[2], 1.0);
     assert_eq!(out[3], 3.5);
 }
+
+#[test]
+fn rolling_window_keeps_its_retained_cursor_and_buffer_alignment() {
+    const ROLLING: &str = r#"
+#property indicator_chart_window
+#property indicator_buffers 1
+#property indicator_plots 1
+double Mark[];
+void OnInit() { SetIndexBuffer(0, Mark, INDICATOR_DATA); }
+int OnCalculate(const int rates_total, const int prev_calculated, const datetime &time[], const double &open[], const double &high[], const double &low[], const double &close[], const long &tick_volume[], const long &volume[], const int &spread[])
+{
+    for(int i = prev_calculated > 0 ? prev_calculated - 1 : 0; i < rates_total; i++)
+        if(close[i] == 8) Mark[i] = close[i];
+    return prev_calculated;
+}
+"#;
+    let mut interp = on_window(ROLLING, Limits::default(), window(1, 9, ""));
+    let first = interp.run_on_calculate(0).expect("first calculate");
+    assert_eq!(first.return_value, 0);
+    assert_eq!(marked(&first.buffers[0].values), [6]);
+    for (from, at) in [(2, 5), (3, 4)] {
+        assert!(interp.set_host(window(from, 9, "")));
+        let result = interp
+            .run_on_calculate(9)
+            .unwrap_or_else(|error| panic!("from {from}: {error:?}"));
+        assert_eq!(result.return_value, 8, "from {from}");
+        assert_eq!(marked(&result.buffers[0].values), [at], "from {from}");
+    }
+}

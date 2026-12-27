@@ -163,8 +163,9 @@ pub struct CustomInstanceState {
     /// Bar times of the child's last `OnCalculate`.
     pub calculated_times: Vec<i64>,
     pub recalculate: bool,
-    /// Closed-bar fingerprint of the last calculation (fallback when the host has no revision).
-    pub calculated_closed_hash: u64,
+    /// Per-bar fingerprints of closed bars from the last calculation (fallback when the host
+    /// has no history revision).
+    pub calculated_closed_bars: Vec<u64>,
     pub calculated_history_revision: Option<u64>,
 }
 
