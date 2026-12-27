@@ -184,6 +184,8 @@ pub struct IndicatorHandle {
     pub status: HandleStatus,
     /// Bars the indicator reports as calculated, for `BarsCalculated`.
     pub calculated: usize,
+    /// Newest bars a negatively shifted input has no value for. They stay empty (0).
+    pub unreached: usize,
     pub custom: Option<Box<CustomInstanceState>>,
 }
 

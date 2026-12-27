@@ -3036,8 +3036,9 @@ pub(crate) fn format_mql(
         if width_value > remaining {
             return Err(format_limit_error(span, max_bytes));
         }
+        // Rust's formatter panics past `u16::MAX`.
         if let Some(p) = precision
-            && p > remaining
+            && p > remaining.min(usize::from(u16::MAX))
         {
             return Err(format_limit_error(span, max_bytes));
         }
@@ -3682,6 +3683,7 @@ fn make_indicator_handle(
             computed_at: 0,
             status: HandleStatus::Uncalculated,
             calculated: 0,
+            unreached: 0,
             custom: None,
         },
     );
@@ -3690,11 +3692,12 @@ fn make_indicator_handle(
     } else {
         match refresh_handle(interp, id, span) {
             Ok(RefreshOutcome::Ready) => Ok(true),
-            // The chart's own symbol on a timeframe the host has not delivered yet: the
-            // handle is good and fills once the bars arrive.
+            // The handle is good and fills later: the chart's own symbol on a timeframe
+            // the host has not delivered yet, or an input that has not calculated yet.
             Ok(RefreshOutcome::Unavailable)
-                if symbol == interp.host_ref().symbol()
-                    && bars_for(interp, &symbol, period).is_none() =>
+                if waits_for_input(interp, id)
+                    || (symbol == interp.host_ref().symbol()
+                        && bars_for(interp, &symbol, period).is_none()) =>
             {
                 Ok(true)
             }
@@ -3717,6 +3720,15 @@ fn make_indicator_handle(
             Err(error)
         }
     }
+}
+
+/// Whether the handle's applied price is another handle that exists.
+fn waits_for_input(interp: &Interpreter<'_>, id: i64) -> bool {
+    let handles = &interp.indicator.handles;
+    matches!(
+        handles.get(&id).and_then(|handle| handle.spec.price()),
+        Some(AppliedPrice::Handle(input)) if handles.contains_key(input)
+    )
 }
 
 /// Validates a new `iCustom` handle and runs its child `OnInit` once. `OnCalculate` is deferred
@@ -3887,6 +3899,7 @@ fn refresh_handle(
         return refresh_custom_handle(interp, id, &symbol, period, name, inputs, span);
     }
     let mut dependency_values: Option<Vec<f64>> = None;
+    let mut unreached = 0;
     if let Some(AppliedPrice::Handle(dependency_id)) = spec.price() {
         let dependency_id = *dependency_id;
         let dependency_outcome = match refresh_handle(interp, dependency_id, span) {
@@ -3930,6 +3943,16 @@ fn refresh_handle(
             );
         };
         dependency_values = Some(values);
+        unreached = interp
+            .indicator
+            .handles
+            .get(&dependency_id)
+            .map_or(0, |dependency| {
+                let shifted_off = dependency.shift.min(0).unsigned_abs();
+                dependency
+                    .unreached
+                    .saturating_add(usize::try_from(shifted_off).unwrap_or(usize::MAX))
+            });
     }
     let computed = match compute_indicator_buffers(
         interp,
@@ -3946,7 +3969,17 @@ fn refresh_handle(
         }
     };
     match computed {
-        ComputedBuffers::Ready(buffers) => {
+        ComputedBuffers::Ready(mut buffers) => {
+            for buffer in &mut buffers {
+                let reached = buffer.len().saturating_sub(unreached);
+                buffer
+                    .iter_mut()
+                    .skip(reached)
+                    .for_each(|value| *value = 0.0);
+            }
+            if let Some(handle) = interp.indicator.handles.get_mut(&id) {
+                handle.unreached = unreached;
+            }
             set_handle_result(interp, id, HandleStatus::Ready, buffers, entry, span)
         }
         ComputedBuffers::Unavailable => set_handle_result(

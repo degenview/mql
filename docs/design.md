@@ -827,6 +827,10 @@ returns and `_LastError` effects are tested per function when implemented.
   the first time it is read in each entry call, and a failed refresh is never answered with the
   previous buffers. An indicator handle passed as an applied-price selector resolves as a
   dependency; `BarsCalculated` on an invalid or released handle returns `-1` with error 4024.
+  A handle on the chart's symbol is kept when its timeframe has no bars yet, or when its input
+  handle has not calculated yet, and fills later. Where a negatively shifted input has no value
+  for the newest bars, the dependent handle stays empty (0) there (**inferred**, not measured
+  on MT5).
 - **Symbol/timeframe:** `Symbol`, `Period`, `Digits`, `Point`, `SymbolInfoDouble`,
   `SymbolInfoInteger`, `SymbolInfoString`, `SymbolInfoTick`.
 - **Events:** `OnInit`, `OnCalculate` (both signatures), `OnDeinit`, `OnTimer`,

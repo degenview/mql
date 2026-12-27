@@ -1113,7 +1113,17 @@ impl Checker<'_> {
         let span = expr.span;
         let ty = match &expr.kind {
             ExprKind::Error => Type::Error,
-            ExprKind::Int(_) => Type::Int,
+            // The first of int, long and ulong that holds the constant.
+            ExprKind::Int(value) => {
+                let value = *value;
+                if i32::try_from(value).is_ok() {
+                    Type::Int
+                } else if i64::try_from(value).is_ok() {
+                    Type::Long
+                } else {
+                    Type::Ulong
+                }
+            }
             ExprKind::Float(_) => Type::Double,
             ExprKind::String(_) => Type::String,
             ExprKind::Char(_) => Type::Ushort,
@@ -1572,6 +1582,11 @@ impl Checker<'_> {
                     || matches!(
                         self.tree.expr(*target).map(|expr| &expr.kind),
                         Some(ExprKind::This)
+                    )
+                    || matches!(
+                        self.expr_types.get(target),
+                        Some(Type::Struct(id))
+                            if self.table.type_defs.get(*id as usize).is_some_and(|def| def.is_class())
                     )
             }
             _ => false,

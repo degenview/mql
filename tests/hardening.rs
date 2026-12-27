@@ -393,3 +393,43 @@ int Huge()
     };
     assert_eq!(run(source, "Huge", limits), Err("MQL4008".to_owned()));
 }
+
+#[test]
+fn a_huge_format_precision_is_an_error_not_a_panic() {
+    for kind in ["f", "e", "g", "E"] {
+        let source = format!("int Run() {{ PrintFormat(\"%.70000{kind}\", 1.5); return 1; }}");
+        assert_eq!(
+            run(&source, "Run", Limits::default()),
+            Err("MQL4008".to_owned()),
+            "{kind}"
+        );
+    }
+}
+
+#[test]
+fn integer_literals_wider_than_int_keep_their_value() {
+    let source = r#"
+long Negative() { long a = -1234567890123; return a; }
+long Sum() { return 3000000000 + 3000000000; }
+"#;
+    let limits = Limits::default();
+    assert_eq!(
+        run(source, "Negative", limits.clone()),
+        Ok(Value::Int(-1_234_567_890_123))
+    );
+    assert_eq!(run(source, "Sum", limits), Ok(Value::Int(6_000_000_000)));
+}
+
+#[test]
+fn a_string_reached_through_a_returned_pointer_can_be_trimmed() {
+    let source = r#"
+class C { public: string s; };
+C *object;
+C *Get() { return object; }
+string Run() { object = new C; object.s = "  a"; Get().s.TrimLeft(); return object.s; }
+"#;
+    assert_eq!(
+        run(source, "Run", Limits::default()),
+        Ok(Value::String("a".to_owned()))
+    );
+}

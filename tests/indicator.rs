@@ -2157,3 +2157,76 @@ int OnCalculate(const int rates_total, const int prev_calculated, const datetime
     let fifth = interp.run_on_calculate(fourth.return_value).unwrap();
     assert_eq!(fifth.buffers[0].values[4], 1.0);
 }
+
+#[test]
+fn an_average_of_a_custom_indicator_that_is_not_ready_yet_is_kept() {
+    const LATE: &str = r#"
+#property indicator_chart_window
+#property indicator_buffers 1
+#property indicator_plots 1
+double Out[];
+void OnInit() { SetIndexBuffer(0, Out, INDICATOR_DATA); }
+int OnCalculate(const int rates_total, const int prev_calculated, const int begin, const double &price[])
+{
+    if(rates_total < 6) return 0;
+    for(int i = 0; i < rates_total; i++) Out[i] = price[i];
+    return rates_total;
+}
+"#;
+    const ASK: &str = r#"
+#property indicator_chart_window
+#property indicator_buffers 1
+#property indicator_plots 1
+double Latest[];
+int saved, average;
+void OnInit()
+{
+    SetIndexBuffer(0, Latest, INDICATOR_DATA);
+    saved = iCustom(_Symbol, _Period, "Late");
+    average = iMA(_Symbol, _Period, 2, 0, MODE_SMA, saved);
+}
+int OnCalculate(const int rates_total, const int prev_calculated, const int begin, const double &price[])
+{
+    double values[];
+    Latest[rates_total - 1] = CopyBuffer(average, 0, 0, 1, values) == 1 ? values[0] : -1;
+    return rates_total;
+}
+"#;
+    let mut interp = on_window(ASK, Limits::default(), window(0, 5, LATE));
+    let early = interp.run_on_calculate(0).expect("OnCalculate");
+    assert_eq!(early.buffers[0].values[4], -1.0);
+    assert!(interp.set_host(window(0, 6, LATE)));
+    let ready = interp.run_on_calculate(5).expect("OnCalculate");
+    assert_eq!(ready.buffers[0].values[5], 5.5);
+}
+
+#[test]
+fn bars_a_shifted_input_cannot_reach_are_not_averaged_as_zero_prices() {
+    const ASK: &str = r#"
+#property indicator_chart_window
+#property indicator_buffers 3
+#property indicator_plots 3
+double A[], B[], C[];
+void OnInit()
+{
+    SetIndexBuffer(0, A, INDICATOR_DATA);
+    SetIndexBuffer(1, B, INDICATOR_DATA);
+    SetIndexBuffer(2, C, INDICATOR_DATA);
+}
+int OnCalculate(const int rates_total, const int prev_calculated, const int begin, const double &price[])
+{
+    int shifted = iMA(_Symbol, _Period, 1, -1, MODE_SMA, PRICE_CLOSE);
+    int average = iMA(_Symbol, _Period, 2, 0, MODE_SMA, shifted);
+    double values[];
+    CopyBuffer(average, 0, 0, 3, values);
+    A[0] = values[0];
+    B[0] = values[1];
+    C[0] = values[2];
+    return rates_total;
+}
+"#;
+    let mut interp = on_window(ASK, Limits::default(), window(0, 5, ""));
+    let result = interp.run_on_calculate(0).expect("OnCalculate");
+    let last: Vec<f64> = result.buffers.iter().map(|b| b.values[0]).collect();
+    assert_eq!(last, [3.5, 4.5, 0.0]);
+}
