@@ -2939,30 +2939,19 @@ fn period_seconds(interp: &Interpreter<'_>, period: i32) -> i64 {
     } else {
         period
     };
-    match period {
-        1 => 60,
-        2 => 120,
-        3 => 180,
-        4 => 240,
-        5 => 300,
-        6 => 360,
-        10 => 600,
-        12 => 720,
-        15 => 900,
-        20 => 1200,
-        30 => 1800,
-        16385 => 3600,
-        16386 => 7200,
-        16387 => 10800,
-        16388 => 14400,
-        16390 => 21600,
-        16392 => 28800,
-        16396 => 43200,
-        16408 => 86400,
-        32769 => 604800,
-        49153 => 2592000,
+    // `ENUM_TIMEFRAMES` is minutes as their number, and a unit flag in the high bits for the rest.
+    // Decoding it, rather than listing MT5's own values, also covers a host chart on an interval
+    // MT5 does not have. 0x2000 (seconds) is the host's; MT5 leaves it free.
+    let count = i64::from(period & 0x1FFF);
+    let unit = match period & !0x1FFF {
+        0 => 60,
+        0x2000 => 1,
+        0x4000 => 3_600,
+        0x8000 => 604_800,
+        0xC000 => 2_592_000,
         _ => 0,
-    }
+    };
+    count.saturating_mul(unit)
 }
 
 /// Writes a CopyBuffer result into an indicator buffer without changing its length. The buffer

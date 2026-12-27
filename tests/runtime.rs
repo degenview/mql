@@ -685,3 +685,24 @@ double FloatPrecision()
     let expected = f64::from(0.1_f32);
     assert_eq!(value.unwrap().as_f64().unwrap(), expected);
 }
+
+#[test]
+fn period_seconds_reads_the_timeframe_encoding() {
+    let source = "long F(int period) { return PeriodSeconds((ENUM_TIMEFRAMES)period); }";
+    for (period, seconds) in [
+        (5, 300),
+        (45, 2_700),
+        (16_385, 3_600),
+        (16_408, 86_400),
+        (32_769, 604_800),
+        (49_153, 2_592_000),
+        (0x2000 | 15, 15),
+    ] {
+        let (result, _) = run(source, "F", vec![int(period)]);
+        assert_eq!(
+            result.ok().and_then(|v| v.as_i64()),
+            Some(seconds),
+            "{period}"
+        );
+    }
+}
