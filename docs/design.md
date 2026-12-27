@@ -235,9 +235,10 @@ Reason is shown for every `R`/`W` and for deferred items.
   optional `Host::history_revision` and otherwise fingerprinting closed bars. Appending a bar
   or updating the forming bar keeps `prev_calculated`; loading older history, filling a gap,
   shrinking, or correcting any retained closed bar's values resets the cursor to 0 before
-  `OnCalculate`. A rolling window reduces `prev_calculated` by the dropped front bars and
-  compares only the retained closed-bar overlap, so fixed-size windows keep their cursor and
-  aligned buffers.
+  `OnCalculate`. If a host starts or stops providing `history_revision`, the first call in
+  the new mode resets once and establishes a fresh baseline. A rolling window reduces
+  `prev_calculated` by the dropped front bars and compares only the retained closed-bar
+  overlap, so fixed-size windows keep their cursor and aligned buffers.
 
 ## 6. Types, literals, conversions and formatting
 

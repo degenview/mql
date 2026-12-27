@@ -2058,3 +2058,102 @@ int OnCalculate(const int rates_total, const int prev_calculated, const datetime
         assert_eq!(marked(&result.buffers[0].values), [at], "from {from}");
     }
 }
+
+#[test]
+fn switching_history_revision_availability_resets_once_then_baselines() {
+    struct RevisionHost {
+        inner: TestHost,
+        revision: Option<u64>,
+    }
+    impl Host for RevisionHost {
+        fn now_ms(&self) -> i64 {
+            self.inner.now_ms()
+        }
+        fn symbol(&self) -> &str {
+            self.inner.symbol()
+        }
+        fn period(&self) -> i32 {
+            self.inner.period()
+        }
+        fn digits(&self) -> i32 {
+            self.inner.digits()
+        }
+        fn point(&self) -> f64 {
+            self.inner.point()
+        }
+        fn bars(&self, symbol: &str, period: i32) -> Option<&[Bar]> {
+            self.inner.bars(symbol, period)
+        }
+        fn custom_indicator_source(&self, name: &str) -> Option<&str> {
+            self.inner.custom_indicator_source(name)
+        }
+        fn history_revision(&self, _symbol: &str, _period: i32) -> Option<u64> {
+            self.revision
+        }
+    }
+    let source = r#"
+#property indicator_chart_window
+#property indicator_buffers 1
+#property indicator_plots 1
+double Out[];
+int handle = INVALID_HANDLE;
+int OnInit()
+{
+    SetIndexBuffer(0, Out, INDICATOR_DATA);
+    handle = iCustom(_Symbol, _Period, "History");
+    return handle == INVALID_HANDLE ? INIT_FAILED : INIT_SUCCEEDED;
+}
+int OnCalculate(const int rates_total, const int prev_calculated, const datetime &time[], const double &open[], const double &high[], const double &low[], const double &close[], const long &tick_volume[], const long &volume[], const int &spread[])
+{
+    double values[];
+    int copied = CopyBuffer(handle, 0, 0, 1, values);
+    Out[rates_total - 1] = copied == 1 ? values[0] : -1.0;
+    return rates_total;
+}
+"#;
+    let parsed = parse(source, &ParseOptions::default());
+    assert!(parsed.diagnostics.is_empty());
+    let checked = parsed.check();
+    assert!(checked.is_ok(), "{:?}", checked.diagnostics);
+    let lowered = lower(checked.program);
+    let host = RevisionHost {
+        inner: TestHost::new(make_bars(5)),
+        revision: Some(1),
+    };
+    let mut interp = Interpreter::new_owned(lowered, Box::new(host), Limits::default());
+    assert_eq!(interp.run_on_init().unwrap(), 0);
+    let first = interp.run_on_calculate(0).unwrap();
+    assert_eq!(first.buffers[0].values[4], 0.0);
+    assert!(interp.set_host(Box::new(RevisionHost {
+        inner: TestHost::new(make_bars(5)),
+        revision: Some(1),
+    })));
+    let second = interp.run_on_calculate(first.return_value).unwrap();
+    assert_eq!(second.buffers[0].values[4], 1.0);
+
+    let mut corrected = make_bars(5);
+    corrected[2].close += 0.5;
+    assert!(interp.set_host(Box::new(RevisionHost {
+        inner: TestHost::new(corrected.clone()),
+        revision: None,
+    })));
+    let third = interp.run_on_calculate(second.return_value).unwrap();
+    assert_eq!(
+        third.buffers[0].values[4], 0.0,
+        "dropping the revision must reset once and establish a fallback baseline"
+    );
+
+    assert!(interp.set_host(Box::new(RevisionHost {
+        inner: TestHost::new(corrected.clone()),
+        revision: Some(2),
+    })));
+    let fourth = interp.run_on_calculate(third.return_value).unwrap();
+    assert_eq!(fourth.buffers[0].values[4], 0.0);
+
+    assert!(interp.set_host(Box::new(RevisionHost {
+        inner: TestHost::new(corrected),
+        revision: Some(2),
+    })));
+    let fifth = interp.run_on_calculate(fourth.return_value).unwrap();
+    assert_eq!(fifth.buffers[0].values[4], 1.0);
+}

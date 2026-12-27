@@ -3624,8 +3624,13 @@ impl<'a> Interpreter<'a> {
             .host_ref()
             .history_revision(self.host_ref().symbol(), self.host_ref().period());
         let old_len = self.calculated_times.len();
+        let availability_changed =
+            old_len > 0 && self.calculated_history_revision.is_some() != current_revision.is_some();
         let closed_changed = if old_len == 0 {
             false
+        } else if availability_changed {
+            // Switching between host revisions and fallback fingerprints starts a new baseline.
+            true
         } else if let Some(revision) = current_revision {
             self.calculated_history_revision != Some(revision)
         } else if let Some(dropped) = carried {
