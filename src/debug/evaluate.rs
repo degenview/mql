@@ -121,7 +121,7 @@ impl Evaluator<'_, '_, '_> {
                     ),
                 }
             }
-            ExprKind::Binary { op, lhs, rhs } => {
+            ExprKind::Binary { op, lhs, rhs, .. } => {
                 if matches!(op, BinaryOp::LogAnd) {
                     let left = self.eval(lhs, depth + 1)?;
                     if !left.truthy() {
@@ -162,7 +162,7 @@ impl Evaluator<'_, '_, '_> {
                 }
             }
             ExprKind::Call { callee, args } => self.eval_call(callee, &args, depth + 1),
-            ExprKind::Index { target, index } => {
+            ExprKind::Index { target, index, .. } => {
                 let target = self.eval(target, depth + 1)?;
                 let index = self.eval(index, depth + 1)?;
                 let raw = index
@@ -188,7 +188,7 @@ impl Evaluator<'_, '_, '_> {
                     )),
                 }
             }
-            ExprKind::Member { target, name } => {
+            ExprKind::Member { target, name, .. } => {
                 let target = self.eval(target, depth + 1)?;
                 inspect::read_field(self.env.interp, &target, self.text(name))
             }
@@ -442,7 +442,7 @@ impl Evaluator<'_, '_, '_> {
                     .join("::");
                 self.call_builtin(&name, args, depth)
             }
-            ExprKind::Member { target, name } => {
+            ExprKind::Member { target, name, .. } => {
                 let receiver = self.eval(*target, depth + 1)?;
                 let method_name = self.text(*name).to_owned();
                 let mut values = Vec::with_capacity(args.len());
@@ -506,7 +506,11 @@ impl Evaluator<'_, '_, '_> {
                 "'{name}' is a function of the script or is unavailable; functions cannot be called while debugging."
             ));
         };
-        if !allowed_builtin(id) || !crate::runtime::builtins::ref_args(id).is_empty() {
+        if !allowed_builtin(id)
+            || crate::runtime::builtins::ref_args(id)
+                .iter()
+                .any(|index| *index < args.len())
+        {
             return Err(format!(
                 "'{name}()' can change the script or its state and cannot be called while debugging."
             ));

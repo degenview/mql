@@ -12,9 +12,9 @@ never copy MetaQuotes examples, documentation or `.mqh` sources into this reposi
 writes `conformance/metaeditor.json` plus UTF-8 log copies under `conformance/logs/`. The corpus
 currently has 48 original scripts: 9 valid syntax, 14 invalid syntax, 6 semantic-valid (including
 diagnostics/warnings cases) and 19 semantic-invalid. Rust tests check parser accept/reject on the
-syntax folders, checker accept/reject on the semantic folders, first-error line agreement for
-semantic errors, and warning-line agreement on semantic-valid scripts. Diagnostic column
-differences and the syntax warnings not yet emitted are listed in `docs/known-differences.md`.
+syntax folders, checker accept/reject on the semantic folders, first-error line/column
+agreement for semantic errors, and warning line/column agreement on semantic-valid scripts.
+Remaining warning gaps are listed in `docs/known-differences.md`.
 
 Usage (from the repository root):
 
@@ -68,6 +68,20 @@ function-style casts and numeric-to-string casting in `oracle/measurements/math_
 measured the file, account, position and deal constants used alongside refused functions in
 `oracle/measurements/refusal_constants.txt` (2026-12-25).
 
+`oracle/probes/PrecedenceWarningProbe.mq5`, `EmptyStatementProbe.mq5` and
+`BadConditionProbe.mq5` measured MetaEditor warning 80 (operator precedence) and 69 (empty
+controlled statement) on build 6416 on 2026-12-28. The fixtures contain every warning line and
+column (`oracle/measurements/precedence_warning_probe.txt`, `empty_statement_probe.txt`,
+`bad_condition_probe.txt`); `tests/warnings.rs` parses the same probes and compares warning
+locations. Warning 80 covers unparenthesized `&&`/`||` changes (at the earlier operator) and
+shifts mixed with arithmetic (at each shift); warning 69 covers direct empty `if` bodies
+without `else` and recovery after an empty condition.
+
+`oracle/probes/StringConversionProbe.mq5` measured the column of implicit string/number
+conversion warnings (build 6416, 2026-12-28): on a string literal the warning starts at the
+first character inside the quotes, including empty and escaped literals. The locations are in
+`oracle/measurements/string_conversion_probe.txt` and pinned in `tests/diagnostic_columns.rs`.
+
 ## Runtime probes (stage 3)
 
 The stage 3 runtime oracle ran original `.mq5` probes on the logged-in MetaTrader 5 build 6416
@@ -91,7 +105,18 @@ What the probes measured (MT5 build 6416):
   that fit in 9 decimals, and keeps `.0` for integer-valued doubles; `-nan` keeps its sign.
 - **`PrintFormat`/`StringFormat`:** C-style `%d/%i/%u/%x/%X/%o/%f/%e/%E/%g/%G/%s/%c`, flags
   `- 0 + space #`, width and precision, including `%g` significant-digit rules and truncating
-  `%.Ns` strings.
+  `%.Ns` strings. `FormatProbe.mq5`/`FormatProbe2.mq5` (2026-12-27) additionally measured `%p`,
+  integer length modifiers (`l/ll/I/I32/I64/h`), NaN/Inf casing/signs/padding (including
+  `-nan(ind)` from `MathSqrt(-1)`), `%#g`, unknown-specifier fallback and non-string `%s`.
+  `FormatMismatchProbe.mq5` and `FormatArgTypesProbe.mq5` (2026-12-28, build 6416) measured
+  mismatched argument types: integer/char specifiers read the raw 64-bit slot (IEEE-754 bits for
+  floats, pointer bits for strings), float specifiers convert numeric slots with `ulong` read
+  signed, and arrays/structs/objects-by-value/`NULL` fail to compile while class pointers and
+  enums compile. Deterministic outputs are in
+  `oracle/measurements/format_mismatch_probe.txt`, compile errors in
+  `format_arg_types_probe.txt`, and the string-pointer relationship sample in
+  `format_pointer_probe.txt` (`FormatPointerProbe.mq5` also captured the `PrintFormat` journal
+  line in `format_printformat_probe.txt`). `tests/format_mismatch.rs` pins these results.
 - **`NormalizeDouble`:** half-away decimal rounding with an `FLT_EPSILON` tolerance in the scaled
   domain (so `1.005` with 2 digits is `1.01`, while `0.00499999` stays `0` and
   `0.004999999` rounds to `0.01`); negative digits leave the value unchanged; zero drops sign.
@@ -107,33 +132,88 @@ What the probes measured (MT5 build 6416):
 - **Colours:** all 140 measured `clr*` names/values and canonical names (aliases `clrCyan` ->
   `clrAqua`, `clrMagenta` -> `clrFuchsia`); `ColorToString` with `true` returns a canonical name
   when one exists, otherwise `R,G,B`; implicit colour-to-string and `Print` use the same.
-  `StringToColor` accepts case-insensitive `clr*` names without surrounding whitespace, and
-  comma-separated `R,G,B` components parsed as decimal or `0x`-hex and masked to bytes.
+  `StringToColor` accepts exact case-insensitive `clr*` names without surrounding whitespace.
+  `ColorStringProbe.mq5` through `ColorStringProbe4.mq5` (2026-12-28, build 6416) measured the
+  full parser: leading comma tokens with no ASCII digit are skipped; the first component scans to
+  the first digit and reads a wrapping `0x` hex low byte or decimal saturating at `INT_MAX`; later
+  components accept only a raw `0x`/`0X` prefix as hex (leading whitespace disables it), otherwise
+  a signed decimal clamped to 32-bit bounds before taking the low byte; decimal prefixes stop at
+  the first non-digit and signs are ignored only for the first component. Results are in
+  `oracle/measurements/color_string_probe{,2,3,4}.txt` and pinned by `tests/string_to_color.rs`.
 - **Arrays:** an array with a size or an initializer list is static (`ArrayIsDynamic=false`);
   only an uninitialized `T name[]` is dynamic. `ArrayResize` fails with `-1` and last error
   `4007` on static arrays and `4011` for a negative size; `ArraySetAsSeries` returns `false` on
   static arrays; `ArrayCopy` never grows static arrays but grows dynamic destinations from the
-  requested offset; `ArrayFree` only clears dynamic arrays; `ArrayBsearch` returns the first
-  duplicate on a hit and the last compared index on a miss.
+  requested offset; `ArrayFree` only clears dynamic arrays. `ArrayProbe.mq5` (2026-12-28)
+  measured valid static/dynamic `ArrayFill`, `ArrayRemove`, `ArrayReverse`, `ArraySwap`,
+  `ArrayInsert`, numeric sorting and search; `ArrayProbe2.mq5` measured invalid ranges/defaults,
+  binary-search misses and string-array restrictions. `ArrayFill` is void and rejects a range
+  past the array as a runtime out-of-range error (zero count is accepted); `ArrayRemove` and
+  `ArrayReverse` default omitted count to `WHOLE_ARRAY`, failing with 5052 for bad start and
+  4003 for zero/overlong count, with static remove shifting elements while leaving the fixed
+  size and stale tail; `ArraySwap` only swaps two dynamic arrays' contents (preserving each
+  array's series flag, otherwise false/4006); `ArrayInsert` copies a source slice
+  `(dest, src, dst_index, src_index=0, count=rest)`, rejecting self with 4006 and bad ranges
+  with 5052 while keeping static capacity; `ArraySort` returns false/5054 and leaves string
+  arrays untouched; `ArrayBsearch` takes two arguments, rejects string arrays at compile time,
+  returns the first duplicate on a hit and the nearest element on a miss. Fixtures:
+  `oracle/measurements/array_probe*.txt`.
 - **Date/time:** `TIME_DATE=1`, `TIME_MINUTES=2`, `TIME_SECONDS=4`; `TimeToString` defaults to
   flags 3 (`YYYY.MM.DD HH:MM`), flags 0 returns the epoch string, and flags compose date/time
   fields. Common `StringToTime` forms (`YYYY.MM.DD`, `YYYY/MM/DD`, `YYYY-MM-DD`, compact
-  `YYYYMMDD`, optional `HH[:MM[:SS]]`) parse as UTC; out-of-range month/day normalizes through
-  calendar arithmetic.
+  `YYYYMMDD`, optional `HH[:MM[:SS]]`) parse into wall-clock epoch fields; out-of-range
+  month/day normalizes through calendar arithmetic, and time-only or unparseable non-empty input
+  uses the local calendar date. `TimezoneProbe.mq5` (2026-12-27) ran under Windows zones Romance
+  Standard Time (UTC+1), New Zealand Standard Time (UTC+13 DST), Pacific SA Standard Time
+  (UTC-3 DST) and India Standard Time (UTC+5:30): `TimeToString`/`StringToTime`/`TimeToStruct`/
+  `StructToTime` stayed wall-clock fields, `TimeLocal` was UTC plus the local offset,
+  `TimeGMTOffset` was its negation, `TimeDaylightSavings` was the negated DST part,
+  `TimeTradeServer` was current trade-server time (GMT in these probes) while `TimeCurrent` was
+  the stale last tick, all four accepted an optional `MqlDateTime&`, and time-only/unparseable
+  `StringToTime` used the local date across the UTC date boundary. Results are in
+  `oracle/measurements/timezone_probe_*.txt`. `StringTimeProbe.mq5` (2026-12-28, Romance
+  Standard Time, build 6416) measured 149 valid, partial and malformed `StringToTime` forms in
+  `oracle/measurements/string_time_probe.txt`: overflow hours/minutes/seconds clamp to
+  `23:59:59`, month/day clamp to at least 1 before calendar normalization, years clamp to
+  1970–3000, `DD.MM` keeps the current local time-of-day, date parsing reads a leading prefix
+  and only an immediately whitespace-separated time, and the residual parser quirks are listed
+  in `docs/known-differences.md`.
 - **Nonexistent names:** MetaEditor rejected `TimeDay`, `TimeDayOfWeek`, `TimeHour`,
   `TimeMinute`, `TimeMonth`, `TimeSeconds`, `TimeYear`, `TimeDayOfYear`,
   `PlotIndexGetDouble` and `PlotIndexGetString` as undeclared identifiers; they were removed
   from the catalogue.
 
 Not measured by these probes (still in `docs/known-differences.md`): runtime diagnostics for
-dynamic integer division by zero, allocator-dependent `StringBufferLen`, extreme `NormalizeDouble`
-digits beyond the common 0-8 range, `PrintFormat` of `nan`/`inf`, and terminal-specific timezone
-settings for `TimeCurrent`/`TimeLocal`/`TimeTradeServer`.
+dynamic integer division by zero, allocator-dependent `StringBufferLen`, and extreme
+`NormalizeDouble` digits beyond the common 0-8 range.
 
 ## Buffers, objects and screenshots (stages 4-5)
 
 Original helpers:
 
+- `oracle/probes/ChartObjectProbe.mq5` — chart-object interpolation across bar grids, a weekend
+  gap, channels, Fibo, rays, error codes and a future anchor; measured output is
+  `oracle/measurements/chart_object_probe.txt` (EURUSD H1, build 6416, 2026-12-27). It measured
+  that `ObjectGetValueByTime`/`ObjectGetTimeByValue` interpolate on whole chart bar positions
+  rather than clock seconds: a query inside a bar holds that bar's value, a weekend query maps
+  to the last bar before the gap, channel line 1 starts at anchor 2 with line 0's span, Fibo
+  line 0 behaves as a line, exact anchor prices return raw anchor times, one-sided trend rays
+  extend only their side, and failures return 0 with 4204 (time) or 4205 (value), or 4101 for
+  a wrong chart id. Unsupported mapped shapes return those same object errors.
+- `oracle/probes/ChartLinesProbe.mq5` — stable regression/standard-deviation channel geometry,
+  channel time inversion, unaligned/reversed anchors, trend-by-angle and arrowed lines, angle
+  normalisation and future anchors; measured output is
+  `oracle/measurements/chart_lines_probe.txt` (EURUSD H1, build 6416, 2026-12-28). It measured
+  that channel line 0 is the least-squares fit of closes over the bars containing the anchor
+  range, line 1/2 are above/below the fit by the largest close residual (regression) or the
+  population standard deviation of closes (standard deviation), reversed anchors expose the
+  straight anchor line on ids 0–2, one-bar ranges fail with 4204/4205, and channel time-by-value
+  returns bar times clipped to the raw anchor range. Trend-by-angle needs two anchors for a
+  queryable line, honours rays, defaults `OBJPROP_ANGLE` to 90 and normalises it modulo 360,
+  while arrowed lines ignore rays. Whole-hour future anchors extend on the bar grid; fractional
+  future times are quantised through the chart's integer screen x pixels. MT5 also quantises
+  channel half-widths to the chart's screen pixel height; the fixture records the probe chart's
+  widths and the Rust tests pin the exact price-space statistics (within one screen pixel).
 - `oracle/scripts/Shot.mq5` — fixed-size `ChartScreenShot` for paired visual comparison.
 - `oracle/indicators/PairedEmas.mq5` — original three-EMA chart-window indicator used for paired
   screenshots; draws Fast/Slow/Trend EMA lines (12/26/50) in Aqua/Orange/Yellow.
@@ -215,3 +295,30 @@ December, now including `iWPR` and `iDeMarker`). `oracle/indicators/BuiltinHandl
 original test indicator that calls those handles and copies their buffers; `tests/indicator.rs`
 compares every pinned buffer against the fixture (with warm-up/history tolerances for recursive
 averages).
+
+### Indicator warm-up fixtures (2026-12-28)
+
+The 200-bar fixture is a slice of older MT5 history, so it cannot show what a handle returns on
+a host history that starts at bar 0. `oracle/probes/BuiltinWarmupProbe.mq5` therefore exports
+600 bars (`oracle/measurements/builtin_deep_eurusd_h1.csv`) and creates a custom symbol from the
+last 60 bars as its complete history before copying the same handles
+(`oracle/measurements/builtin_short60_eurusd_h1.csv`). `BuiltinWarmupProbe2.mq5` repeats the
+60-bar custom-symbol measurement from a different slice (`builtin_short60_13_eurusd_h1.csv`);
+`BuiltinSarWarmupProbe.mq5` creates a 30-bar custom symbol starting at EURUSD H1 bar 227 and
+exports its SAR values (`builtin_sar_warmup_eurusd_h1.txt`). Measured on MetaTrader 5 build 6416,
+EURUSD H1, 2026-12-28:
+
+- Uncalculated bars read `EMPTY_VALUE` (`DBL_MAX`) from `CopyBuffer`: SMA/SMMA/LWMA, ATR, CCI,
+  StdDev, Stochastic and Bands first fill at their window warm-up; EMA and ADX start at bar 0;
+  RSI and Momentum start at `period`;
+  MACD main at `slow - 1` and signal at `slow + signal - 2`; WPR/DeMarker at `period - 1`;
+  `iVolumes` leaves history bar 0 empty.
+- MACD's signal buffer is a simple moving average of the main line, not an EMA.
+- OBV starts with the first history bar's tick volume; later bars add or subtract volume against
+  the prior close.
+- `iSAR` leaves bar 0 empty; direction is `close[1] >= close[0]`; SAR at bar 1 is bar 0's low
+  (uptrend) or high (downtrend), the initial extreme point is bar 1's high/low, and the two-bar
+  range clamp applies from bar 2.
+
+`tests/indicator_warmup.rs` pins both 60-bar histories, the SAR fixture, and the 600-bar deep
+history matching the 200-bar fixture from its first window bar (OBV by adjacent changes).

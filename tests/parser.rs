@@ -171,7 +171,8 @@ void Run()
 
 #[test]
 fn parses_expressions_and_statements() {
-    ok(r#"
+    let result = parse(
+        r#"
 int Test(int a, int b, double c)
 {
     int x = a + b * 2 - (a - b) / 3;
@@ -208,7 +209,17 @@ int Test(int a, int b, double c)
     delete arr;
     return x;
 }
-"#);
+"#,
+        &ParseOptions::default(),
+    );
+    assert!(
+        result.errors().next().is_none(),
+        "{}",
+        result.render_diagnostics()
+    );
+    let warnings: Vec<_> = result.warnings().collect();
+    assert_eq!(warnings.len(), 1, "{}", result.render_diagnostics());
+    assert_eq!(warnings[0].code, Code::OperatorPrecedence);
 }
 
 #[test]
@@ -304,4 +315,32 @@ fn diagnostics_render_in_source_coordinates() {
     let rendered = result.render_diagnostics();
     assert!(rendered.contains("MQL2003"), "{rendered}");
     assert!(rendered.contains("<script>:1:"), "{rendered}");
+}
+
+#[test]
+fn a_long_flat_chain_is_refused_rather_than_built_as_a_deep_tree() {
+    for chain in [
+        vec!["a"; 5_000].join("+"),
+        format!("a{}", ".b".repeat(5_000)),
+        format!("a{}", "[0]".repeat(5_000)),
+    ] {
+        let source = format!("int F(int a) {{ return {chain}; }}");
+        let parsed = degenview_mql::parse(&source, &degenview_mql::ParseOptions::default());
+        assert!(
+            parsed.diagnostics.iter().any(|d| d.code.id() == "MQL2011"),
+            "{}",
+            &source[..40]
+        );
+        // Every later pass walks the tree recursively; they run on a small test stack.
+        let _ = degenview_mql::lower(parsed.check().program);
+    }
+    let ordinary = format!("int F(int a) {{ return {}; }}", vec!["a"; 100].join("+"));
+    let parsed = degenview_mql::parse(&ordinary, &degenview_mql::ParseOptions::default());
+    assert!(parsed.is_ok() && parsed.check().is_ok());
+    let host = degenview_mql::FixedHost::new(0);
+    let lowered = degenview_mql::lower(parsed.check().program);
+    let mut interp =
+        degenview_mql::Interpreter::new(lowered, &host, degenview_mql::Limits::default());
+    let total = interp.run("F", vec![degenview_mql::Value::Int(1)]);
+    assert_eq!(total.ok().and_then(|v| v.as_i64()), Some(100));
 }

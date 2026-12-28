@@ -53,7 +53,12 @@ and its reason, is in [docs/design.md](docs/design.md):
   instructions, `MQL4009` call depth), runtime errors (`MQL4001`–`MQL4011`), and the stage 3
   built-in families (math, string, conversion, array, date/time, Print/PrintFormat/Comment/
   Alert), with measured terminal oracle coverage for numeric/formatting/string/colour/array/
-  date-time edges (`tests/oracle_runtime.rs`, `oracle/measurements/`).
+  date-time edges (`tests/oracle_runtime.rs`, `tests/timezone.rs`, `tests/array_extras.rs`,
+  `tests/string_time.rs`, `tests/string_to_color.rs`, `tests/indicator_warmup.rs`,
+  `tests/warnings.rs`, `tests/diagnostic_columns.rs`, `tests/format_mismatch.rs`,
+  `oracle/measurements/`);
+  `Host::time_zone()` supplies local/DST/trade-server offsets and `Host::last_server_time_secs()`
+  the stale server tick while calendar conversions remain wall-clock epoch fields.
 - **Stage 4 (done):** indicator metadata extraction from
   `#property indicator_*`, host-supplied bars/symbol properties (`Host`), buffers and plots
   (`SetIndexBuffer`, `PlotIndexSet*`/`PlotIndexGetInteger`, `IndicatorSet*`), `OnInit`/
@@ -68,19 +73,35 @@ and its reason, is in [docs/design.md](docs/design.md):
   `IndicatorRelease`), plus `OnTimer`/`OnChartEvent` dispatch (`OnTimer`, `OnChartEvent`,
   `EventChartCustom` queue), date-range `CopyBuffer`, buffer resize protection,
   `SeriesInfoInteger`'s value and optional output overloads, and nested `iCustom` execution from
-  host-supplied MQL source and include files. The original `SmaSample` indicator matches
+  host-supplied MQL source and include files. Indicator handles own their calculation
+  specification and refresh at the first read of each entry, never serving failed refreshes;
+  `iCustom` handles keep a persistent child instance and reset its cursor on history rewrites,
+  including closed-bar corrections covered by `Host::history_revision` or closed-bar
+  fingerprints, while rolling windows retain their retained-bar cursor; applied-price
+  indicator handles resolve dependencies. `CopyBuffer` reads borrow the host history, support
+  forward-shifted negative offsets, binary-search datetime starts and reserve the exact
+  selected range once for both charging and copying; `PrintFormat` enforces its output
+  allowance while formatting and queued outputs count against the instance memory cap.
+  Event handler signatures are checked (`MQL3034`). Per-call
+  instruction/deadline budgets and the per-instance memory cap are shared with native work and
+  nested `iCustom` runs. The original `SmaSample` indicator matches
   MetaTrader 5 buffers on exported EURUSD H1 and GBPUSD H4 fixtures
   (`oracle/measurements/indicator_sma_*.csv`), and the built-in indicator handles are pinned to
   an exported MT5 EURUSD H1 fixture (`oracle/measurements/builtin_eurusd_h1.csv`) in
-  `tests/indicator.rs`; `iSAR` matches MT5 from its first reversal after warm-up, and
-  `CopySeries` copies the selected `MqlRates` fields in struct order.
+  `tests/indicator.rs`; short-history warm-up and `EMPTY_VALUE` bars are pinned to custom-symbol
+  MT5 fixtures in `tests/indicator_warmup.rs`, including MACD's SMA signal and `iSAR`'s
+  short-history initialization; `CopySeries` copies the selected `MqlRates` fields in struct order.
 - **Stage 5 (done):** neutral chart-object state
   (`ObjectCreate`, `ObjectDelete`, `ObjectFind`, `ObjectName`, `ObjectsTotal`,
   `ObjectsDeleteAll`, `ObjectMove`, `ObjectSet/GetInteger/Double/String`,
   `ObjectGetTimeByValue`/`ObjectGetValueByTime`), chart properties and redraws
   (`ChartID`, `ChartRedraw`, `ChartWindowFind`, `ChartGet/SetInteger/Double/String`), exposed
   through `Interpreter::chart_objects()`/`chart_state()` and chart output events; unmapped
-  object types/properties emit named `MQL7xxx` warning outputs with a neutral fallback. DegenView
+  object types/properties emit named `MQL7xxx` warning outputs with a neutral fallback.
+  Object interpolation follows the measured bar-grid contract (channels, Fibo/Gann line 0,
+  rays, raw endpoint times and 4101/4204/4205 last errors pinned in `tests/chart_interpolation.rs`);
+  `OBJ_REGRESSION`/`OBJ_STDDEVCHANNEL` three-line fits, `OBJ_TRENDBYANGLE`/`OBJ_ARROWED_LINE`
+  geometry and angle properties are pinned in `tests/chart_lines.rs` from `ChartLinesProbe.mq5`. DegenView
   maps the neutral state to its drawings and runs the crate in its Studio, chart host, MCP tools
   and iCloud sync; paired MT5-vs-DegenView EURUSD H1 screenshots are in `oracle/screenshots/`
   (2026-12-24).
@@ -126,7 +147,8 @@ sources are never committed.
 The compile-conformance harness is `oracle/metaeditor-conformance.sh` (MetaEditor 5.0.0.6416
 on the Windows VM): it runs `/compile` over the four `conformance/` corpus folders (48 scripts),
 checks in the UTF-8 logs and `conformance/metaeditor.json`, and `cargo test` compares
-MetaEditor's accept/reject and error/warning lines with the front end and checker. Measured
+MetaEditor's accept/reject and semantic error/warning locations (line and column) with the
+front end and checker. Measured
 MetaEditor CLI facts (quoting, `/s`, UTF-16 logs, exit code 1 = success) are in
 `oracle/README.md`.
 

@@ -1,0 +1,8 @@
+probe=EmptyStatementProbe.mq5
+result=0 errors, 6 warnings, 1849 ms elapsed, cpu='X64 Regular'
+warning.0=5,9,69
+warning.1=6,10,69
+warning.2=8,7,69
+warning.3=15,9,69
+warning.4=18,15,69
+warning.5=19,17,69

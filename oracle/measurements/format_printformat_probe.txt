@@ -1,0 +1,2 @@
+probe=FormatMismatchProbe.mq5
+journal=FMTMISMATCH:d.d01=-1717986918|u.d01=2576980378|x.d01=9999999a|ll.d01=4591870180066957722|f.d01=0.100000|f.int=42.000000|f.str=0.000000|c.d01=馚|s.int=(non-string passed)

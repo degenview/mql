@@ -146,6 +146,7 @@ pub struct VarDecl {
 pub struct Param {
     pub type_id: TypeId,
     pub name: Option<Symbol>,
+    pub name_span: Option<Span>,
     pub is_const: bool,
     pub is_reference: bool,
     pub is_pointer: bool,
@@ -195,6 +196,7 @@ pub struct BaseClass {
 #[derive(Clone, Debug, PartialEq)]
 pub struct ClassDecl {
     pub name: Symbol,
+    pub name_span: Span,
     pub is_struct: bool,
     pub base: Option<BaseClass>,
     pub template_params: Vec<Symbol>,
@@ -212,6 +214,7 @@ pub struct EnumMember {
 #[derive(Clone, Debug, PartialEq)]
 pub struct EnumDecl {
     pub name: Option<Symbol>,
+    pub name_span: Option<Span>,
     pub members: Vec<EnumMember>,
     pub span: Span,
 }
@@ -219,6 +222,7 @@ pub struct EnumDecl {
 #[derive(Clone, Debug, PartialEq)]
 pub struct TypedefDecl {
     pub name: Symbol,
+    pub name_span: Span,
     pub target: TypeId,
     pub span: Span,
 }
@@ -480,6 +484,7 @@ pub enum ExprKind {
         op: BinaryOp,
         lhs: ExprId,
         rhs: ExprId,
+        op_span: Span,
     },
     Assign {
         op: AssignOp,
@@ -498,10 +503,12 @@ pub enum ExprKind {
     Index {
         target: ExprId,
         index: ExprId,
+        bracket_span: Span,
     },
     Member {
         target: ExprId,
         name: Symbol,
+        name_span: Span,
     },
     New {
         type_id: TypeId,

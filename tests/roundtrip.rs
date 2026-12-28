@@ -87,14 +87,14 @@ void F()
 "#;
     let first = parse(source, &ParseOptions::default());
     assert!(
-        first.diagnostics.is_empty(),
+        first.errors().next().is_none(),
         "{}",
         first.render_diagnostics()
     );
     let printed = pretty_print(&first.tree, &first.interner);
     let second = parse(&printed, &ParseOptions::default());
     assert!(
-        second.diagnostics.is_empty(),
+        second.errors().next().is_none(),
         "{}\n---\n{}",
         second.render_diagnostics(),
         printed

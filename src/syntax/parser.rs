@@ -13,6 +13,13 @@ use crate::syntax::token::{Keyword, Punct, Token, TokenKind};
 
 const MAX_DIAGNOSTICS: usize = 200;
 
+#[derive(Default)]
+struct PrecedenceContext {
+    last_logical: Option<(bool, Span)>,
+    shifts: Vec<Span>,
+    arithmetic: bool,
+}
+
 pub struct Parser<'a> {
     tokens: Vec<Token>,
     pos: usize,
@@ -23,6 +30,10 @@ pub struct Parser<'a> {
     limits: &'a Limits,
     tree: SyntaxTree,
     depth: usize,
+    /// Height of each expression's tree, parallel to `tree.exprs`.
+    heights: Vec<usize>,
+    precedence: Vec<PrecedenceContext>,
+    last_semicolon: Option<Span>,
     stopped: bool,
     node_limit_reported: bool,
     nesting_reported: bool,
@@ -52,6 +63,9 @@ impl<'a> Parser<'a> {
                 ..SyntaxTree::default()
             },
             depth: 0,
+            heights: Vec::new(),
+            precedence: Vec::new(),
+            last_semicolon: None,
             stopped: false,
             node_limit_reported: false,
             nesting_reported: false,
@@ -85,13 +99,17 @@ impl<'a> Parser<'a> {
     }
 
     fn bump(&mut self) -> Option<Token> {
-        if let Some(token) = self.pending_gt.take() {
-            self.last_span = token.span;
-            return Some(token);
-        }
-        let token = self.tokens.get(self.pos).copied()?;
-        self.pos = self.pos.saturating_add(1);
+        let token = if let Some(token) = self.pending_gt.take() {
+            token
+        } else {
+            let token = self.tokens.get(self.pos).copied()?;
+            self.pos = self.pos.saturating_add(1);
+            token
+        };
         self.last_span = token.span;
+        if token.is_punct(Punct::Semicolon) {
+            self.last_semicolon = Some(token.span);
+        }
         Some(token)
     }
 
@@ -150,6 +168,14 @@ impl<'a> Parser<'a> {
         }
         self.diagnostics
             .push(Diagnostic::error(code, span, message));
+    }
+
+    fn warn(&mut self, code: Code, span: Span, message: impl Into<String>) {
+        if self.diagnostics.len() >= MAX_DIAGNOSTICS {
+            return;
+        }
+        self.diagnostics
+            .push(Diagnostic::warning(code, span, message));
     }
 
     fn expected(&mut self, what: &str) {
@@ -243,10 +269,63 @@ impl<'a> Parser<'a> {
 
     // ---------------------------------------------------------------- arena
 
-    fn push_expr(&mut self, expr: Expr) -> ExprId {
+    fn push_expr(&mut self, mut expr: Expr) -> ExprId {
+        // `enter` bounds how deep the parser recurses, but a flat chain (`a+a+a…`, `a.b.c…`) is
+        // built in a loop and still yields a deep tree, which every later pass walks recursively.
+        let mut height = self.height_of(&expr.kind);
+        if height > self.limits.max_nesting.saturating_mul(2) {
+            if !self.nesting_reported {
+                self.nesting_reported = true;
+                self.report(
+                    Code::NestingLimit,
+                    expr.span,
+                    "expression is too deeply nested; split it into several statements".to_owned(),
+                );
+            }
+            expr.kind = ExprKind::Error;
+            height = 1;
+        }
+        self.heights.push(height);
         let id = ExprId(u32::try_from(self.tree.exprs.len()).unwrap_or(u32::MAX));
         self.tree.exprs.push(expr);
         id
+    }
+
+    fn height_of(&self, kind: &ExprKind) -> usize {
+        let of = |id: &ExprId| self.heights.get(id.0 as usize).copied().unwrap_or(0);
+        let all = |ids: &[ExprId]| ids.iter().map(of).max().unwrap_or(0);
+        let below = match kind {
+            ExprKind::Unary { operand, .. } => of(operand),
+            ExprKind::Binary { lhs, rhs, .. } => of(lhs).max(of(rhs)),
+            ExprKind::Assign { target, value, .. } => of(target).max(of(value)),
+            ExprKind::Ternary {
+                condition,
+                then_value,
+                else_value,
+            } => of(condition).max(of(then_value)).max(of(else_value)),
+            ExprKind::Call { callee, args } => of(callee).max(all(args)),
+            ExprKind::Index { target, index, .. } => of(target).max(of(index)),
+            ExprKind::Member { target, .. } => of(target),
+            ExprKind::New { args, dims, .. } => all(args).max(all(dims)),
+            ExprKind::Cast { value, .. } => of(value),
+            ExprKind::SizeofExpr(value) => of(value),
+            ExprKind::InitList(items) | ExprKind::Comma(items) => all(items),
+            ExprKind::Error
+            | ExprKind::Int(_)
+            | ExprKind::Float(_)
+            | ExprKind::String(_)
+            | ExprKind::Char(_)
+            | ExprKind::Date(_)
+            | ExprKind::Color(_)
+            | ExprKind::Bool(_)
+            | ExprKind::Null
+            | ExprKind::Ident(_)
+            | ExprKind::Qualified(_)
+            | ExprKind::Template { .. }
+            | ExprKind::This
+            | ExprKind::SizeofType(_) => 0,
+        };
+        below.saturating_add(1)
     }
 
     fn expr_node(&mut self, kind: ExprKind, start: Span) -> ExprId {
@@ -809,12 +888,12 @@ impl<'a> Parser<'a> {
                 }
                 self.skip();
             }
-            let name = match self.peek() {
+            let (name, name_span) = match self.peek() {
                 Some(token) if matches!(token.kind, TokenKind::Ident(_)) => {
                     let token = self.bump();
-                    token.map(|token| token.text)
+                    token.map_or((None, None), |token| (Some(token.text), Some(token.span)))
                 }
-                _ => None,
+                _ => (None, None),
             };
             let dims = self.parse_dims();
             let default = if self.eat_punct(Punct::Eq) {
@@ -826,6 +905,7 @@ impl<'a> Parser<'a> {
             params.push(Param {
                 type_id,
                 name,
+                name_span,
                 is_const,
                 is_reference,
                 is_pointer,
@@ -1253,8 +1333,8 @@ impl<'a> Parser<'a> {
     ) -> Option<Item> {
         let keyword = self.bump()?;
         let is_struct = keyword.is_keyword(Keyword::Struct);
-        let name = match self.expect_ident("a class name") {
-            Some(token) => token.text,
+        let (name, name_span) = match self.expect_ident("a class name") {
+            Some(token) => (token.text, token.span),
             None => {
                 self.recover_item();
                 return None;
@@ -1320,6 +1400,7 @@ impl<'a> Parser<'a> {
         Some(Item {
             kind: ItemKind::Class(ClassDecl {
                 name,
+                name_span,
                 is_struct,
                 base,
                 template_params,
@@ -1578,9 +1659,11 @@ impl<'a> Parser<'a> {
 
     fn parse_enum(&mut self, start: Span, access: Option<Access>) -> Option<Item> {
         self.skip(); // enum
-        let name = match self.peek() {
-            Some(token) if matches!(token.kind, TokenKind::Ident(_)) => self.bump().map(|t| t.text),
-            _ => None,
+        let (name, name_span) = match self.peek() {
+            Some(token) if matches!(token.kind, TokenKind::Ident(_)) => self
+                .bump()
+                .map_or((None, None), |t| (Some(t.text), Some(t.span))),
+            _ => (None, None),
         };
         if !self.expect_punct(Punct::LBrace) {
             self.recover_item();
@@ -1617,6 +1700,7 @@ impl<'a> Parser<'a> {
         Some(Item {
             kind: ItemKind::Enum(EnumDecl {
                 name,
+                name_span,
                 members,
                 span,
             }),
@@ -1656,6 +1740,7 @@ impl<'a> Parser<'a> {
             return Some(Item {
                 kind: ItemKind::Typedef(TypedefDecl {
                     name: name_token.text,
+                    name_span: name_token.span,
                     target: fn_type,
                     span,
                 }),
@@ -1674,6 +1759,7 @@ impl<'a> Parser<'a> {
         Some(Item {
             kind: ItemKind::Typedef(TypedefDecl {
                 name: name_token.text,
+                name_span: name_token.span,
                 target: ret_type,
                 span,
             }),
@@ -1825,13 +1911,41 @@ impl<'a> Parser<'a> {
                 self.skip();
                 self.expect_punct(Punct::LParen);
                 let condition = self.parse_expr();
+                let condition_error = self
+                    .tree
+                    .expr(condition)
+                    .is_some_and(|expr| matches!(expr.kind, ExprKind::Error));
                 self.expect_punct(Punct::RParen);
+                let semicolon_before_body = self.last_semicolon;
                 let then_branch = self.parse_stmt();
+                let then_empty = self
+                    .tree
+                    .stmt(then_branch)
+                    .is_some_and(|stmt| matches!(stmt.kind, StmtKind::Empty));
+                let then_span = self.tree.stmt(then_branch).map_or(start, |stmt| stmt.span);
                 let else_branch = if self.eat_keyword(Keyword::Else) {
                     Some(self.parse_stmt())
                 } else {
                     None
                 };
+                if else_branch.is_none() && then_empty && !condition_error {
+                    self.warn(
+                        Code::EmptyControlledStatement,
+                        then_span,
+                        "empty controlled statement found",
+                    );
+                } else if condition_error
+                    && !then_empty
+                    && let Some(span) = self
+                        .last_semicolon
+                        .filter(|span| Some(*span) != semicolon_before_body)
+                {
+                    self.warn(
+                        Code::EmptyControlledStatement,
+                        span,
+                        "empty controlled statement found",
+                    );
+                }
                 self.stmt_node(
                     StmtKind::If {
                         condition,
@@ -2234,7 +2348,9 @@ impl<'a> Parser<'a> {
             }
             return self.error_expr(start);
         }
+        self.precedence.push(PrecedenceContext::default());
         let result = self.parse_assignment_inner(start);
+        self.precedence.pop();
         self.leave();
         result
     }
@@ -2280,6 +2396,44 @@ impl<'a> Parser<'a> {
         condition
     }
 
+    fn observe_precedence(&mut self, op: BinaryOp, span: Span) {
+        let mut warnings = Vec::new();
+        if let Some(context) = self.precedence.last_mut() {
+            match op {
+                BinaryOp::LogAnd | BinaryOp::LogOr => {
+                    let is_and = matches!(op, BinaryOp::LogAnd);
+                    if let Some((previous_is_and, previous_span)) = context.last_logical
+                        && previous_is_and != is_and
+                    {
+                        warnings.push(previous_span);
+                    }
+                    context.last_logical = Some((is_and, span));
+                }
+                BinaryOp::Shl | BinaryOp::Shr => {
+                    if context.arithmetic {
+                        warnings.push(span);
+                    } else {
+                        context.shifts.push(span);
+                    }
+                }
+                BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div | BinaryOp::Mod
+                    if !context.arithmetic =>
+                {
+                    context.arithmetic = true;
+                    warnings.append(&mut context.shifts);
+                }
+                _ => {}
+            }
+        }
+        for span in warnings {
+            self.warn(
+                Code::OperatorPrecedence,
+                span,
+                "check operator precedence for possible error; use parentheses to clarify precedence",
+            );
+        }
+    }
+
     fn parse_binary(&mut self, min_precedence: u8) -> ExprId {
         let start = self.peek().map_or(self.eof_span(), |token| token.span);
         let mut lhs = self.parse_unary();
@@ -2294,11 +2448,18 @@ impl<'a> Parser<'a> {
             if precedence < min_precedence {
                 break;
             }
+            let op_span = token.span;
+            self.observe_precedence(op, op_span);
             self.skip();
             let rhs = self.parse_binary(precedence.saturating_add(1));
             let span = self.finish_span(start);
             lhs = self.push_expr(Expr {
-                kind: ExprKind::Binary { op, lhs, rhs },
+                kind: ExprKind::Binary {
+                    op,
+                    lhs,
+                    rhs,
+                    op_span,
+                },
                 span,
             });
         }
@@ -2632,6 +2793,7 @@ impl<'a> Parser<'a> {
                     });
                 }
                 TokenKind::Punct(Punct::LBracket) => {
+                    let bracket_span = token.span;
                     self.skip();
                     // MQL5 accepts `arr[i, j]` as shorthand for `arr[i][j]`.
                     let mut indices = vec![self.parse_assignment()];
@@ -2645,6 +2807,7 @@ impl<'a> Parser<'a> {
                             kind: ExprKind::Index {
                                 target: expr,
                                 index,
+                                bracket_span,
                             },
                             span,
                         });
@@ -2659,6 +2822,7 @@ impl<'a> Parser<'a> {
                     if matches!(member.kind, TokenKind::Ident(_))
                         || matches!(member.kind, TokenKind::Keyword(_))
                     {
+                        let name_span = member.span;
                         self.skip();
                         let name = if let TokenKind::Ident(symbol) = member.kind {
                             symbol
@@ -2667,7 +2831,11 @@ impl<'a> Parser<'a> {
                         };
                         let span = self.finish_span(start);
                         expr = self.push_expr(Expr {
-                            kind: ExprKind::Member { target: expr, name },
+                            kind: ExprKind::Member {
+                                target: expr,
+                                name,
+                                name_span,
+                            },
                             span,
                         });
                     } else {

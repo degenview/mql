@@ -47,7 +47,7 @@ lowering ──► compact IR (slot-addressed, no run-time name lookup)
         ▼
 bounded interpreter  ──► neutral outputs (plots, objects, alerts, logs, comments)
         ▲
-        │  Host trait: bars/series, symbol/timeframe, clock, indicator requests, output sink
+        │  Host trait: bars/series, symbol/timeframe, clock/zones, indicator requests, output sink
 ```
 
 The crate is pure: no `egui`, no filesystem, no network, no process or ambient clock, no
@@ -231,6 +231,14 @@ Reason is shown for every `R`/`W` and for deferred items.
   (§14).
 - **Cancellation/limits:** `IsStopped()` reflects host cancellation; instruction, memory and
   deadline checks stop the script with a clear diagnostic and leave the previous valid buffers.
+- **History rewrites:** the runtime tracks each series' closed history, preferring the host's
+  optional `Host::history_revision` and otherwise fingerprinting closed bars. Appending a bar
+  or updating the forming bar keeps `prev_calculated`; loading older history, filling a gap,
+  shrinking, or correcting any retained closed bar's values resets the cursor to 0 before
+  `OnCalculate`. If a host starts or stops providing `history_revision`, the first call in
+  the new mode resets once and establishes a fresh baseline. A rolling window reduces
+  `prev_calculated` by the dropped front bars and compares only the retained closed-bar
+  overlap, so fixed-size windows keep their cursor and aligned buffers.
 
 ## 6. Types, literals, conversions and formatting
 
@@ -255,8 +263,9 @@ Reason is shown for every `R`/`W` and for deferred items.
 - Implicit `string` ↔ number conversions are accepted with warnings (measured MetaEditor
   5.0.0.6416: `int x = "42";` warning 93, `string s = 7;` warning 94, and `int f(){return
   "text";}` compiles with warning 93). Our checker allows them implicitly and reports `MQL3104`
-  warnings at the conversion expression. Numeric narrowing also converts implicitly in
-  MetaEditor (warnings such as 43 are not yet emitted here).
+  warnings at the conversion expression (at the first character inside a string literal when
+  that expression is the literal). Numeric narrowing also converts implicitly in MetaEditor
+  (warnings such as 43 are not yet emitted here).
 - `NormalizeDouble(value, digits)` accepts digits 0…8. `DoubleToString(value, digits)`: fixed
   for 0…16 digits, scientific for −1…−16 (other values fall back to 8). `Print` of a double
   exposes the underlying double; explicit formatting is recommended. `MathIsValidNumber`
@@ -286,7 +295,7 @@ mixed expressions. Stage 3 measures each on MT5 and records the result.
   and parameters; hiding a predefined variable warns (code 64, e.g. `_Digits`); hiding an outer
   local by another local produces no warning; a local named like the built-in function
   `Period` produces no warning. Our warnings `MQL3102`/`MQL3103` fire on those rules at the
-  declarator span; warning code names and wording are our own scheme.
+  declared name; warning code names and wording are our own scheme.
 - Name lookup never depends on the runtime environment; the symbol catalogue for the editor is
   derived from the same declarations.
 
@@ -299,7 +308,9 @@ mixed expressions. Stage 3 measures each on MT5 and records the result.
   arrays and structs are passed by reference with `&` where the language allows.
 - Dynamic arrays grow with `ArrayResize(array, new_size, reserve)`, which returns the new
   element count or −1; total elements cannot exceed 2,147,483,647. `ArrayFree` resets one.
-  `ArrayIsSeries` is true only for dynamic one-dimensional arrays flagged as series.
+  `ArrayIsSeries` reports terminal-provided price timeseries (the arrays passed to
+  `OnCalculate`), while `ArrayGetAsSeries` reports the current `AS_SERIES` indexing direction;
+  `ArraySetAsSeries` changes only the direction and leaves `ArrayIsSeries` unchanged.
 - `ArraySetAsSeries(array, flag)` makes index 0 the newest element for dynamic non-multidim
   arrays; `ArrayGetAsSeries` queries it. Input arrays of `OnCalculate` and indicator buffers
   are **not** guaranteed to be series-indexed; scripts call `ArraySetAsSeries` explicitly
@@ -313,8 +324,9 @@ mixed expressions. Stage 3 measures each on MT5 and records the result.
 - Indexing outside an array is a critical run-time error in MT5 that stops the program; our
   runtime reports a named `MQL4xxx` error and stops the instance cleanly (never a panic).
 - `ArrayInsert`, `ArrayRemove`, `ArrayReverse`, `ArraySwap`, `ArrayCopy`, `ArraySort`,
-  `ArrayBsearch`, `ArrayMaximum`, `ArrayMinimum`, `ArrayFill`, `ArrayInitialize` follow their
-  documented parameter and return contracts.
+  `ArrayBsearch`, `ArrayMaximum`, `ArrayMinimum`, `ArrayFill`, `ArrayInitialize` follow the
+  measured parameter and return contracts in `tests/array_extras.rs` (including static/dynamic
+  differences and 4003/4006/5052/5054 last errors and `ArrayFill`'s fatal out-of-range error).
 
 **[to measure]** multi-dimensional array memory layout and copying, `ArrayResize` failure side
 effects, sorting stability/NaN order, `ArrayMaximum`/`ArrayMinimum` direction, series-flag
@@ -445,14 +457,16 @@ program's metadata for reporting:
 | --- | --- | --- |
 | Source bytes | 1 MiB per file; include depth 32; include count 256; macro expansion cap | `MQL10xx` |
 | Tokens / AST nodes | 200,000 tokens, 100,000 AST nodes per file | `MQL10xx`/`MQL20xx` |
-| Instructions | 50,000,000 per `OnCalculate` call (configurable), checked every loop/back-edge and call | `MQL4xxx` |
-| Wall-clock deadline | host-provided (e.g. 10 s per call) | `MQL4xxx` |
+| Instructions | 50,000,000 per top-level call (OnInit/OnCalculate/event, configurable), shared by nested `iCustom` interpreters and native builtin/indicator work; checked every loop/back-edge and call | `MQL4xxx` |
+| Wall-clock deadline | host-provided via the host monotonic tick (`Limits::deadline_seconds`, e.g. 10 s per call), enforced at instruction and native-work boundaries and shared with nested `iCustom` | `MQL4xxx` |
 | Call depth | 128 frames; 64 template depth | `MQL4xxx` |
-| Memory | 64 MiB per instance for arrays/strings/objects; string ≤ 65,534 chars (measured); arrays ≤ 2,147,483,647 elements and 4 dimensions | `MQL4xxx` |
+| Memory | 64 MiB per instance for arrays/strings/objects, indicator handle buffers, persistent custom child state, queued outputs and transient native copies (reserved before allocation), accounted across roots, writes, allocations and nested `iCustom` instances; string ≤ 65,534 chars (measured); arrays ≤ 2,147,483,647 elements and 4 dimensions | `MQL4xxx` |
 | Outputs | bounded plots/buffers (declared count ≤ 512), objects, alerts and log lines per call; excess produces a diagnostic | `MQL4xxx`/`MQL7xxx` |
 
-A limit hit stops the current call cleanly with a coded diagnostic; the host keeps the last
-valid complete output and reports the error on the instance. No per-bar heap allocation in the
+The instruction budget resets at every top-level call (cheap `OnCalculate` updates do not
+accumulate against later calls). A limit hit stops the current call cleanly with a coded
+diagnostic; the host keeps the last valid complete output and reports the error on the
+instance. No per-bar heap allocation in the
 hot path is a stage 7 requirement; incremental calculation is linear in new bars.
 
 ### 11.3 Panic freedom
@@ -519,6 +533,15 @@ format, encoding and exit code are always parsed rather than assumed.
   rejected; CI-checked test `metaeditor_agrees_with_parser_accept_reject` compares our parser
   with `conformance/metaeditor.json`.
 
+**Control-flow warnings measured 2026-12-28 (MetaEditor 5.0.0.6416).** Parser warnings
+`MQL3105` (`OperatorPrecedence`) and `MQL3106` (`EmptyControlledStatement`) follow
+`PrecedenceWarningProbe.mq5`, `EmptyStatementProbe.mq5` and `BadConditionProbe.mq5` in
+`tests/warnings.rs`: precedence warns at the earlier logical operator when adjacent `&&`/`||`
+change kind and at each shift operator mixed with arithmetic; parentheses, ternary branches and
+comma/semicolon boundaries isolate groups. Empty-statement warns on a direct empty then-branch
+of an `if` without `else` (not loops/blocks/else) and on the recovered controlled statement's
+first semicolon after an empty-condition parse error.
+
 **Compare tool.** A dev-only binary in this repository reads MT5 CSV outputs and our run's
 output over the same bars and prints diffs: buffer values (stated tolerance, `EMPTY_VALUE` vs
 gap), object type/anchors/properties/z-order, plot styles. Mismatches are fixed at the cause or
@@ -537,20 +560,21 @@ builtin.
 
 **Stage 2 semantic measurements (MetaEditor 5.0.0.6416, 2026-12-23).** The semantic
 conformance corpus (`conformance/semantic_valid` 6 scripts, `conformance/semantic_invalid` 19
-scripts) checks accept/reject and first-error lines against MetaEditor:
+scripts) checks accept/reject, first-error line and column, and semantic-warning line and column
+against MetaEditor:
 
 | Construct | MetaEditor 5.0.0.6416 | Our diagnostic |
 | --- | --- | --- |
 | Undeclared identifier | error 256 at the name | `MQL3001` at the name |
-| Unknown type | error 149/256 (parser-like) | `MQL3002` at the type (first error line matches the declaration) |
+| Unknown type | error 149/256 (parser-like) | `MQL3002` at the type name |
 | Wrong argument count | error 199 | `MQL3004` |
-| Struct/array to numeric parameter | error 246 | `MQL3006` |
+| Struct/array to numeric parameter | error 246 at the argument | `MQL3006` at the offending argument |
 | Ambiguous overload (string to int/double) | error 182 | `MQL3007` |
 | Duplicate local in one scope | error 125 | `MQL3009` |
 | Assign to `const` | error 189 | `MQL3010` |
 | Value returned from `void` | error 167 | `MQL3011` |
-| `string * int` | error 150 | `MQL3013` |
-| Index a non-array | error 241 | `MQL3014` |
+| `string * int` | error 150 at the operator (plus conversion warnings 93/94) | `MQL3013` at the operator (conversion warnings not emitted; see `known-differences.md`) |
+| Index a non-array | error 241 at `[` | `MQL3014` at `[` |
 | Member not found | error 256 | `MQL3015` |
 | Private member access | error 211 | `MQL3016` |
 | `delete` a non-object | error 237 | `MQL3017` |
@@ -558,21 +582,25 @@ scripts) checks accept/reject and first-error lines against MetaEditor:
 | Constant division by zero | error 198 | `MQL3019` |
 | Array size 0 / invalid size | error 203 | `MQL3020` |
 | Const variable without initializer | error 389 | `MQL3022` |
-| Array returned from `int` function | error 120 | `MQL3005` (line matches) |
-| Implicit string/number conversion | warnings 93 (to number) / 94 (to string) | `MQL3104` warning at the value expression |
-| Type named like a built-in (`struct Point`) | error 282 "identifier already used" | `MQL3009` duplicate declaration at the declaration |
-| Hides global variable (local or parameter) | warning 62 | `MQL3102` warning |
-| Hides predefined variable (`_Digits`) | warning 64 | `MQL3103` warning |
-| Syntax warning: operator precedence | warning 80 | not emitted (known difference) |
-| Syntax warning: empty controlled statement after a bad condition | warning 69 | not emitted (known difference) |
+| Array returned from `int` function | error 120 | `MQL3005` |
+| Implicit string/number conversion | warnings 93 (to number) / 94 (to string) at the value expression, or at the first character inside a string literal | `MQL3104` warning at the value expression (string literal content start) |
+| Type named like a built-in (`struct Point`) | error 282 "identifier already used" | `MQL3009` duplicate declaration at the type name |
+| Hides global variable (local or parameter) | warning 62 at the declared name | `MQL3102` warning at the declared name |
+| Hides predefined variable (`_Digits`) | warning 64 at the declared name | `MQL3103` warning at the declared name |
+| Syntax warning: operator precedence | warning 80 | `MQL3105` at the earlier logical operator or each mixed shift operator |
+| Syntax warning: empty controlled statement after a bad condition | warning 69 | `MQL3106` at the empty `;` or recovered statement semicolon |
 
 - Class templates compile cleanly in build 6416 (contrary to the reference's error 359 note);
   our checker accepts them and treats template parameters permissively (no instantiation
   validation yet).
-- Diagnostic columns are sometimes on a different token of the same line (e.g. ours points at
-  the start of the `'*'` expression or declaration, MetaEditor at the operator/name); first-error
-  lines agree across the semantic corpus. Our numeric code scheme (`MQL3xxx`) is deliberately
-  not MetaEditor's error numbers.
+- Semantic diagnostic locations match MetaEditor's line and column across the corpus: the AST
+  retains operator, member-name, index-bracket, array-dimension and declaration-name spans, and
+  the checker uses the offending argument, member, operator or dimension in its report.
+  String-literal conversion warnings point at the literal content as measured (including empty
+  and escaped literals: `oracle/probes/StringConversionProbe.mq5` +
+  `oracle/measurements/string_conversion_probe.txt`, pinned in `tests/diagnostic_columns.rs`).
+  Our numeric code scheme (`MQL3xxx`) is deliberately not MetaEditor's error numbers;
+  syntax-recovery columns outside the measured corpus keep approximate spans.
 - `const int Count = 4;` as a local fixed-array size (`int arr[Count];`) was rejected by
   MetaEditor 5.0.0.6416 with error 203 "invalid index value", while our constant folder accepts
   it; recorded in `known-differences.md`. Enum-sized arrays (`int Table[SIZE_LARGE];`) compile.
@@ -637,27 +665,70 @@ on the Windows VM and wrote their results to `oracle/measurements/` (`probe*.txt
   `PlotIndexGetDouble`/`PlotIndexGetString`) were removed from the catalogue.
 - Colours now carry all 140 measured `clr*` names/values (canonical names `clrAqua`/`clrFuchsia`
   for aliases), `ColorToString(..., true)`/implicit colour-to-string/`Print` return the canonical
-  name or `R,G,B`, and `StringToColor` parses named colours and comma-separated decimal/hex
-  components as measured.
+  name or `R,G,B`. `StringToColor` matches the measured parser (`ColorStringProbe.mq5` through
+  `ColorStringProbe4.mq5`, 454 cases in `tests/string_to_color.rs`): first an exact
+  case-insensitive `clr*` lookup with no trimming; otherwise comma-separated tokens with leading
+  digitless tokens skipped; the first component scans to the first ASCII digit (ignoring signs and
+  prefixes), then parses `0x`/`0X` hex with a wrapping low byte or decimal digits saturating to
+  `INT_MAX`; second and third components treat a raw `0x`/`0X` prefix as hex (leading whitespace
+  disables that check), otherwise a `StringToInteger`-style signed decimal clamped to `INT_MIN`/
+  `INT_MAX`, taking the low byte. Decimal prefixes stop at the first non-digit (`1.9`, `1e2`,
+  `12abc`), negative later components wrap through the low byte (`-5` -> `251`), and the first
+  component always ignores signs before its first digit (`-300` -> `44`).
 - Arrays now distinguish static allocation (explicit size or initializer) from dynamic
   allocations (`T a[]` without an initializer): `ArrayResize` error codes `4007`/`4011`,
   `ArraySetAsSeries` returning `false` on static arrays, `ArrayCopy` growing only dynamic
-  destinations, `ArrayBsearch` returning the first duplicate or the last compared index on a miss,
-  and `ArrayFree` only clearing dynamic arrays were all pinned.
+  destinations, `ArrayFree` only clearing dynamic arrays, and `ArrayBsearch` numeric search
+  behavior were pinned. Later array probes (`ArrayProbe.mq5`/`ArrayProbe2.mq5`, 2026-12-28)
+  measured the remaining contracts: `ArrayFill` is `void` and strictly checks the range
+  (out-of-range is a runtime array-out-of-range error, not clamped; zero count is a no-op);
+  `ArrayRemove`/`ArrayReverse` default omitted count to `WHOLE_ARRAY`, return `false` with
+  `5052` for bad start and `4003` for zero/overlong count (static remove shifts left and leaves
+  the fixed size/stale tail, while default-count static remove is a no-op success);
+  `ArraySwap` exchanges contents only between two dynamic arrays, preserves per-array series
+  flags, and returns `false`/`4006` if either is static; `ArrayInsert` takes
+  `(dest, src, dst_index, src_index=0, count=rest)`, copies a slice, rejects self with `4006`,
+  bad ranges with `5052`, and static destinations keep capacity and truncate the tail;
+  `ArraySort` sorts numeric arrays but returns `false`/`5054` for string arrays unchanged;
+  `ArrayBsearch` takes exactly two arguments, rejects string arrays in the checker, returns the
+  first duplicate on a hit and the nearest element on a miss.
 - `TIME_DATE=1`, `TIME_MINUTES=2`, `TIME_SECONDS=4`; `TimeToString` flags/defaults (flags 3,
-  flags 0 returns epoch seconds) and common `StringToTime` forms (dot/slash/dash/compact dates,
-  optional time, UTC calendar fields and out-of-range month/day normalization) now match.
+  flags 0 returns epoch seconds) and `StringToTime` forms (dot/slash/dash/compact dates,
+  optional time, wall-clock calendar fields, month/day normalization with minimum 1, year
+  clamp 1970–3000, independent `23:59:59` time clamping, `DD.MM` keeping local time-of-day,
+  leading date prefix and immediate-time token rules) are measured by `StringTimeProbe.mq5`
+  (2026-12-28, 149 forms) and pinned in `tests/string_time.rs`; documented parser-bug residuals
+  (bare numeric whitespace tuples, >8-digit compact numerics, pre-1970 calendar corners,
+  dot-separated time, seven-digit time-only and all-zero colonless times) stay deterministic
+  fallbacks.
+  Timezone probes (`TimezoneProbe.mq5`, 2026-12-27) established the host contract:
+  `datetime` calendar conversions stay wall-clock epoch fields; `Host::time_zone()` supplies
+  `TimeZoneOffsets` (local offset with DST, DST part, trade-server offset) and
+  `Host::last_server_time_secs()` the last trade-server tick for `TimeCurrent()`;
+  `TimeLocal`/`TimeGMT`/`TimeTradeServer`/`TimeCurrent` add the relevant offset and accept an
+  optional `MqlDateTime&`; `TimeGMTOffset` and `TimeDaylightSavings` return the negated local and
+  DST offsets; `StringToTime` time-only and unparseable fallbacks use the local calendar date.
+  The default host is UTC.
 - `PrintFormat`/`StringFormat` follow C-style printf for the measured specifiers/flags
   (`%d %i %u %x %X %o %f %e %E %g %G %s %c`, `- 0 + space #`, width/precision, `%g`'s
-  significant-digit rules and `%.Ns` truncation).
+  significant-digit rules and `%.Ns` truncation). Later probes added `%p`, integer length
+  modifiers (`l/ll/I/I32/I64/h`), NaN/Inf casing/signs/padding including `-nan(ind)` for
+  `MathSqrt(-1)`, `%#g`, unknown-specifier fallback and `(non-string passed)` for non-string
+  `%s`. Mismatched argument types are measured (`FormatMismatchProbe.mq5` +
+  `oracle/measurements/format_mismatch_probe.txt`, `tests/format_mismatch.rs`): integer and
+  character specifiers read the raw 64-bit argument slot (so doubles/float reinterpret their
+  IEEE-754 bits and `%c` keeps the low 16 bits), float specifiers convert numeric values
+  (`ulong` through the signed 64-bit slot), and string arguments read address-derived pointer
+  bits with a deterministic FNV pointer surrogate in this engine. `StringFormat` and
+  `PrintFormat` share the formatter and reject arrays, structs/objects by value, built-in structs
+  and `NULL` arguments at check time while accepting class pointers, enums and simple values
+  (`FormatArgTypesProbe.mq5` + `oracle/measurements/format_arg_types_probe.txt`).
 
 Remaining approximations are recorded in `docs/known-differences.md`: MT5's 16th-decimal CRT
 rounding artifacts on some values, `NormalizeDouble` digits above the common 0-8 range,
-allocator-dependent `StringBufferLen`, odd `StringToTime`/`StringToColor` partial inputs,
-`PrintFormat` special-value casing/unmeasured specifiers, unmeasured array operation edge cases,
-literal-receiver lvalue diagnostics for three string methods, terminal timezone settings
-(stage 4/5 host clock) and unmeasured terminal runtime error codes. `TerminalInfo*`/`MQLInfo*`
-return neutral zero/empty values until the app host supplies properties.
+allocator-dependent `StringBufferLen`, the documented pathological `StringToTime` parser quirks,
+and unmeasured terminal runtime error codes. `TerminalInfo*`/`MQLInfo*` return neutral zero/empty
+values until the app host supplies properties.
 
 **Stage 4 core implementation (in progress, 2026-12-23).** `src/indicator.rs` extracts
 `#property indicator_*` metadata (`chart_window`/`separate_window`, buffer/plot counts, per-plot
@@ -681,10 +752,18 @@ original `SmaSample` indicator matches MT5 buffers on 200 EURUSD H1 and 150 GBPU
 (`oracle/measurements/indicator_sma_*.csv`), and the built-in indicator handles (MA families,
 RSI, ATR, StdDev, Momentum, CCI, Bands, MACD, Stochastic, ADX, OBV, Volumes) are compared to
 an exported MT5 EURUSD H1 fixture (`oracle/measurements/builtin_eurusd_h1.csv`) in
-`tests/indicator.rs`. `CopySeries` copies the fields selected by `COPY_RATES_*` flags into the
-caller's arrays in `MqlRates` field order; `iSAR` uses the parabolic algorithm with the two-bar
-range clamp and is pinned to MT5 from its first reversal after warm-up (the first bars depend on
-pre-window history, documented in `known-differences.md`).
+`tests/indicator.rs`. Warm-up bars read `EMPTY_VALUE` (`DBL_MAX`) as measured: windowed
+averages, oscillators and bands fill at their first full window; RSI/Momentum need `period`
+changes; MACD main starts at `slow - 1` and its signal is the simple moving average of the main
+line from `slow + signal - 2`; WPR/DeMarker start at `period - 1`; OBV adds the first bar's
+volume; `iVolumes` leaves the first history bar empty; `iSAR` starts at bar 1 from bar 0's
+extreme, using `close[1] >= close[0]` for direction and bar 1's high/low as the initial extreme
+point before the two-bar range clamp. `tests/indicator_warmup.rs` pins 60-bar histories that
+start at bar 0 via MT5 custom symbols (`builtin_short60_*`), a 30-bar SAR initialization
+fixture (`builtin_sar_warmup_eurusd_h1.txt`), and a 600-bar history
+(`builtin_deep_eurusd_h1.csv`) that matches the 200-bar fixture from its first bar and OBV
+changes. `CopySeries` copies the fields selected by `COPY_RATES_*` flags into the caller's
+arrays in `MqlRates` field order.
 
 **Stage 5 crate core (in progress, 2026-12-23).** `runtime::chart` holds neutral
 `ChartObject` records (name, chart id, subwindow, object type, anchor points, integer/double/
@@ -695,9 +774,26 @@ prefix and optional type, property get returns `0`/`0.0`/`""` when unset) and
 `ChartGet/SetInteger/Double/String`, `ChartID`, `ChartWindowFind`, `ChartRedraw`. `RuntimeOutput`
 adds `ChartRedraw`, `ChartObjectChanged`, `ChartObjectDeleted`; the application reads
 `Interpreter::chart_objects()`/`chart_state()`. `tests/chart_objects.rs` covers lifecycle,
-duplicate/invalid names, property modifiers, interpolation (`ObjectGetTimeByValue`/
-`ObjectGetValueByTime`), deletion prefixes, chart properties and `MQL7xxx` warning outputs for
-unmapped object types/properties (stored in the neutral fallback maps). Mapping objects to DegenView
+duplicate/invalid names, property modifiers, deletion prefixes, chart properties and `MQL7xxx`
+warning outputs for unmapped object types/properties (stored in the neutral fallback maps).
+`tests/chart_interpolation.rs` pins the measured `ObjectGetTimeByValue`/`ObjectGetValueByTime`
+contract from `ChartObjectProbe.mq5` (EURUSD H1, build 6416): interpolation uses the host
+chart's whole bar positions rather than clock seconds (weekend gaps preserve bar indices),
+trend rays extrapolate one side at a time, channels expose lines 0 and 1 (line 1 starts at the
+third anchor with the first line's span), Fibo/Gann line 0 behave as lines, raw anchor prices
+return anchor times, and missing/unsupported/invalid cases return 0 with measured last-error
+codes 4101/4204/4205. `tests/chart_lines.rs` pins the 2026-12-28 `ChartLinesProbe.mq5` results:
+`OBJ_REGRESSION` and `OBJ_STDDEVCHANNEL` fit closes by least squares on bars containing the
+anchor range, expose the fitted line as id 0 and upper/lower lines as ids 1/2 at the largest
+close residual or the population standard deviation of closes respectively, treat reversed
+anchors as a straight anchor line, reject one-bar/equal-time ranges and ids above 2, and keep
+channel time inversion on clipped bar times; `OBJ_TRENDBYANGLE` uses its two-anchor line with
+rays and a normalised `OBJPROP_ANGLE` (default 90, no effect on queries), while one anchor has
+no queryable geometry; `OBJ_ARROWED_LINE` is a plain line that ignores rays. MT5 quantises
+channel widths to the chart's screen pixel grid (and fractional future anchor times to screen
+pixel x), so the host-independent engine uses the exact price-space statistics and period-grid
+future snapping; the measured probe widths are within one screen pixel on the probe chart.
+Mapping objects to DegenView
 drawings and UI/MCP integration live in the application repo; paired MT5-vs-DegenView EURUSD H1
 screenshots are checked in under `oracle/screenshots/` (2026-12-24).
 
@@ -750,9 +846,10 @@ returns and `_LastError` effects are tested per function when implemented.
   `ArrayBsearch`, `ArrayMaximum`, `ArrayMinimum`, `ArrayInsert`, `ArrayRemove`, `ArrayReverse`,
   `ArraySwap`, `ArrayFree`; multidimensional arrays with `arr[i][j]` and measured `arr[i, j]`
   shorthand, and resized global arrays default to scalar element values.
-- **Date/time:** `TimeCurrent`, `TimeLocal`, `TimeGMT`, `TimeTradeServer`, `PeriodSeconds`,
-  `TimeDay`, `TimeDayOfWeek`, `TimeHour`, `TimeMinute`, `TimeMonth`, `TimeSeconds`, `TimeYear`,
-  `TimeDayOfYear`.
+- **Date/time:** `TimeCurrent`, `TimeLocal`, `TimeGMT`, `TimeTradeServer` (each with optional
+  `MqlDateTime&` output), `TimeGMTOffset`, `TimeDaylightSavings`, `PeriodSeconds`; the host
+  supplies `TimeZoneOffsets` and the last server tick, and calendar conversions remain
+  wall-clock epoch fields.
 - **Common/error:** `Print`, `PrintFormat`, `Comment`, `Alert`, `GetLastError`,
   `ResetLastError`, `SetUserError`, `GetTickCount`, `GetTickCount64`, `GetMicrosecondCount`,
   `IsStopped`, `UninitializeReason`, allow-listed `TerminalInfoInteger/Double/String` and
@@ -772,14 +869,45 @@ returns and `_LastError` effects are tested per function when implemented.
   `CopyLow`, `CopyClose`, `CopyTickVolume`, `CopyRealVolume`, `CopySpread`, `CopySeries`,
   `iTime`, `iOpen`, `iHigh`, `iLow`, `iClose`, `iTickVolume`, `iRealVolume`, `iVolume`,
   `iSpread`, `iBars`, `iBarShift`, `iHighest`, `iLowest`.
+- **Handle lifetime:** a handle stores what it computes, not only its values. It is computed
+  again the first time it is read in each entry call (the host's bars change only between two),
+  and asking for the same indicator again returns the same handle. An expression tree higher
+  than twice `max_nesting` is refused (`MQL2011`). A failed refresh has an explicit non-ready
+  status and is never answered with the previous buffers; the host keeps its last rendered
+  result independently.
+- **Custom instances:** each `iCustom` handle owns a persistent child instance: the source is
+  parsed/checked/lowered once, `OnInit` runs once, and later refreshes advance the same child
+  globals/statics/state with its own `prev_calculated`. The closed-history tracking resets that cursor when older bars are
+  prepended, a gap is filled, or a closed bar is corrected. Recursive `iCustom` depth is bounded
+  and nested execution shares the parent call's instruction, deadline and memory budget.
+- **Reads and transient memory:** `CopyBuffer` borrows the selected buffer and host bar slice
+  and copies only the requested range; datetime starts use binary search on sorted bar times.
+  Applied-price plot shifts are handle metadata applied when selecting: negative offsets read
+  values shifted past the latest bar instead of being rejected. The exact selection range is
+  computed once and its length is used for both transient reservation/charging and copying.
+  Transient copy values are reserved against the instance memory cap before allocation. Queued runtime outputs are
+  charged to the same cap until the host takes them, and `PrintFormat` enforces the allowance
+  while formatting rather than allocating before the output check.
 - **Built-in indicator handles:** `iMA`, `iRSI`, `iATR`, `iMACD`, `iBands`, `iStochastic`,
   `iADX`, `iWPR`, `iDeMarker`, `iCCI`, `iStdDev`, `iMomentum`, `iOBV`, `iVolumes`, `iSAR`,
-  `iCustom` (further built-ins added from corpus frequency, each measured against MT5).
+  `iCustom` (further built-ins added from corpus frequency, each measured against MT5). Their
+  warm-up bars return `EMPTY_VALUE` (`DBL_MAX`), MACD's signal line is the measured SMA of the
+  main line, `iSAR` uses the measured short-history start/direction/initial-extreme rule, and
+  `tests/indicator_warmup.rs` pins bar-0 custom-symbol histories and a deeper 600-bar history.
+  Each handle owns its calculation specification and explicit refresh status; a handle is refreshed
+  the first time it is read in each entry call, and a failed refresh is never answered with the
+  previous buffers. An indicator handle passed as an applied-price selector resolves as a
+  dependency; `BarsCalculated` on an invalid or released handle returns `-1` with error 4024.
+  A handle on the chart's symbol is kept when its timeframe has no bars yet, or when its input
+  handle has not calculated yet, and fills later. Where a negatively shifted input has no value
+  for the newest bars, the dependent handle stays empty (0) there (**inferred**, not measured
+  on MT5).
 - **Symbol/timeframe:** `Symbol`, `Period`, `Digits`, `Point`, `SymbolInfoDouble`,
   `SymbolInfoInteger`, `SymbolInfoString`, `SymbolInfoTick`.
 - **Events:** `OnInit`, `OnCalculate` (both signatures), `OnDeinit`, `OnTimer`,
   `OnChartEvent`, `EventSetTimer`, `EventSetMillisecondTimer`, `EventKillTimer`,
-  `EventChartCustom`.
+  `EventChartCustom`. Event handler signatures are validated during checking (invalid free
+  handlers report `MQL3034`) and the resolved handler ids are carried into lowering/metadata.
 
 ### Stage 5 — chart objects and app
 
@@ -791,7 +919,8 @@ returns and `_LastError` effects are tested per function when implemented.
   `ChartGetInteger`/`Double`/`String` and `ChartSet*` for allow-listed properties (including
   measured `CHART_WINDOWS_TOTAL`, chart color and bid/ask constants); the host exposes one chart,
   so `ChartFirst` is the current chart id and `ChartNext` returns `-1`; everything else `MQL7xxx`.
-- **Mapped `ENUM_OBJECT`:** `OBJ_HLINE`, `OBJ_VLINE`, `OBJ_TREND`, `OBJ_RECTANGLE`,
+- **Mapped `ENUM_OBJECT`:** `OBJ_HLINE`, `OBJ_VLINE`, `OBJ_TREND`, `OBJ_TRENDBYANGLE`,
+  `OBJ_ARROWED_LINE`, `OBJ_REGRESSION`, `OBJ_STDDEVCHANNEL`, `OBJ_RECTANGLE`,
   `OBJ_TEXT`, `OBJ_LABEL`, `OBJ_ARROW_UP`, `OBJ_ARROW_DOWN`,
   `OBJ_ARROW`/`OBJ_ARROW_BUY`/`OBJ_ARROW_SELL`, `OBJ_FIBO`, `OBJ_CHANNEL`, `OBJ_TRIANGLE`,
   `OBJ_ELLIPSE`; others refused or warned with `MQL7xxx` after stage 5 measurement.
@@ -871,3 +1000,23 @@ designed alongside the interpreter hooks rather than layered on the application:
 
 Both modules use the same `Host` trait as normal runs and keep the interpreter's bounds and
 determinism. Details: [debugger.md](debugger.md) and [profiler.md](profiler.md).
+
+
+**Hardening and parity fixes (2026-12-27).** Handles refresh on the first read of each entry
+call; failed refreshes carry an explicit non-ready status, clear the cached buffers, and are
+never answered with the previous calculation. Applied-price handles resolve their dependency
+(unknown price values are named `MQL4007`). The instruction budget resets per top-level call,
+is shared with nested `iCustom` interpreters and native builtin/indicator work, and
+`deadline_seconds` is enforced against the host monotonic tick. Memory is accounted across the
+instance (arrays, strings, struct/object fields, handle buffers and persistent custom child
+state). Indexed reads and writes mutate lvalue storage in place instead of cloning the owning
+array. Event handler signatures are validated in checking (`MQL3034`) and resolved ids are
+carried into metadata. `ArrayIsSeries` and `ArrayGetAsSeries` are separate timeseries/direction
+flags, and `BarsCalculated` returns `-1` for an invalid handle. `iCustom` handles keep a
+persistent child instance (compiled and initialized once) and advance `OnCalculate` with its
+own `prev_calculated`. Regression tests cover stale-handle refresh, handle chaining, persistent
+custom state, history-rewrite cursor reset including closed-bar corrections and rolling
+windows, handler signatures, per-call budgets, deadlines, cumulative memory limits,
+queued-output accounting, future-shifted `CopyBuffer` reads and their exact range accounting,
+formatting corners, the host timezone contract (`TimeZoneOffsets`, wall-clock current/local/server
+functions and local-date `StringToTime` fallback), and linear array loops.

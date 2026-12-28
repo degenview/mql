@@ -1,6 +1,6 @@
 //! Runtime values, arrays, object instances and lvalue resolution.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -14,17 +14,59 @@ pub const BUILTIN_STRUCT_ID: TypeDefId = u32::MAX;
 #[derive(Clone, Debug)]
 pub struct ArrayValue {
     pub elements: Vec<Value>,
+    /// Terminal-provided price timeseries (`ArrayIsSeries`).
+    pub is_series: bool,
+    /// Current indexing direction (`ArrayGetAsSeries`).
     pub as_series: bool,
     pub dynamic: bool,
     pub is_buffer: bool,
     pub default_element: Box<Value>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct ObjectInstance {
     pub class_id: TypeDefId,
     pub fields: Vec<Value>,
     pub alive: bool,
+    /// What the object holds against the memory cap. Pointers to it cost nothing.
+    pub(crate) charge: ObjectCharge,
+}
+
+/// An object's bytes in the total all objects of a run share, given back when the object is
+/// deleted or its last pointer goes.
+#[derive(Debug, Default)]
+pub(crate) struct ObjectCharge {
+    total: Rc<Cell<usize>>,
+    bytes: usize,
+}
+
+impl ObjectCharge {
+    pub(crate) fn new(total: Rc<Cell<usize>>, bytes: usize) -> Self {
+        total.set(total.get().saturating_add(bytes));
+        Self { total, bytes }
+    }
+
+    pub(crate) fn replace(&mut self, old: usize, new: usize) {
+        let bytes = self.bytes.saturating_sub(old).saturating_add(new);
+        self.total.set(
+            self.total
+                .get()
+                .saturating_sub(self.bytes)
+                .saturating_add(bytes),
+        );
+        self.bytes = bytes;
+    }
+
+    pub(crate) fn release(&mut self) {
+        self.total.set(self.total.get().saturating_sub(self.bytes));
+        self.bytes = 0;
+    }
+}
+
+impl Drop for ObjectCharge {
+    fn drop(&mut self) {
+        self.release();
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -47,6 +89,9 @@ pub enum Value {
 #[derive(Clone, Debug)]
 pub enum LValue {
     Slot(Rc<RefCell<Value>>),
+    /// A temporary slot (constructor receiver, operator result or method receiver) that is not
+    /// part of counted instance storage until it is assigned somewhere.
+    TempSlot(Rc<RefCell<Value>>),
     ObjectField(Rc<RefCell<ObjectInstance>>, usize),
     StructField(Box<LValue>, usize),
     Index(Box<LValue>, usize),
@@ -66,6 +111,7 @@ impl Value {
     pub fn array_with_default(elements: Vec<Value>, dynamic: bool, default_element: Value) -> Self {
         Self::Array(ArrayValue {
             elements,
+            is_series: false,
             as_series: false,
             dynamic,
             is_buffer: false,
@@ -770,6 +816,47 @@ pub fn builtin_struct_field_index(
     })
 }
 
+/// Approximate heap bytes owned by a value: array elements, struct fields and string contents.
+/// Fixed-size inline slot bytes are accounted by their owning container. A pointer owns nothing:
+/// the object is charged once, to itself (see [`ObjectCharge`]).
+/// A negative indefinite NaN (the value produced by `MathSqrt(-1)` on MT5). The payload
+/// distinguishes it from a regular negative NaN such as `StringToDouble("-nan")` for printf.
+pub const INDEFINITE_NAN: f64 = f64::from_bits(0xFFF8_0000_0000_0001);
+
+pub fn is_indefinite_nan(value: f64) -> bool {
+    value.is_nan() && (value.to_bits() & 0x7FFF_FFFF_FFFF_FFFF) == 0x7FF8_0000_0000_0001
+}
+
+pub fn value_bytes(value: &Value) -> usize {
+    value_bytes_inner(value, 0)
+}
+
+fn value_bytes_inner(value: &Value, depth: usize) -> usize {
+    if depth > 64 {
+        return 0;
+    }
+    let sum =
+        |bytes: usize, value: &Value| bytes.saturating_add(value_bytes_inner(value, depth + 1));
+    match value {
+        Value::String(text) => text.len(),
+        Value::Array(array) => {
+            let inline = array
+                .elements
+                .len()
+                .saturating_mul(std::mem::size_of::<Value>());
+            sum(
+                array.elements.iter().fold(inline, sum),
+                &array.default_element,
+            )
+        }
+        Value::Struct(_, fields) => {
+            let inline = fields.len().saturating_mul(std::mem::size_of::<Value>());
+            fields.iter().fold(inline, sum)
+        }
+        _ => 0,
+    }
+}
+
 impl PartialEq for Value {
     fn eq(&self, other: &Self) -> bool {
         match (self, other) {
@@ -783,7 +870,7 @@ impl PartialEq for Value {
             (Self::Datetime(a), Self::Datetime(b)) => a == b,
             (Self::Function(a), Self::Function(b)) => a == b,
             (Self::Array(a), Self::Array(b)) => {
-                a.as_series == b.as_series && a.elements == b.elements
+                a.is_series == b.is_series && a.as_series == b.as_series && a.elements == b.elements
             }
             (Self::Struct(id_a, fields_a), Self::Struct(id_b, fields_b)) => {
                 id_a == id_b && fields_a == fields_b

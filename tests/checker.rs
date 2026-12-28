@@ -780,7 +780,8 @@ int Good()
     bool ok3 = ini.Reserve(16);
     int cmp = s.Compare("abc", false);
     string parts[];
-    int split = "a,b".Split(',', parts);
+    string csv = "a,b";
+    int split = csv.Split(',', parts);
     int arr[] = {1, 2, 3};
     int size = arr.Size();
     datetime stamp = D'2026.12.23 11:30:59';
@@ -791,6 +792,23 @@ int Good()
 "#,
     );
     assert!(accepted.is_ok(), "{}", render(&accepted));
+    // MetaEditor 5.0.0.6416 rejects these three methods on a literal receiver (error 137).
+    for source in [
+        r#"int Bad() { string parts[]; return "a,b".Split(',', parts); }"#,
+        r#"int Bad() { return "  x  ".TrimLeft(); }"#,
+        r#"int Bad() { return "  x  ".TrimRight(); }"#,
+    ] {
+        let result = check_source(source);
+        assert!(
+            !result.is_ok(),
+            "literal receiver should be rejected: {source}"
+        );
+        assert!(
+            has_error(&result, Code::InvalidAssignmentTarget),
+            "expected lvalue diagnostic for {source}: {}",
+            render(&result)
+        );
+    }
     // The four in-place global string transforms return their measured types.
     let types = check_source(
         r#"

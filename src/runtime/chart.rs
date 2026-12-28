@@ -55,7 +55,7 @@ pub struct ChartState {
 pub fn object_type_supported(object_type: i32) -> bool {
     matches!(
         object_type,
-        0 | 1 | 2 | 20 | 101 | 102 | 25 | 26 | 100 | 31 | 32 | 12 | 5 | 21 | 22
+        0 | 1 | 2 | 3 | 5 | 6 | 7 | 12 | 20 | 21 | 22 | 25 | 26 | 31 | 32 | 100 | 101 | 102 | 108
     )
 }
 
@@ -64,6 +64,10 @@ pub fn object_type_name(object_type: i32) -> &'static str {
         0 => "OBJ_VLINE",
         1 => "OBJ_HLINE",
         2 => "OBJ_TREND",
+        3 => "OBJ_TRENDBYANGLE",
+        6 => "OBJ_STDDEVCHANNEL",
+        7 => "OBJ_REGRESSION",
+        108 => "OBJ_ARROWED_LINE",
         20 => "OBJ_RECTANGLE",
         101 => "OBJ_TEXT",
         102 => "OBJ_LABEL",
@@ -97,6 +101,7 @@ pub fn object_property_supported(property: i32) -> bool {
             | 1002
             | 1003
             | 1004
+            | 1007
             | 1011
             | 1012
             | 1013
@@ -136,6 +141,7 @@ pub fn object_property_name(property: i32) -> &'static str {
         1002 => "OBJPROP_FONTSIZE",
         1003 => "OBJPROP_RAY_LEFT",
         1004 => "OBJPROP_RAY_RIGHT",
+        1007 => "OBJPROP_ANGLE",
         1011 => "OBJPROP_ANCHOR",
         1012 => "OBJPROP_XDISTANCE",
         1013 => "OBJPROP_YDISTANCE",

@@ -339,31 +339,17 @@ impl IndicatorMetadata {
                 _ => {}
             }
         }
-        for function in &program.table.functions {
-            if function.owner.is_some() {
-                continue;
-            }
-            let name = program.interner.resolve(function.name);
-            match name {
-                "OnInit" if metadata.on_init.is_none() => metadata.on_init = Some(function.id),
-                "OnDeinit" if metadata.on_deinit.is_none() => {
-                    metadata.on_deinit = Some(function.id)
-                }
-                "OnTimer" if metadata.on_timer.is_none() => metadata.on_timer = Some(function.id),
-                "OnChartEvent" if metadata.on_chart_event.is_none() => {
-                    metadata.on_chart_event = Some(function.id)
-                }
-                "OnCalculate" if metadata.on_calculate.is_none() => {
-                    metadata.on_calculate = Some(function.id);
-                    metadata.calculate_kind = if function.params.len() == 4 {
-                        CalculateKind::SingleSeries
-                    } else {
-                        CalculateKind::Full
-                    };
-                }
-                _ => {}
-            }
-        }
+        let handlers = &program.info.event_handlers;
+        metadata.on_init = handlers.on_init;
+        metadata.on_deinit = handlers.on_deinit;
+        metadata.on_timer = handlers.on_timer;
+        metadata.on_chart_event = handlers.on_chart_event;
+        metadata.on_calculate = handlers.on_calculate;
+        metadata.calculate_kind = if handlers.on_calculate_single_series {
+            CalculateKind::SingleSeries
+        } else {
+            CalculateKind::Full
+        };
         for property in &program.tree.properties {
             let name = program.interner.resolve(property.name);
             let tokens = split_args(&property.args);

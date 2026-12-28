@@ -196,8 +196,8 @@ fn metaeditor_agrees_with_front_end_accept_reject() {
 }
 
 /// Location agreement for the semantic-error corpus: for every semantic invalid script the
-/// first error our checker reports must be on the same source line as MetaEditor's first error.
-/// Any exception is listed in `KNOWN_LOCATION_DIFFERENCES` with the measured behaviour.
+/// first error our checker reports must be at the same line and column as MetaEditor's first
+/// error.
 #[test]
 fn metaeditor_diagnostic_locations_agree_on_semantic_corpus() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("conformance/metaeditor.json");
@@ -226,6 +226,10 @@ fn metaeditor_diagnostic_locations_agree_on_semantic_corpus() {
             .get("line")
             .and_then(|v| v.as_u64())
             .expect("line");
+        let meta_column = first_meta
+            .get("column")
+            .and_then(|v| v.as_u64())
+            .expect("column");
         let file = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("conformance")
             .join(path);
@@ -239,17 +243,14 @@ fn metaeditor_diagnostic_locations_agree_on_semantic_corpus() {
         let Some(ours) = ours else {
             continue;
         };
-        let (our_line, _) = result
+        let (our_line, our_column) = result
             .source_map
             .line_col(ours.span)
-            .expect("our line for diagnostic");
-        if known_location_difference(path) {
-            continue;
-        }
+            .expect("our location for diagnostic");
         assert_eq!(
-            u64::from(our_line),
-            meta_line,
-            "{}: MetaEditor line {meta_line} ({:?}), ours line {our_line} ({} {}: {})",
+            (u64::from(our_line), u64::from(our_column)),
+            (meta_line, meta_column),
+            "{}: MetaEditor {meta_line}:{meta_column} ({:?}), ours {our_line}:{our_column} ({} {}: {})",
             path,
             first_meta.get("message"),
             ours.code.id(),
@@ -261,21 +262,10 @@ fn metaeditor_diagnostic_locations_agree_on_semantic_corpus() {
     assert!(compared >= 10, "too few compared diagnostics: {compared}");
 }
 
-fn known_location_difference(path: &str) -> bool {
-    // Measured MetaEditor 5.0.0.6416 places some errors on a different token than we do; each
-    // one is recorded in docs/known-differences.md with the measured line and column.
-    matches!(
-        path,
-        "semantic_invalid/undeclared_type.mq5"
-            | "semantic_invalid/access_private.mq5"
-            | "semantic_invalid/return_type_mismatch.mq5"
-    )
-}
-
-/// On semantic-valid scripts MetaEditor's warnings (implicit conversions, shadowing) appear on
-/// the same source lines as ours; code names and wording are our own stable scheme.
+/// On semantic-valid scripts MetaEditor's warnings (implicit conversions, shadowing) appear at
+/// the same line and column as ours; code names and wording are our own stable scheme.
 #[test]
-fn semantic_warning_lines_match_metaeditor() {
+fn semantic_warning_locations_match_metaeditor() {
     let expected_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("conformance/metaeditor.json");
     if !expected_path.exists() {
         return;
@@ -291,13 +281,18 @@ fn semantic_warning_lines_match_metaeditor() {
         if !path.starts_with("semantic_valid/") {
             continue;
         }
-        let meta_lines: Vec<u64> = entry
+        let mut meta_locations: Vec<(u64, u64)> = entry
             .get("diagnostics")
             .and_then(|list| list.as_array())
             .map(|list| {
                 list.iter()
                     .filter(|d| d.get("severity").and_then(|v| v.as_str()) == Some("warning"))
-                    .filter_map(|d| d.get("line").and_then(|v| v.as_u64()))
+                    .filter_map(|d| {
+                        Some((
+                            d.get("line").and_then(|v| v.as_u64())?,
+                            d.get("column").and_then(|v| v.as_u64())?,
+                        ))
+                    })
                     .collect()
             })
             .unwrap_or_default();
@@ -306,7 +301,7 @@ fn semantic_warning_lines_match_metaeditor() {
             .join(path);
         let result = parse_file(&file);
         let checked = result.check();
-        let mut ours: Vec<u64> = checked
+        let mut ours: Vec<(u64, u64)> = checked
             .diagnostics
             .iter()
             .filter(|d| d.severity == degenview_mql::Severity::Warning)
@@ -314,17 +309,16 @@ fn semantic_warning_lines_match_metaeditor() {
                 result
                     .source_map
                     .line_col(d.span)
-                    .map(|(line, _)| u64::from(line))
+                    .map(|(line, column)| (u64::from(line), u64::from(column)))
             })
             .collect();
-        let mut meta_sorted = meta_lines.clone();
-        meta_sorted.sort_unstable();
+        meta_locations.sort_unstable();
         ours.sort_unstable();
         assert_eq!(
-            meta_sorted, ours,
-            "{path}: MetaEditor warning lines differ from ours"
+            meta_locations, ours,
+            "{path}: MetaEditor warning locations differ from ours"
         );
-        total += meta_sorted.len();
+        total += meta_locations.len();
     }
     assert!(
         total >= 7,

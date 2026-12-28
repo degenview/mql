@@ -206,7 +206,8 @@ int Arrays()
     int total = 0;
     for(int i = 0; i < ArraySize(values); i++)
         total += values[i];
-    ArrayInsert(values, 0, 10);
+    int extra[] = {10};
+    ArrayInsert(values, extra, 0, 0, 1);
     ArrayRemove(values, ArraySize(values) - 1, 1);
     ArrayReverse(values, 0, 2);
     int max = values[ArrayMaximum(values, 0, WHOLE_ARRAY)];
@@ -598,7 +599,7 @@ string FormatTimeEpoch()
     let (result, _) = run(source, "FormatTimeEpoch", vec![]);
     assert_eq!(result.unwrap(), Value::String("1798025459".to_owned()));
     let (result, _) = run(source, "DateParts", vec![]);
-    assert_eq!(result.unwrap(), int(20261223 + 11 + 30 + 59 + 3 + 357));
+    assert_eq!(result.unwrap(), int(20261223 + 11 + 30 + 59 + 3 + 356));
 }
 
 #[test]
@@ -684,4 +685,25 @@ double FloatPrecision()
     let (value, _) = run(source, "FloatPrecision", vec![]);
     let expected = f64::from(0.1_f32);
     assert_eq!(value.unwrap().as_f64().unwrap(), expected);
+}
+
+#[test]
+fn period_seconds_reads_the_timeframe_encoding() {
+    let source = "long F(int period) { return PeriodSeconds((ENUM_TIMEFRAMES)period); }";
+    for (period, seconds) in [
+        (5, 300),
+        (45, 2_700),
+        (16_385, 3_600),
+        (16_408, 86_400),
+        (32_769, 604_800),
+        (49_153, 2_592_000),
+        (0x2000 | 15, 15),
+    ] {
+        let (result, _) = run(source, "F", vec![int(period)]);
+        assert_eq!(
+            result.ok().and_then(|v| v.as_i64()),
+            Some(seconds),
+            "{period}"
+        );
+    }
 }

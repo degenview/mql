@@ -1,0 +1,4 @@
+probe=BadConditionProbe.mq5
+result=9 errors, 4 warnings
+warning.0=4,22,69
+warning.1=16,23,69

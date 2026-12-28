@@ -170,6 +170,8 @@ pub const BUILTIN_FUNCTIONS: &[&str] = &[
     "TimeLocal",
     "TimeGMT",
     "TimeTradeServer",
+    "TimeGMTOffset",
+    "TimeDaylightSavings",
     "PeriodSeconds",
     // Common (stage 3)
     "Print",

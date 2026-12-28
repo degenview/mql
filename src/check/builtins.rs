@@ -224,10 +224,10 @@ pub fn builtin_functions() -> HashMap<&'static str, BuiltinFunction> {
     add("ArrayInitialize", &[Any, Number], 2, false, Ret::Int);
     add(
         "ArrayFill",
-        &[Any, Integer, Integer, Number],
+        &[Any, Integer, Integer, Any],
         4,
         false,
-        Ret::Int,
+        Ret::Void,
     );
     add(
         "ArrayCopy",
@@ -236,20 +236,34 @@ pub fn builtin_functions() -> HashMap<&'static str, BuiltinFunction> {
         false,
         Ret::Int,
     );
-    add("ArraySort", &[Any], 1, true, Ret::Bool);
-    add("ArrayBsearch", &[Any, Number], 2, true, Ret::Int);
+    add("ArraySort", &[Any], 1, false, Ret::Bool);
+    add("ArrayBsearch", &[Any, Any], 2, false, Ret::Int);
     add("ArrayMaximum", &[Any, Integer, Integer], 1, true, Ret::Int);
     add("ArrayMinimum", &[Any, Integer, Integer], 1, true, Ret::Int);
-    add("ArrayInsert", &[Any, Integer, Any], 3, false, Ret::Bool);
-    add("ArrayRemove", &[Any, Integer, Integer], 3, false, Ret::Bool);
-    add("ArrayReverse", &[Any], 1, true, Ret::Bool);
-    add("ArraySwap", &[Any, Integer, Integer], 3, false, Ret::Bool);
+    add(
+        "ArrayInsert",
+        &[Any, Any, Integer, Integer, Integer],
+        3,
+        false,
+        Ret::Bool,
+    );
+    add("ArrayRemove", &[Any, Integer, Integer], 2, false, Ret::Bool);
+    add(
+        "ArrayReverse",
+        &[Any, Integer, Integer],
+        1,
+        false,
+        Ret::Bool,
+    );
+    add("ArraySwap", &[Any, Any], 2, false, Ret::Bool);
     add("ArrayFree", &[Any], 1, false, Ret::Void);
 
     // ---- Date and time ----
-    add("TimeCurrent", &[Any], 0, false, Ret::Datetime);
-    for name in ["TimeLocal", "TimeGMT", "TimeTradeServer"] {
-        add(name, &[], 0, false, Ret::Datetime);
+    for name in ["TimeCurrent", "TimeLocal", "TimeGMT", "TimeTradeServer"] {
+        add(name, &[Any], 0, false, Ret::Datetime);
+    }
+    for name in ["TimeGMTOffset", "TimeDaylightSavings"] {
+        add(name, &[], 0, false, Ret::Int);
     }
 
     // ---- Common ----
@@ -813,6 +827,8 @@ pub fn builtin_values() -> Vec<(&'static str, Type, ConstValue)> {
         ("OBJ_HLINE", 1),
         ("OBJ_VLINE", 0),
         ("OBJ_TREND", 2),
+        ("OBJ_TRENDBYANGLE", 3),
+        ("OBJ_ARROWED_LINE", 108),
         ("OBJ_RECTANGLE", 20),
         ("OBJ_TEXT", 101),
         ("OBJ_LABEL", 102),
@@ -876,6 +892,7 @@ pub fn builtin_values() -> Vec<(&'static str, Type, ConstValue)> {
         ("OBJPROP_RAY", 1032),
         ("OBJPROP_RAY_RIGHT", 1004),
         ("OBJPROP_RAY_LEFT", 1003),
+        ("OBJPROP_ANGLE", 1007),
         ("OBJPROP_CORNER", 1026),
         ("OBJPROP_ANCHOR", 1011),
         ("OBJPROP_XDISTANCE", 1012),
@@ -1043,6 +1060,8 @@ fn common_builtin_constant_names() -> &'static [&'static str] {
         "OBJ_HLINE",
         "OBJ_VLINE",
         "OBJ_TREND",
+        "OBJ_TRENDBYANGLE",
+        "OBJ_ARROWED_LINE",
         "OBJ_RECTANGLE",
         "OBJ_TEXT",
         "OBJ_LABEL",
@@ -1105,6 +1124,7 @@ fn common_builtin_constant_names() -> &'static [&'static str] {
         "OBJPROP_TOOLTIP",
         "OBJPROP_RAY",
         "OBJPROP_RAY_RIGHT",
+        "OBJPROP_ANGLE",
         "OBJPROP_RAY_LEFT",
         "OBJPROP_CORNER",
         "OBJPROP_ANCHOR",

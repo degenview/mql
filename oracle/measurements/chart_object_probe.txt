@@ -1,0 +1,143 @@
+symbol=EURUSD
+period=16385
+digits=5
+b0=1798084800
+b1=1798120800
+b2=1798102800
+trend.v.b0=1.070000000000 err=0
+trend.v.900=1.070000000000 err=0
+trend.v.1800=1.070000000000 err=0
+trend.v.3600=1.070100000000 err=0
+trend.v.18000=1.070500000000 err=0
+trend.v.b1=1.071000000000 err=0
+trend.v.before=0.000000000000 err=4205
+trend.v.after=0.000000000000 err=4205
+trend.t.p0=1798084800 err=0
+trend.t.0.05=1798084800 err=0
+trend.t.0.14=1798088400 err=0
+trend.t.0.15=1798088400 err=0
+trend.t.0.25=1798092000 err=0
+trend.t.0.50=1798102800 err=0
+trend.t.0.75=1798113600 err=0
+trend.t.0.85=1798117200 err=0
+trend.t.0.90=1798117200 err=0
+trend.t.0.95=1798120800 err=0
+trend.t.p1=1798120800 err=0
+trend.t.below=0 err=4204
+trend.t.above=0 err=4204
+trend.t.line1=0 err=4204
+trend.v.line1=0.000000000000 err=4205
+rays.left.v.before=1.069900000000 err=0
+rays.left.v.after=0.000000000000 err=4205
+rays.left.t.below=1798077600 err=0
+rays.left.t.above=0 err=4204
+rays.right.v.before=0.000000000000 err=4205
+rays.right.v.after=1.071100000000 err=0
+rays.right.t.below=0 err=4204
+rays.right.t.above=1798128000 err=0
+edge.low.-10=0 err=4204
+edge.low.-8=0 err=4204
+edge.low.-6=0 err=4204
+edge.low.-5=0 err=4204
+edge.low.-4=1798084800 err=0
+edge.low.-3=1798084800 err=0
+edge.low.-2=1798084800 err=0
+edge.low.-1=1798084800 err=0
+edge.low.0=1798084800 err=0
+edge.high.-10=1798117200 err=0
+edge.high.-8=1798117200 err=0
+edge.high.-6=1798117200 err=0
+edge.high.-5=1798120800 err=0
+edge.high.-4=1798120800 err=0
+edge.high.-3=1798120800 err=0
+edge.high.-2=1798120800 err=0
+edge.high.-1=1798120800 err=0
+edge.high.0=1798120800 err=0
+u0=1798085800
+u1=1798123300
+ibarshift.u0=20
+ibarshift.u1=10
+un.v.u0m1=0.000000000000 err=4205
+un.v.u0=1.070000000000 err=0
+un.v.u0p1=1.070000000000 err=0
+un.v.b0=0.000000000000 err=4205
+un.v.b0p3600=1.070100000000 err=0
+un.v.b0p18000=1.070500000000 err=0
+un.v.b1=1.071000000000 err=0
+un.v.u1m1=1.071000000000 err=0
+un.v.u1=1.071000000000 err=0
+un.v.u1p1=0.000000000000 err=4205
+un.t.p0=1798085800 err=0
+un.t.0.01=0 err=4204
+un.t.0.05=0 err=4204
+un.t.0.10=1798088400 err=0
+un.t.0.25=1798092000 err=0
+un.t.0.50=1798102800 err=0
+un.t.0.75=1798113600 err=0
+un.t.0.90=1798117200 err=0
+un.t.p1=1798123300 err=0
+chan.v.b0.l0=1.070000000000 err=0
+chan.v.b2.l0=1.070500000000 err=0
+chan.v.b1.l0=1.071000000000 err=0
+chan.v.b0.l1=0.000000000000 err=4205
+chan.v.b2.l1=1.068000000000 err=0
+chan.v.b2p3600.l1=1.068100000000 err=0
+chan.v.b1.l1=1.068500000000 err=0
+chan.v.b2p10h.l1=1.069000000000 err=0
+chan.t.p2.l1=1798102800 err=0
+chan.t.mid.l1=1798120800 err=0
+chan.t.end.l1=0 err=4204
+chan.t.l2=0 err=4204
+chan.v.l2=0.000000000000 err=4205
+chan2.v.b2.l1=1.070500000000 err=0
+fibo.v.b2.l0=1.070500000000 err=0
+fibo.t.mid.l0=1798102800 err=0
+fibo.v.b2.l1=0.000000000000 err=4205
+fibo.t.mid.l1=0 err=4204
+horiz.v.b0=1.070500000000 err=0
+horiz.v.after=0.000000000000 err=4205
+horiz.t.exact=0 err=4204
+vert.v.b0=0.000000000000 err=4205
+vert.t.mid=0 err=4204
+tiny.t.1=1798084800 err=0
+tiny.t.2=1798084800 err=0
+tiny.v.50=0.000000000000 err=4205
+rect.v.b2=0.000000000000 err=4205
+rect.t.mid=0 err=4204
+tri.v.b2=0.000000000000 err=4205
+tri.t.mid=0 err=4204
+ellipse.v.b2=0.000000000000 err=4205
+ellipse.t.mid=0 err=4204
+hline.v.b0=0.000000000000 err=4205
+hline.t.price=0 err=4204
+vline.v.b0=0.000000000000 err=4205
+vline.t.price=0 err=4204
+text.v.b0=0.000000000000 err=4205
+text.t.price=0 err=4204
+gap.start=1797620400
+gap.end=1797829200
+gap.old=1797634800
+gap.new=1797811200
+gap.v.old=1.070400000000 err=0
+gap.v.oldp3600=1.070400000000 err=0
+gap.v.mid=1.070400000000 err=0
+gap.v.new=1.070500000000 err=0
+gap.v.end=1.071000000000 err=0
+gap.t.0.1=1797624000 err=0
+gap.t.0.5=1797811200 err=0
+gap.t.0.9=1797825600 err=0
+future.now=1798404390
+future.newest=1798156800
+future.anchor=1798441624
+future.v.now=1.070895899054 err=0
+future.v.nowp3600=1.070905993691 err=0
+future.v.anchor=1.071000000000 err=0
+future.t.0.25=1798174800 err=0
+future.t.0.5=1798264800 err=0
+future.t.0.9=1798405200 err=0
+future.t.p1=1798441624 err=0
+missing.t=0 err=4204
+missing.v=0.000000000000 err=4205
+wrongchart.t=0 err=4101
+wrongchart.v=0.000000000000 err=4101
+

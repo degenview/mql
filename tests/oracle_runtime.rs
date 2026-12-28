@@ -434,3 +434,80 @@ string Probe()
         .join("|");
     assert_eq!(run_text(source, "Probe", 1_798_000_000_000), expected);
 }
+
+#[test]
+fn print_format_special_values_flags_and_modifiers_match_mt5() {
+    let source = r#"
+void Corners()
+{
+    double pn = StringToDouble("nan");
+    double ln = StringToDouble("-nan");
+    double nn = MathSqrt(-1.0);
+    double pi = StringToDouble("inf");
+    double ni = StringToDouble("-inf");
+    PrintFormat("sp:%f|%E|%+f|% f|%010f|%#.0f|%#f", pn, pn, pn, pn, pn, pn, pn);
+    PrintFormat("sp2:%f|%E|%010f|%#.0f|%s", ln, ln, ln, ln, ln);
+    PrintFormat("sp3:%f|%E|%#.0f|%#f", nn, nn, nn, nn);
+    PrintFormat("sp4:%f|%E|%+f|% f|%010f|%#.0f|%#f", pi, pi, pi, pi, pi, pi, pi);
+    PrintFormat("sp5:%f|%E|%010f|%#.0f", ni, ni, ni, ni);
+    PrintFormat("p:[%p]|[%p]|%20p|%p", 123, 1.5, 123, -1);
+    long big = 1234567890123;
+    PrintFormat("len:%d|%ld|%lld|%I64d|%Id|%I32d|%u|%lu|%x|%lx|%llx|%I64x|%Ix", big, big, big, big, big, big, big, big, big, big, big, big, big);
+    PrintFormat("len2:%llu|%hd|%hu|%hx", -1, 70000, -1, 70000);
+    PrintFormat("unsup:%F|%#O|%Lf|%zu|%hhd", 1.5, 8, 1.5, 42, 42);
+    PrintFormat("g:%#g|%#.3g|%#G|%#g|%#.4g|%#.0f|%#f", 1.5, 1.5, 1.5, 0.0, 1.0, 1.5, pn);
+    PrintFormat("flags:%#o|%#O|%#x|%#X|%#x|%#o|%#e|%08.2f|%-08d|% 05d|%+05d|%+ d|% +d|%.5d|%.5d|%.0d|%.0d|%#.5x|%08d|%08x|%#08x", 8, 255, 255, 0, 0, 1.5, 1.5, 42, 42, 42, 42, 42, 42, -42, 0, 42, 255, -42, 255, 255);
+    PrintFormat("str:[%.0s]|[%8.3s]|[%5s]|[%s]|[%s]|[%s]", "abcdef", "abcdef", "", 42, 1.5, true);
+    string smile = ShortToString(0x263A);
+    string accent = ShortToString(0x00E9);
+    PrintFormat("uni:%c|%c|%d|%d", 0x263A, 0x1F600, StringLen(StringFormat("%4s", smile)), StringLen(StringFormat("%.1s", "a" + accent + "b")));
+    PrintFormat("trail:%s", StringFormat("abc%", 1));
+}
+"#;
+    let (result, outputs) = run_outputs(source, "Corners", 1_798_000_000_000);
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(
+        printed_line(&outputs, 0),
+        "sp:nan|NAN|+nan| nan|       nan|n.an|nan"
+    );
+    assert_eq!(
+        printed_line(&outputs, 1),
+        "sp2:-nan|-NAN|      -nan|-.nan|(non-string passed)"
+    );
+    assert_eq!(
+        printed_line(&outputs, 2),
+        "sp3:-nan(ind)|-NAN(IND)|-.nan(ind)|-nan(ind)"
+    );
+    assert_eq!(
+        printed_line(&outputs, 3),
+        "sp4:inf|INF|+inf| inf|       inf|i.nf|inf"
+    );
+    assert_eq!(printed_line(&outputs, 4), "sp5:-inf|-INF|      -inf|-.inf");
+    assert_eq!(
+        printed_line(&outputs, 5),
+        "p:[000000000000007B]|[3FF8000000000000]|    000000000000007B|FFFFFFFFFFFFFFFF"
+    );
+    assert_eq!(
+        printed_line(&outputs, 6),
+        "len:1912276171|1912276171|1234567890123|1234567890123|1234567890123|1912276171|1912276171|1912276171|71fb04cb|71fb04cb|11f71fb04cb|11f71fb04cb|11f71fb04cb"
+    );
+    assert_eq!(
+        printed_line(&outputs, 7),
+        "len2:18446744073709551615|4464|65535|1170"
+    );
+    assert_eq!(printed_line(&outputs, 8), "unsup: F| #O| Lf| zu| hhd");
+    assert_eq!(
+        printed_line(&outputs, 9),
+        "g:1.50000|1.50|1.50000|0.00000|1.000|2.|nan"
+    );
+    assert_eq!(
+        printed_line(&outputs, 10),
+        "flags:010| #O|0xff|0XFF|0|0|1.500000e+00|00001.50|42      | 0042|+0042|+42|+42|00042|-00042||42|0x000ff|-0000042|000000ff|0x0000ff"
+    );
+    assert_eq!(
+        printed_line(&outputs, 11),
+        "str:[]|[     abc]|[     ]|[(non-string passed)]|[(non-string passed)]|[(non-string passed)]"
+    );
+    assert_eq!(printed_line(&outputs, 12), "uni:\u{263A}|\u{F600}|4|1");
+    assert_eq!(printed_line(&outputs, 13), "trail:abc%");
+}
