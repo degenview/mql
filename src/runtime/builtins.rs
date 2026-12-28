@@ -2451,7 +2451,8 @@ fn time_struct_values(seconds: i64) -> Vec<Value> {
     let day_seconds = seconds.rem_euclid(86_400);
     let (year, month, day) = civil_from_days(days);
     let base_days = days_from_civil(year, 1, 1);
-    let day_of_year = days - base_days + 1;
+    // Counted from 0, as MT5 does.
+    let day_of_year = days - base_days;
     let day_of_week = (days + 4).rem_euclid(7);
     vec![
         Value::Int(year),
@@ -2654,12 +2655,20 @@ pub(crate) fn parse_datetime(text: &str, now_secs: i64) -> i64 {
         Some(token) => parse_date_token(token, fallback),
         None => fallback,
     };
+    // Script text can hold any number; keep the calendar sum inside `i64`.
+    const LIMIT: i64 = 1_000_000_000;
+    let (year, month, day) = (
+        year.clamp(-1_000_000, 1_000_000),
+        month.clamp(-LIMIT, LIMIT),
+        day.clamp(-LIMIT, LIMIT),
+    );
     let month_zero = month - 1;
     let year_extra = month_zero.div_euclid(12);
     let normalized_month = month_zero.rem_euclid(12) + 1;
     let normalized_year = year + year_extra;
     let days = days_from_civil(normalized_year, normalized_month, 1) + (day - 1);
     let (hour, minute, second) = time_token.map(parse_time_token).unwrap_or((0, 0, 0));
+    let [hour, minute, second] = [hour, minute, second].map(|part| part.clamp(-LIMIT, LIMIT));
     days * 86_400 + hour * 3600 + minute * 60 + second
 }
 
@@ -5309,36 +5318,97 @@ fn object_line(object: &ChartObject, line_id: i32) -> Option<ObjectLine> {
     })
 }
 
+/// How bars follow each other past the ends of the loaded history.
+#[derive(Clone, Copy)]
+enum BarGrid {
+    Seconds(i64),
+    /// Monthly and longer bars open at the start of a calendar month.
+    Months(i64),
+}
+
+impl BarGrid {
+    fn of(interp: &Interpreter<'_>) -> Option<Self> {
+        let period = interp.host_ref().period();
+        if period & !0x1FFF == 0xC000 {
+            let months = i64::from(period & 0x1FFF);
+            return (months > 0).then_some(Self::Months(months));
+        }
+        let seconds = period_seconds(interp, period);
+        (seconds > 0).then_some(Self::Seconds(seconds))
+    }
+
+    /// Whole bars from the bar opening at `from` to the bar holding `time`.
+    fn steps(self, from: i64, time: i64) -> i64 {
+        match self {
+            Self::Seconds(seconds) => time.saturating_sub(from).div_euclid(seconds),
+            Self::Months(months) => month_index(time)
+                .saturating_sub(month_index(from))
+                .div_euclid(months),
+        }
+    }
+
+    /// The opening time `count` bars after (or before) the bar opening at `from`.
+    fn advance(self, from: i64, count: i64) -> Option<i64> {
+        match self {
+            Self::Seconds(seconds) => from.checked_add(count.checked_mul(seconds)?),
+            Self::Months(months) => {
+                let index = month_index(from).checked_add(count.checked_mul(months)?)?;
+                let year = index.div_euclid(12);
+                if year.unsigned_abs() > 1_000_000 {
+                    return None;
+                }
+                days_from_civil(year, index.rem_euclid(12) + 1, 1)
+                    .checked_mul(86_400)?
+                    .checked_add(from.rem_euclid(86_400))
+            }
+        }
+    }
+}
+
+fn month_index(time: i64) -> i64 {
+    let (year, month, _) = civil_from_days(time.div_euclid(86_400));
+    year.saturating_mul(12).saturating_add(month - 1)
+}
+
+/// The bar holding `time`, counted from the first loaded bar; negative before it, and past
+/// the last index after it. The host may hold only the newest part of the history, so both
+/// ends continue on the period's grid.
 fn chart_bar_position(interp: &Interpreter<'_>, time: i64) -> Option<i64> {
     let host = interp.host_ref();
     let bars = host.bars(host.symbol(), host.period())?;
+    let first = bars.first()?;
     let last = bars.last()?;
-    let period = period_seconds(interp, host.period());
-    if period > 0 && time >= last.time.saturating_add(period) {
-        let offset = time.saturating_sub(last.time).div_euclid(period);
-        let last_position = i64::try_from(bars.len()).ok()?.saturating_sub(1);
-        return Some(last_position.saturating_add(offset));
+    let last_position = i64::try_from(bars.len()).ok()?.checked_sub(1)?;
+    if time < first.time {
+        return Some(BarGrid::of(interp)?.steps(first.time, time));
+    }
+    if time > last.time
+        && let Some(grid) = BarGrid::of(interp)
+    {
+        let after = grid.steps(last.time, time);
+        if after > 0 {
+            return Some(last_position.saturating_add(after));
+        }
+    } else if time > last.time {
+        return None;
     }
     let count = bars.partition_point(|bar| bar.time <= time);
-    let count = i64::try_from(count).ok()?;
-    count.checked_sub(1)
+    i64::try_from(count).ok()?.checked_sub(1)
 }
 
 fn chart_bar_time(interp: &Interpreter<'_>, position: i64) -> Option<i64> {
     let host = interp.host_ref();
     let bars = host.bars(host.symbol(), host.period())?;
+    let first = bars.first()?;
     let last = bars.last()?;
-    let index = usize::try_from(position).ok()?;
-    if let Some(bar) = bars.get(index) {
+    if position < 0 {
+        return BarGrid::of(interp)?.advance(first.time, position);
+    }
+    if let Some(bar) = bars.get(usize::try_from(position).ok()?) {
         return Some(bar.time);
     }
-    let period = period_seconds(interp, host.period());
-    if period <= 0 {
-        return None;
-    }
     let last_position = i64::try_from(bars.len()).ok()?.checked_sub(1)?;
-    let extra = position.checked_sub(last_position)?;
-    last.time.checked_add(extra.checked_mul(period)?)
+    BarGrid::of(interp)?.advance(last.time, position.checked_sub(last_position)?)
 }
 
 fn valid_line_bars(
@@ -5348,7 +5418,7 @@ fn valid_line_bars(
     low_position: i64,
     high_position: i64,
 ) -> Option<(i64, i64)> {
-    let low = low_position.min(high_position).max(0);
+    let low = low_position.min(high_position);
     let high = low_position.max(high_position);
     let mut start = low;
     let mut end = high.saturating_add(1);
@@ -5415,6 +5485,9 @@ fn object_time_by_value(
     line_id: i32,
     value: f64,
 ) -> Option<i64> {
+    if !value.is_finite() {
+        return None;
+    }
     let line = object_line(object, line_id)?;
     let (start_time, start_price) = line.start;
     let (end_time, end_price) = line.end;

@@ -433,3 +433,40 @@ string Run() { object = new C; object.s = "  a"; Get().s.TrimLeft(); return obje
         Ok(Value::String("a".to_owned()))
     );
 }
+
+#[test]
+fn absurd_date_parts_do_not_panic() {
+    let source = r#"
+int Run()
+{
+    StringToTime("9999999999999999.1.1");
+    StringToTime("999999999999999999:00");
+    StringToTime("2026.1.9223372036854775807");
+    StringToTime("2026.9223372036854775807.1 9:9223372036854775807:9223372036854775807");
+    return 1;
+}
+"#;
+    assert_eq!(run(source, "Run", Limits::default()), Ok(Value::Int(1)));
+}
+
+#[test]
+fn day_of_year_counts_from_zero() {
+    let source = r#"
+int Run()
+{
+    MqlDateTime parts;
+    TimeToStruct(D'2026.12.27', parts);
+    return parts.day_of_year;
+}
+"#;
+    assert_eq!(run(source, "Run", Limits::default()), Ok(Value::Int(360)));
+}
+
+#[test]
+fn time_functions_only_fill_a_date_struct() {
+    for name in ["TimeCurrent", "TimeLocal", "TimeGMT", "TimeTradeServer"] {
+        let source = format!("void Run() {{ int x = 5; {name}(x); }}");
+        let checked = parse(&source, &ParseOptions::default()).check();
+        assert!(!checked.is_ok(), "{name}");
+    }
+}

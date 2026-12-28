@@ -598,7 +598,7 @@ string FormatTimeEpoch()
     let (result, _) = run(source, "FormatTimeEpoch", vec![]);
     assert_eq!(result.unwrap(), Value::String("1798025459".to_owned()));
     let (result, _) = run(source, "DateParts", vec![]);
-    assert_eq!(result.unwrap(), int(20261223 + 11 + 30 + 59 + 3 + 357));
+    assert_eq!(result.unwrap(), int(20261223 + 11 + 30 + 59 + 3 + 356));
 }
 
 #[test]

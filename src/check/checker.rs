@@ -2398,8 +2398,26 @@ impl Checker<'_> {
                 ),
             );
         }
+        // Their one optional argument is filled with the date's parts.
+        let fills_date = matches!(
+            name.as_str(),
+            "TimeCurrent" | "TimeLocal" | "TimeGMT" | "TimeTradeServer"
+        );
         for (index, arg) in args.iter().enumerate() {
             let arg_ty = self.check_expr(*arg);
+            if fills_date
+                && !matches!(
+                    arg_ty,
+                    Type::Error | Type::BuiltinStruct(BuiltinStruct::MqlDateTime)
+                )
+            {
+                let span_arg = self.tree.expr(*arg).map_or(span, |expr| expr.span);
+                self.report(
+                    Code::TypeMismatch,
+                    span_arg,
+                    format!("'{name}' takes an MqlDateTime"),
+                );
+            }
             if let Some(kind) = spec.params.get(index)
                 && !kind.accepts(&arg_ty)
             {

@@ -102,3 +102,11 @@ budgets, host-tick deadlines, cumulative memory allocation limits, queued-output
 binary-searched datetime reads, forward-shifted buffer selection with exact-range
 reservation, formatting-time output allowance and formatting corners (`%p`, length modifiers,
 NaN/Inf casing and flags), borrowed `CopyBuffer` reads and linear indexed array loops.
+
+## Line anchors outside the loaded history
+
+The host may load only the newest bars. `ObjectGetValueByTime` and `ObjectGetTimeByValue`
+continue the period's grid (calendar months for monthly charts) before the first bar as they do
+after the last one. **Inferred:** MT5 has the full history, so on a market with session gaps a
+result for an anchor older than the loaded bars differs. A chart with no fixed period (ticks,
+ranges) gives no value outside its bars.

@@ -11,6 +11,7 @@ const P1: f64 = 1.0710;
 
 struct InterpHost {
     bars: Vec<Bar>,
+    period: i32,
 }
 
 impl InterpHost {
@@ -21,7 +22,10 @@ impl InterpHost {
             bars.push(bar(time));
             time += 3_600;
         }
-        Self { bars }
+        Self {
+            bars,
+            period: 16385,
+        }
     }
 
     fn with_gap() -> Self {
@@ -32,7 +36,10 @@ impl InterpHost {
         for hour in 0..=5 {
             bars.push(bar(1_797_811_200 + hour * 3_600));
         }
-        Self { bars }
+        Self {
+            bars,
+            period: 16385,
+        }
     }
 }
 
@@ -60,7 +67,7 @@ impl Host for InterpHost {
         "EURUSD"
     }
     fn period(&self) -> i32 {
-        16385
+        self.period
     }
     fn digits(&self) -> i32 {
         5
@@ -69,7 +76,7 @@ impl Host for InterpHost {
         0.00001
     }
     fn bars(&self, symbol: &str, period: i32) -> Option<&[Bar]> {
-        if symbol == "EURUSD" && (period == 16385 || period == 0) {
+        if symbol == "EURUSD" && (period == self.period || period == 0) {
             Some(&self.bars)
         } else {
             None
@@ -316,4 +323,64 @@ string Run()
         run(&source, "Run", &host),
         "1.070500000000:0|0.000000000000:4205|0:4204|0.000000000000:4205|0:4204"
     );
+}
+
+/// The host may hold only the newest part of the history an anchor was taken from.
+#[test]
+fn an_anchor_before_the_first_bar_keeps_the_line_straight() {
+    let source = format!(
+        r#"
+{HELPERS}
+string Run()
+{{
+    datetime B0 = {B0};
+    ObjectCreate(0, "T", OBJ_TREND, 0, B0 - 360000, 1.0, B0 + 360000, 3.0);
+    return V("T", B0, 0) + "|" + V("T", B0 - 356400, 0) + "|" + T("T", 1.5, 0);
+}}
+"#
+    );
+    let host = InterpHost::hourly(B0, B0 + 32_400);
+    assert_eq!(
+        run(&source, "Run", &host),
+        format!("2.000000000000:0|1.010000000000:0|{}:0", B0 - 180_000)
+    );
+}
+
+#[test]
+fn a_monthly_chart_steps_by_calendar_months() {
+    let source = format!(
+        r#"
+{HELPERS}
+string Run()
+{{
+    ObjectCreate(0, "T", OBJ_TREND, 0, 1790812800, 1.0, 1793491200, 2.0);
+    ObjectSetInteger(0, "T", OBJPROP_RAY_RIGHT, true);
+    return V("T", 1798675200, 0) + "|" + T("T", 5.0, 0) + "|" + T("T", 16.0, 0);
+}}
+"#
+    );
+    let host = InterpHost {
+        bars: vec![bar(1790812800), bar(1793491200), bar(1796083200)],
+        period: 49153,
+    };
+    assert_eq!(
+        run(&source, "Run", &host),
+        "3.000000000000:0|1801440000:0|1830297600:0"
+    );
+}
+
+#[test]
+fn a_value_that_is_not_a_number_has_no_time() {
+    let source = format!(
+        r#"
+{HELPERS}
+string Run()
+{{
+    ObjectCreate(0, "T", OBJ_TREND, 0, {B0}, 1.0, {B1}, 2.0);
+    return T("T", MathSqrt(-1), 0);
+}}
+"#
+    );
+    let host = InterpHost::hourly(B0, B1);
+    assert_eq!(run(&source, "Run", &host), "0:4204");
 }
