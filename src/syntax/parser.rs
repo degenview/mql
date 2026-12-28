@@ -13,6 +13,13 @@ use crate::syntax::token::{Keyword, Punct, Token, TokenKind};
 
 const MAX_DIAGNOSTICS: usize = 200;
 
+#[derive(Default)]
+struct PrecedenceContext {
+    last_logical: Option<(bool, Span)>,
+    shifts: Vec<Span>,
+    arithmetic: bool,
+}
+
 pub struct Parser<'a> {
     tokens: Vec<Token>,
     pos: usize,
@@ -25,6 +32,8 @@ pub struct Parser<'a> {
     depth: usize,
     /// Height of each expression's tree, parallel to `tree.exprs`.
     heights: Vec<usize>,
+    precedence: Vec<PrecedenceContext>,
+    last_semicolon: Option<Span>,
     stopped: bool,
     node_limit_reported: bool,
     nesting_reported: bool,
@@ -55,6 +64,8 @@ impl<'a> Parser<'a> {
             },
             depth: 0,
             heights: Vec::new(),
+            precedence: Vec::new(),
+            last_semicolon: None,
             stopped: false,
             node_limit_reported: false,
             nesting_reported: false,
@@ -88,13 +99,17 @@ impl<'a> Parser<'a> {
     }
 
     fn bump(&mut self) -> Option<Token> {
-        if let Some(token) = self.pending_gt.take() {
-            self.last_span = token.span;
-            return Some(token);
-        }
-        let token = self.tokens.get(self.pos).copied()?;
-        self.pos = self.pos.saturating_add(1);
+        let token = if let Some(token) = self.pending_gt.take() {
+            token
+        } else {
+            let token = self.tokens.get(self.pos).copied()?;
+            self.pos = self.pos.saturating_add(1);
+            token
+        };
         self.last_span = token.span;
+        if token.is_punct(Punct::Semicolon) {
+            self.last_semicolon = Some(token.span);
+        }
         Some(token)
     }
 
@@ -153,6 +168,14 @@ impl<'a> Parser<'a> {
         }
         self.diagnostics
             .push(Diagnostic::error(code, span, message));
+    }
+
+    fn warn(&mut self, code: Code, span: Span, message: impl Into<String>) {
+        if self.diagnostics.len() >= MAX_DIAGNOSTICS {
+            return;
+        }
+        self.diagnostics
+            .push(Diagnostic::warning(code, span, message));
     }
 
     fn expected(&mut self, what: &str) {
@@ -1881,13 +1904,41 @@ impl<'a> Parser<'a> {
                 self.skip();
                 self.expect_punct(Punct::LParen);
                 let condition = self.parse_expr();
+                let condition_error = self
+                    .tree
+                    .expr(condition)
+                    .is_some_and(|expr| matches!(expr.kind, ExprKind::Error));
                 self.expect_punct(Punct::RParen);
+                let semicolon_before_body = self.last_semicolon;
                 let then_branch = self.parse_stmt();
+                let then_empty = self
+                    .tree
+                    .stmt(then_branch)
+                    .is_some_and(|stmt| matches!(stmt.kind, StmtKind::Empty));
+                let then_span = self.tree.stmt(then_branch).map_or(start, |stmt| stmt.span);
                 let else_branch = if self.eat_keyword(Keyword::Else) {
                     Some(self.parse_stmt())
                 } else {
                     None
                 };
+                if else_branch.is_none() && then_empty && !condition_error {
+                    self.warn(
+                        Code::EmptyControlledStatement,
+                        then_span,
+                        "empty controlled statement found",
+                    );
+                } else if condition_error
+                    && !then_empty
+                    && let Some(span) = self
+                        .last_semicolon
+                        .filter(|span| Some(*span) != semicolon_before_body)
+                {
+                    self.warn(
+                        Code::EmptyControlledStatement,
+                        span,
+                        "empty controlled statement found",
+                    );
+                }
                 self.stmt_node(
                     StmtKind::If {
                         condition,
@@ -2290,7 +2341,9 @@ impl<'a> Parser<'a> {
             }
             return self.error_expr(start);
         }
+        self.precedence.push(PrecedenceContext::default());
         let result = self.parse_assignment_inner(start);
+        self.precedence.pop();
         self.leave();
         result
     }
@@ -2336,6 +2389,44 @@ impl<'a> Parser<'a> {
         condition
     }
 
+    fn observe_precedence(&mut self, op: BinaryOp, span: Span) {
+        let mut warnings = Vec::new();
+        if let Some(context) = self.precedence.last_mut() {
+            match op {
+                BinaryOp::LogAnd | BinaryOp::LogOr => {
+                    let is_and = matches!(op, BinaryOp::LogAnd);
+                    if let Some((previous_is_and, previous_span)) = context.last_logical
+                        && previous_is_and != is_and
+                    {
+                        warnings.push(previous_span);
+                    }
+                    context.last_logical = Some((is_and, span));
+                }
+                BinaryOp::Shl | BinaryOp::Shr => {
+                    if context.arithmetic {
+                        warnings.push(span);
+                    } else {
+                        context.shifts.push(span);
+                    }
+                }
+                BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div | BinaryOp::Mod
+                    if !context.arithmetic =>
+                {
+                    context.arithmetic = true;
+                    warnings.append(&mut context.shifts);
+                }
+                _ => {}
+            }
+        }
+        for span in warnings {
+            self.warn(
+                Code::OperatorPrecedence,
+                span,
+                "check operator precedence for possible error; use parentheses to clarify precedence",
+            );
+        }
+    }
+
     fn parse_binary(&mut self, min_precedence: u8) -> ExprId {
         let start = self.peek().map_or(self.eof_span(), |token| token.span);
         let mut lhs = self.parse_unary();
@@ -2350,6 +2441,7 @@ impl<'a> Parser<'a> {
             if precedence < min_precedence {
                 break;
             }
+            self.observe_precedence(op, token.span);
             self.skip();
             let rhs = self.parse_binary(precedence.saturating_add(1));
             let span = self.finish_span(start);

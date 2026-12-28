@@ -171,7 +171,8 @@ void Run()
 
 #[test]
 fn parses_expressions_and_statements() {
-    ok(r#"
+    let result = parse(
+        r#"
 int Test(int a, int b, double c)
 {
     int x = a + b * 2 - (a - b) / 3;
@@ -208,7 +209,17 @@ int Test(int a, int b, double c)
     delete arr;
     return x;
 }
-"#);
+"#,
+        &ParseOptions::default(),
+    );
+    assert!(
+        result.errors().next().is_none(),
+        "{}",
+        result.render_diagnostics()
+    );
+    let warnings: Vec<_> = result.warnings().collect();
+    assert_eq!(warnings.len(), 1, "{}", result.render_diagnostics());
+    assert_eq!(warnings[0].code, Code::OperatorPrecedence);
 }
 
 #[test]

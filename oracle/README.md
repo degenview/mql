@@ -68,6 +68,15 @@ function-style casts and numeric-to-string casting in `oracle/measurements/math_
 measured the file, account, position and deal constants used alongside refused functions in
 `oracle/measurements/refusal_constants.txt` (2026-12-25).
 
+`oracle/probes/PrecedenceWarningProbe.mq5`, `EmptyStatementProbe.mq5` and
+`BadConditionProbe.mq5` measured MetaEditor warning 80 (operator precedence) and 69 (empty
+controlled statement) on build 6416 on 2026-12-28. The fixtures contain every warning line and
+column (`oracle/measurements/precedence_warning_probe.txt`, `empty_statement_probe.txt`,
+`bad_condition_probe.txt`); `tests/warnings.rs` parses the same probes and compares warning
+locations. Warning 80 covers unparenthesized `&&`/`||` changes (at the earlier operator) and
+shifts mixed with arithmetic (at each shift); warning 69 covers direct empty `if` bodies
+without `else` and recovery after an empty condition.
+
 ## Runtime probes (stage 3)
 
 The stage 3 runtime oracle ran original `.mq5` probes on the logged-in MetaTrader 5 build 6416

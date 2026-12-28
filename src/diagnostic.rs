@@ -91,6 +91,8 @@ pub enum Code {
     ShadowedGlobal,
     HidesPredefined,
     ImplicitConversion,
+    OperatorPrecedence,
+    EmptyControlledStatement,
     UnsupportedClassTemplate,
     InvalidEventHandler,
     // MQL4xxx: runtime errors.
@@ -183,6 +185,8 @@ impl Code {
             Self::ShadowedGlobal => "MQL3102",
             Self::HidesPredefined => "MQL3103",
             Self::ImplicitConversion => "MQL3104",
+            Self::OperatorPrecedence => "MQL3105",
+            Self::EmptyControlledStatement => "MQL3106",
             Self::UnsupportedClassTemplate => "MQL3033",
             Self::InvalidEventHandler => "MQL3034",
             Self::RuntimeError => "MQL4001",

@@ -532,6 +532,15 @@ format, encoding and exit code are always parsed rather than assumed.
   rejected; CI-checked test `metaeditor_agrees_with_parser_accept_reject` compares our parser
   with `conformance/metaeditor.json`.
 
+**Control-flow warnings measured 2026-12-28 (MetaEditor 5.0.0.6416).** Parser warnings
+`MQL3105` (`OperatorPrecedence`) and `MQL3106` (`EmptyControlledStatement`) follow
+`PrecedenceWarningProbe.mq5`, `EmptyStatementProbe.mq5` and `BadConditionProbe.mq5` in
+`tests/warnings.rs`: precedence warns at the earlier logical operator when adjacent `&&`/`||`
+change kind and at each shift operator mixed with arithmetic; parentheses, ternary branches and
+comma/semicolon boundaries isolate groups. Empty-statement warns on a direct empty then-branch
+of an `if` without `else` (not loops/blocks/else) and on the recovered controlled statement's
+first semicolon after an empty-condition parse error.
+
 **Compare tool.** A dev-only binary in this repository reads MT5 CSV outputs and our run's
 output over the same bars and prints diffs: buffer values (stated tolerance, `EMPTY_VALUE` vs
 gap), object type/anchors/properties/z-order, plot styles. Mismatches are fixed at the cause or
