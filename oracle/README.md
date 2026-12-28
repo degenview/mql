@@ -132,8 +132,14 @@ What the probes measured (MT5 build 6416):
 - **Colours:** all 140 measured `clr*` names/values and canonical names (aliases `clrCyan` ->
   `clrAqua`, `clrMagenta` -> `clrFuchsia`); `ColorToString` with `true` returns a canonical name
   when one exists, otherwise `R,G,B`; implicit colour-to-string and `Print` use the same.
-  `StringToColor` accepts case-insensitive `clr*` names without surrounding whitespace, and
-  comma-separated `R,G,B` components parsed as decimal or `0x`-hex and masked to bytes.
+  `StringToColor` accepts exact case-insensitive `clr*` names without surrounding whitespace.
+  `ColorStringProbe.mq5` through `ColorStringProbe4.mq5` (2026-12-28, build 6416) measured the
+  full parser: leading comma tokens with no ASCII digit are skipped; the first component scans to
+  the first digit and reads a wrapping `0x` hex low byte or decimal saturating at `INT_MAX`; later
+  components accept only a raw `0x`/`0X` prefix as hex (leading whitespace disables it), otherwise
+  a signed decimal clamped to 32-bit bounds before taking the low byte; decimal prefixes stop at
+  the first non-digit and signs are ignored only for the first component. Results are in
+  `oracle/measurements/color_string_probe{,2,3,4}.txt` and pinned by `tests/string_to_color.rs`.
 - **Arrays:** an array with a size or an initializer list is static (`ArrayIsDynamic=false`);
   only an uninitialized `T name[]` is dynamic. `ArrayResize` fails with `-1` and last error
   `4007` on static arrays and `4011` for a negative size; `ArraySetAsSeries` returns `false` on

@@ -665,8 +665,16 @@ on the Windows VM and wrote their results to `oracle/measurements/` (`probe*.txt
   `PlotIndexGetDouble`/`PlotIndexGetString`) were removed from the catalogue.
 - Colours now carry all 140 measured `clr*` names/values (canonical names `clrAqua`/`clrFuchsia`
   for aliases), `ColorToString(..., true)`/implicit colour-to-string/`Print` return the canonical
-  name or `R,G,B`, and `StringToColor` parses named colours and comma-separated decimal/hex
-  components as measured.
+  name or `R,G,B`. `StringToColor` matches the measured parser (`ColorStringProbe.mq5` through
+  `ColorStringProbe4.mq5`, 454 cases in `tests/string_to_color.rs`): first an exact
+  case-insensitive `clr*` lookup with no trimming; otherwise comma-separated tokens with leading
+  digitless tokens skipped; the first component scans to the first ASCII digit (ignoring signs and
+  prefixes), then parses `0x`/`0X` hex with a wrapping low byte or decimal digits saturating to
+  `INT_MAX`; second and third components treat a raw `0x`/`0X` prefix as hex (leading whitespace
+  disables that check), otherwise a `StringToInteger`-style signed decimal clamped to `INT_MIN`/
+  `INT_MAX`, taking the low byte. Decimal prefixes stop at the first non-digit (`1.9`, `1e2`,
+  `12abc`), negative later components wrap through the low byte (`-5` -> `251`), and the first
+  component always ignores signs before its first digit (`-300` -> `44`).
 - Arrays now distinguish static allocation (explicit size or initializer) from dynamic
   allocations (`T a[]` without an initializer): `ArrayResize` error codes `4007`/`4011`,
   `ArraySetAsSeries` returning `false` on static arrays, `ArrayCopy` growing only dynamic
@@ -719,7 +727,7 @@ on the Windows VM and wrote their results to `oracle/measurements/` (`probe*.txt
 Remaining approximations are recorded in `docs/known-differences.md`: MT5's 16th-decimal CRT
 rounding artifacts on some values, `NormalizeDouble` digits above the common 0-8 range,
 allocator-dependent `StringBufferLen`, the documented pathological `StringToTime` parser quirks,
-deeper `StringToColor` corners and unmeasured terminal runtime error codes. `TerminalInfo*`/`MQLInfo*` return neutral zero/empty
+and unmeasured terminal runtime error codes. `TerminalInfo*`/`MQLInfo*` return neutral zero/empty
 values until the app host supplies properties.
 
 **Stage 4 core implementation (in progress, 2026-12-23).** `src/indicator.rs` extracts

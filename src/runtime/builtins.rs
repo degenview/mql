@@ -199,53 +199,46 @@ fn set_text(target: &mut Value, text: String) {
     *target = Value::String(text);
 }
 
-fn color_component(text: &str) -> i64 {
-    let trimmed = text.trim_start();
-    let bytes = trimmed.as_bytes();
-    let mut index = 0usize;
-    let mut negative = false;
-    if let Some(first) = bytes.first() {
-        if *first == b'+' {
-            index = 1;
-        } else if *first == b'-' {
-            negative = true;
-            index = 1;
-        }
+fn hex_color_byte(digits: &str) -> i64 {
+    let mut value: u8 = 0;
+    for ch in digits.chars() {
+        let Some(digit) = ch.to_digit(16) else { break };
+        value = value.wrapping_mul(16).wrapping_add(digit as u8);
     }
-    let rest = trimmed.get(index..).unwrap_or("");
-    let lower = rest.to_ascii_lowercase();
-    if lower.starts_with("0x") {
-        let mut value: u64 = 0;
-        let mut digits = 0usize;
-        for ch in rest.get(2..).unwrap_or("").chars() {
-            let Some(digit) = ch.to_digit(16) else { break };
-            value = value.saturating_mul(16).saturating_add(u64::from(digit));
-            digits += 1;
-        }
-        if digits == 0 {
-            return 0;
-        }
-        return if negative {
-            -(value as i64)
-        } else {
-            value as i64
-        };
+    i64::from(value)
+}
+
+/// Second/third `StringToColor` components: raw `0x` prefix hex, otherwise a decimal prefix
+/// parsed like `StringToInteger` and narrowed with 32-bit clamp (the measured `atoi`-like
+/// behavior), then the low byte.
+fn strict_color_component(text: &str) -> i64 {
+    if let Some(hex) = text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")) {
+        return hex_color_byte(hex);
     }
-    let mut value: u64 = 0;
-    let mut digits = 0usize;
+    let raw = parse_i64_prefix_saturating(text).unwrap_or(0);
+    let clamped = raw.clamp(i64::from(i32::MIN), i64::from(i32::MAX));
+    i64::from(clamped as i32 as u8)
+}
+
+/// First `StringToColor` component: MT5 skips to the first decimal digit in the token, then reads
+/// an optional `0x` hex run to a wrapping low byte, or saturating decimal digits.
+fn first_color_component(text: &str) -> i64 {
+    let Some((start, _)) = text.char_indices().find(|(_, ch)| ch.is_ascii_digit()) else {
+        return 0;
+    };
+    let rest = text.get(start..).unwrap_or("");
+    if let Some(hex) = rest.strip_prefix("0x").or_else(|| rest.strip_prefix("0X")) {
+        return hex_color_byte(hex);
+    }
+    let mut value: i64 = 0;
     for ch in rest.chars() {
         let Some(digit) = ch.to_digit(10) else { break };
-        value = value.saturating_mul(10).saturating_add(u64::from(digit));
-        digits += 1;
+        value = value
+            .saturating_mul(10)
+            .saturating_add(i64::from(digit))
+            .min(i64::from(i32::MAX));
     }
-    if digits == 0 {
-        return 0;
-    }
-    if negative {
-        -(value as i64)
-    } else {
-        value as i64
-    }
+    i64::from(value as i32 as u8)
 }
 
 pub(crate) fn invoke(
@@ -634,28 +627,17 @@ pub(crate) fn invoke(
             if let Some(named) = crate::colors::color_from_name(&text) {
                 return Ok(Value::Color(named));
             }
-            let mut components = [0i64; 3];
-            for (index, part) in text.split(',').take(3).enumerate() {
-                let parsed = color_component(part);
-                // The measured MT5 parser treats a negative first component by magnitude while
-                // later negative components wrap through a byte conversion.
-                let component = if parsed < 0 {
-                    if index == 0 {
-                        parsed.saturating_neg()
-                    } else {
-                        parsed & 0xFF
-                    }
-                } else {
-                    parsed
-                };
-                if let Some(slot) = components.get_mut(index) {
-                    *slot = component;
-                }
+            let mut tokens = text
+                .split(',')
+                .skip_while(|token| !token.chars().any(|ch| ch.is_ascii_digit()));
+            if let Some(first) = tokens.next() {
+                let r = first_color_component(first) as u32;
+                let g = tokens.next().map_or(0, strict_color_component) as u32;
+                let b = tokens.next().map_or(0, strict_color_component) as u32;
+                Ok(Value::Color(crate::colors::rgb(r, g, b)))
+            } else {
+                Ok(Value::Color(0))
             }
-            let r = components.first().copied().unwrap_or(0) as u32;
-            let g = components.get(1).copied().unwrap_or(0) as u32;
-            let b = components.get(2).copied().unwrap_or(0) as u32;
-            Ok(Value::Color(crate::colors::rgb(r, g, b)))
         }
         EnumToString => {
             let value = integer(args, 0, span)?;
