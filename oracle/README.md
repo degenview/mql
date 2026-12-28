@@ -142,7 +142,13 @@ What the probes measured (MT5 build 6416):
   `TimeTradeServer` was current trade-server time (GMT in these probes) while `TimeCurrent` was
   the stale last tick, all four accepted an optional `MqlDateTime&`, and time-only/unparseable
   `StringToTime` used the local date across the UTC date boundary. Results are in
-  `oracle/measurements/timezone_probe_*.txt`.
+  `oracle/measurements/timezone_probe_*.txt`. `StringTimeProbe.mq5` (2026-12-28, Romance
+  Standard Time, build 6416) measured 149 valid, partial and malformed `StringToTime` forms in
+  `oracle/measurements/string_time_probe.txt`: overflow hours/minutes/seconds clamp to
+  `23:59:59`, month/day clamp to at least 1 before calendar normalization, years clamp to
+  1970–3000, `DD.MM` keeps the current local time-of-day, date parsing reads a leading prefix
+  and only an immediately whitespace-separated time, and the residual parser quirks are listed
+  in `docs/known-differences.md`.
 - **Nonexistent names:** MetaEditor rejected `TimeDay`, `TimeDayOfWeek`, `TimeHour`,
   `TimeMinute`, `TimeMonth`, `TimeSeconds`, `TimeYear`, `TimeDayOfYear`,
   `PlotIndexGetDouble` and `PlotIndexGetString` as undeclared identifiers; they were removed

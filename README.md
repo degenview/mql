@@ -54,7 +54,7 @@ and its reason, is in [docs/design.md](docs/design.md):
   built-in families (math, string, conversion, array, date/time, Print/PrintFormat/Comment/
   Alert), with measured terminal oracle coverage for numeric/formatting/string/colour/array/
   date-time edges (`tests/oracle_runtime.rs`, `tests/timezone.rs`, `tests/array_extras.rs`,
-  `oracle/measurements/`);
+  `tests/string_time.rs`, `tests/indicator_warmup.rs`, `oracle/measurements/`);
   `Host::time_zone()` supplies local/DST/trade-server offsets and `Host::last_server_time_secs()`
   the stale server tick while calendar conversions remain wall-clock epoch fields.
 - **Stage 4 (done):** indicator metadata extraction from

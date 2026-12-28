@@ -2736,7 +2736,7 @@ fn parse_number_groups(text: &str) -> Vec<i64> {
     groups
 }
 
-fn parse_date_token(token: &str, fallback: (i64, i64, i64)) -> (i64, i64, i64) {
+fn parse_date_token(token: &str, fallback: (i64, i64, i64)) -> (i64, i64, i64, bool) {
     if token.chars().all(|ch| ch.is_ascii_digit())
         && token.len() == 8
         && let (Some(y), Some(m), Some(d)) = (
@@ -2745,80 +2745,114 @@ fn parse_date_token(token: &str, fallback: (i64, i64, i64)) -> (i64, i64, i64) {
             token.get(6..8).and_then(|part| part.parse::<i64>().ok()),
         )
     {
-        return (y, m, d);
+        return (y, m, d, false);
     }
     let numbers = parse_number_groups(token);
     match numbers.as_slice() {
         [a, b, c, ..] => {
             if *a > 31 && *c >= 100 {
-                (*a, *b, *c)
+                (*a, *b, *c, false)
             } else if *c >= 100 && *a <= 31 && *b <= 31 {
-                (*c, *b, *a)
+                (*c, *b, *a, false)
             } else {
-                (*a, *b, *c)
+                (*a, *b, *c, false)
             }
         }
         [a, b] => {
             if *a >= 100 {
-                (*a, *b, 1)
+                (*a, *b, 1, false)
+            } else if *b >= 100 {
+                (*b, *a, 1, false)
             } else {
-                (fallback.0, *a, *b)
+                // Day.month without a year keeps the current local time of day.
+                (fallback.0, *b, *a, true)
             }
         }
-        [a] => (*a, fallback.1, fallback.2),
-        _ => fallback,
+        [a] => (*a, fallback.1, fallback.2, false),
+        _ => (fallback.0, fallback.1, fallback.2, false),
     }
 }
 
-fn parse_time_token(token: &str) -> (i64, i64, i64) {
-    if !token.contains(':') && token.chars().all(|ch| ch.is_ascii_digit()) {
-        return match token.len() {
-            1 | 2 => (token.parse::<i64>().unwrap_or(0), 0, 0),
-            3 => (
-                token
-                    .get(0..1)
-                    .and_then(|p| p.parse::<i64>().ok())
-                    .unwrap_or(0),
-                token
-                    .get(1..3)
-                    .and_then(|p| p.parse::<i64>().ok())
-                    .unwrap_or(0),
-                0,
-            ),
-            4 => (
-                token
-                    .get(0..2)
-                    .and_then(|p| p.parse::<i64>().ok())
-                    .unwrap_or(0),
-                token
-                    .get(2..4)
-                    .and_then(|p| p.parse::<i64>().ok())
-                    .unwrap_or(0),
-                0,
-            ),
-            6 => (
-                token
-                    .get(0..2)
-                    .and_then(|p| p.parse::<i64>().ok())
-                    .unwrap_or(0),
-                token
-                    .get(2..4)
-                    .and_then(|p| p.parse::<i64>().ok())
-                    .unwrap_or(0),
-                token
-                    .get(4..6)
-                    .and_then(|p| p.parse::<i64>().ok())
-                    .unwrap_or(0),
-            ),
-            _ => (0, 0, 0),
+fn parse_digits_prefix(text: &str) -> Option<i64> {
+    let mut value = 0i64;
+    let mut found = false;
+    for ch in text.chars() {
+        let Some(digit) = ch.to_digit(10) else {
+            break;
         };
+        found = true;
+        value = value.saturating_mul(10).saturating_add(i64::from(digit));
     }
-    let groups = parse_number_groups(token);
-    (
-        groups.first().copied().unwrap_or(0),
-        groups.get(1).copied().unwrap_or(0),
-        groups.get(2).copied().unwrap_or(0),
-    )
+    found.then_some(value)
+}
+
+fn parse_time_token(token: &str) -> (i64, i64, i64) {
+    let trimmed = token.trim();
+    if trimmed.is_empty() {
+        return (0, 0, 0);
+    }
+    if trimmed.contains(':') {
+        let mut values = [0i64; 3];
+        let mut seen = 0usize;
+        for (index, raw_part) in trimmed.split(':').enumerate().take(3) {
+            let mut part = raw_part.trim();
+            if index == 0
+                && let Some(rest) = part.strip_prefix('-')
+            {
+                part = rest;
+            }
+            if part.is_empty() {
+                if index == 0 {
+                    return (0, 0, 0);
+                }
+                break;
+            }
+            let Some(value) = parse_digits_prefix(part) else {
+                if index == 0 {
+                    return (0, 0, 0);
+                }
+                break;
+            };
+            if let Some(slot) = values.get_mut(index) {
+                *slot = value;
+            }
+            seen = index + 1;
+        }
+        if seen == 0 {
+            return (0, 0, 0);
+        }
+        return (
+            values[0].clamp(0, 23),
+            values[1].clamp(0, 59),
+            values[2].clamp(0, 59),
+        );
+    }
+    let end = trimmed
+        .find(|ch: char| !ch.is_ascii_digit())
+        .unwrap_or(trimmed.len());
+    let digits = trimmed.get(..end).unwrap_or("");
+    if digits.is_empty() {
+        return (0, 0, 0);
+    }
+    let value = parse_digits_prefix(digits).unwrap_or(0);
+    let pair = |text: &str, start: usize, end: usize| -> i64 {
+        text.get(start..end)
+            .and_then(parse_digits_prefix)
+            .unwrap_or(0)
+    };
+    let (hour, minute, second) = match digits.len() {
+        1 | 2 => (value, 0, 0),
+        3 => (pair(digits, 0, 1), pair(digits, 1, 3), 0),
+        4 => (pair(digits, 0, 2), pair(digits, 2, 4), 0),
+        5 => (pair(digits, 0, 1), pair(digits, 1, 3), pair(digits, 3, 5)),
+        6 => (pair(digits, 0, 2), pair(digits, 2, 4), pair(digits, 4, 6)),
+        len if len > 6 => {
+            let tail = digits.get(len - 6..).unwrap_or("");
+            (pair(tail, 0, 2), pair(tail, 2, 4), pair(tail, 4, 6))
+        }
+        _ => (0, 0, 0),
+    };
+    (hour.clamp(0, 23), minute.clamp(0, 59), second.clamp(0, 59))
 }
 
 /// Parses the common MQL string forms (`YYYY.MM.DD`, `YYYY/MM/DD`, `YYYY-MM-DD`, compact
@@ -2826,72 +2860,102 @@ fn parse_time_token(token: &str) -> (i64, i64, i64) {
 /// calendar date of `now_secs` (callers pass local wall-clock seconds), and non-empty
 /// unparseable input falls back to that date's midnight, as measured. Empty input is 0.
 pub(crate) fn parse_datetime(text: &str, now_secs: i64) -> i64 {
-    let trimmed = text.trim();
-    if trimmed.is_empty() {
+    if text.is_empty() {
         return 0;
     }
+    let trimmed = text.trim();
     let (current_year, current_month, current_day) = civil_from_days(now_secs.div_euclid(86_400));
     let fallback = (current_year, current_month, current_day);
-    let parts: Vec<&str> = trimmed.split_whitespace().collect();
+    if trimmed.is_empty() {
+        return days_from_civil(current_year, current_month, current_day) * 86_400;
+    }
+    let first = trimmed.chars().next().unwrap_or('\0');
+    if !first.is_ascii_digit() && first != ':' {
+        return days_from_civil(current_year, current_month, current_day) * 86_400;
+    }
     let mut date_token: Option<&str> = None;
     let mut time_token: Option<&str> = None;
-    if parts.len() == 1 {
-        let token = parts.first().copied().unwrap_or("");
-        if token.contains(':') {
-            time_token = Some(token);
-        } else if token.chars().all(|ch| ch.is_ascii_digit()) {
-            match token.len() {
-                8 => date_token = Some(token),
-                14 => {
-                    if let (Some(date), Some(time)) = (token.get(0..8), token.get(8..14)) {
-                        date_token = Some(date);
-                        time_token = Some(time);
+    if first == ':' {
+        time_token = Some(trimmed);
+    } else {
+        let digit_end = trimmed
+            .find(|ch: char| !ch.is_ascii_digit())
+            .unwrap_or(trimmed.len());
+        if digit_end == trimmed.len() {
+            if trimmed.len() == 8 {
+                date_token = Some(trimmed);
+            } else {
+                time_token = Some(trimmed);
+            }
+        } else {
+            let next = trimmed[digit_end..].chars().next().unwrap_or('\0');
+            if next == ':' {
+                time_token = Some(trimmed);
+            } else if next.is_whitespace() {
+                let after_space = trimmed[digit_end..].trim_start();
+                if after_space.starts_with(':') {
+                    time_token = Some(trimmed);
+                } else if digit_end == 8 {
+                    date_token = Some(&trimmed[..digit_end]);
+                    if after_space.starts_with(|ch: char| {
+                        ch.is_ascii_digit() || ch == '-' || ch == '+' || ch == ':'
+                    }) {
+                        time_token = Some(after_space);
+                    }
+                } else {
+                    time_token = Some(trimmed);
+                }
+            } else if matches!(next, '.' | '/' | '-') {
+                let date_end = trimmed
+                    .find(|ch: char| !(ch.is_ascii_digit() || matches!(ch, '.' | '/' | '-')))
+                    .unwrap_or(trimmed.len());
+                let token = &trimmed[..date_end];
+                if token.contains("..") {
+                    let end = token
+                        .find(|ch: char| !ch.is_ascii_digit())
+                        .unwrap_or(token.len());
+                    time_token = Some(&token[..end]);
+                } else {
+                    date_token = Some(token);
+                    let rest = &trimmed[date_end..];
+                    if rest.starts_with(char::is_whitespace) {
+                        let candidate = rest.trim_start();
+                        if candidate.starts_with(|ch: char| {
+                            ch.is_ascii_digit() || ch == '-' || ch == '+' || ch == ':'
+                        }) {
+                            time_token = Some(candidate);
+                        }
                     }
                 }
-                4 | 6 => time_token = Some(token),
-                _ => date_token = Some(token),
-            }
-        } else if token.chars().any(|ch| ch.is_ascii_digit()) {
-            date_token = Some(token);
-        }
-    } else {
-        for part in &parts {
-            if part.contains(':') {
-                if time_token.is_none() {
-                    time_token = Some(part);
-                }
-            } else if part.chars().all(|ch| ch.is_ascii_digit()) {
-                let compact_date = part.len() == 8 || part.len() == 14;
-                if compact_date && date_token.is_none() {
-                    date_token = Some(part);
-                } else if time_token.is_none() {
-                    time_token = Some(part);
-                } else if date_token.is_none() {
-                    date_token = Some(part);
-                }
-            } else if part.chars().any(|ch| ch.is_ascii_digit()) && date_token.is_none() {
-                date_token = Some(part);
+            } else {
+                time_token = Some(trimmed);
             }
         }
     }
-    let (year, month, day) = match date_token {
+    let (year, month, day, keep_time) = match date_token {
         Some(token) => parse_date_token(token, fallback),
-        None => fallback,
+        None => (fallback.0, fallback.1, fallback.2, false),
     };
     // Script text can hold any number; keep the calendar sum inside `i64`.
     const LIMIT: i64 = 1_000_000_000;
     let (year, month, day) = (
-        year.clamp(-1_000_000, 1_000_000),
-        month.clamp(-LIMIT, LIMIT),
-        day.clamp(-LIMIT, LIMIT),
+        year.clamp(1970, 3000),
+        month.clamp(1, LIMIT),
+        day.clamp(1, LIMIT),
     );
     let month_zero = month - 1;
     let year_extra = month_zero.div_euclid(12);
     let normalized_month = month_zero.rem_euclid(12) + 1;
     let normalized_year = year + year_extra;
     let days = days_from_civil(normalized_year, normalized_month, 1) + (day - 1);
-    let (hour, minute, second) = time_token.map(parse_time_token).unwrap_or((0, 0, 0));
-    let [hour, minute, second] = [hour, minute, second].map(|part| part.clamp(-LIMIT, LIMIT));
+    let (hour, minute, second) = match time_token {
+        Some(token) => parse_time_token(token),
+        None if keep_time => {
+            let seconds = now_secs.rem_euclid(86_400);
+            (seconds / 3600, (seconds % 3600) / 60, seconds % 60)
+        }
+        None => (0, 0, 0),
+    };
     days * 86_400 + hour * 3600 + minute * 60 + second
 }
 

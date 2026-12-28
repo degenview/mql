@@ -670,8 +670,14 @@ on the Windows VM and wrote their results to `oracle/measurements/` (`probe*.txt
   `ArrayBsearch` takes exactly two arguments, rejects string arrays in the checker, returns the
   first duplicate on a hit and the nearest element on a miss.
 - `TIME_DATE=1`, `TIME_MINUTES=2`, `TIME_SECONDS=4`; `TimeToString` flags/defaults (flags 3,
-  flags 0 returns epoch seconds) and common `StringToTime` forms (dot/slash/dash/compact dates,
-  optional time, wall-clock calendar fields and out-of-range month/day normalization) now match.
+  flags 0 returns epoch seconds) and `StringToTime` forms (dot/slash/dash/compact dates,
+  optional time, wall-clock calendar fields, month/day normalization with minimum 1, year
+  clamp 1970–3000, independent `23:59:59` time clamping, `DD.MM` keeping local time-of-day,
+  leading date prefix and immediate-time token rules) are measured by `StringTimeProbe.mq5`
+  (2026-12-28, 149 forms) and pinned in `tests/string_time.rs`; documented parser-bug residuals
+  (bare numeric whitespace tuples, >8-digit compact numerics, pre-1970 calendar corners,
+  dot-separated time, seven-digit time-only and all-zero colonless times) stay deterministic
+  fallbacks.
   Timezone probes (`TimezoneProbe.mq5`, 2026-12-27) established the host contract:
   `datetime` calendar conversions stay wall-clock epoch fields; `Host::time_zone()` supplies
   `TimeZoneOffsets` (local offset with DST, DST part, trade-server offset) and
@@ -689,8 +695,8 @@ on the Windows VM and wrote their results to `oracle/measurements/` (`probe*.txt
 
 Remaining approximations are recorded in `docs/known-differences.md`: MT5's 16th-decimal CRT
 rounding artifacts on some values, `NormalizeDouble` digits above the common 0-8 range,
-allocator-dependent `StringBufferLen`, odd `StringToTime`/`StringToColor` partial inputs and
-unmeasured terminal runtime error codes. `TerminalInfo*`/`MQLInfo*` return neutral zero/empty
+allocator-dependent `StringBufferLen`, the documented pathological `StringToTime` parser quirks,
+deeper `StringToColor` corners and unmeasured terminal runtime error codes. `TerminalInfo*`/`MQLInfo*` return neutral zero/empty
 values until the app host supplies properties.
 
 **Stage 4 core implementation (in progress, 2026-12-23).** `src/indicator.rs` extracts
