@@ -706,7 +706,15 @@ on the Windows VM and wrote their results to `oracle/measurements/` (`probe*.txt
   significant-digit rules and `%.Ns` truncation). Later probes added `%p`, integer length
   modifiers (`l/ll/I/I32/I64/h`), NaN/Inf casing/signs/padding including `-nan(ind)` for
   `MathSqrt(-1)`, `%#g`, unknown-specifier fallback and `(non-string passed)` for non-string
-  `%s`.
+  `%s`. Mismatched argument types are measured (`FormatMismatchProbe.mq5` +
+  `oracle/measurements/format_mismatch_probe.txt`, `tests/format_mismatch.rs`): integer and
+  character specifiers read the raw 64-bit argument slot (so doubles/float reinterpret their
+  IEEE-754 bits and `%c` keeps the low 16 bits), float specifiers convert numeric values
+  (`ulong` through the signed 64-bit slot), and string arguments read address-derived pointer
+  bits with a deterministic FNV pointer surrogate in this engine. `StringFormat` and
+  `PrintFormat` share the formatter and reject arrays, structs/objects by value, built-in structs
+  and `NULL` arguments at check time while accepting class pointers, enums and simple values
+  (`FormatArgTypesProbe.mq5` + `oracle/measurements/format_arg_types_probe.txt`).
 
 Remaining approximations are recorded in `docs/known-differences.md`: MT5's 16th-decimal CRT
 rounding artifacts on some values, `NormalizeDouble` digits above the common 0-8 range,

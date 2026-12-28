@@ -108,6 +108,15 @@ What the probes measured (MT5 build 6416):
   `%.Ns` strings. `FormatProbe.mq5`/`FormatProbe2.mq5` (2026-12-27) additionally measured `%p`,
   integer length modifiers (`l/ll/I/I32/I64/h`), NaN/Inf casing/signs/padding (including
   `-nan(ind)` from `MathSqrt(-1)`), `%#g`, unknown-specifier fallback and non-string `%s`.
+  `FormatMismatchProbe.mq5` and `FormatArgTypesProbe.mq5` (2026-12-28, build 6416) measured
+  mismatched argument types: integer/char specifiers read the raw 64-bit slot (IEEE-754 bits for
+  floats, pointer bits for strings), float specifiers convert numeric slots with `ulong` read
+  signed, and arrays/structs/objects-by-value/`NULL` fail to compile while class pointers and
+  enums compile. Deterministic outputs are in
+  `oracle/measurements/format_mismatch_probe.txt`, compile errors in
+  `format_arg_types_probe.txt`, and the string-pointer relationship sample in
+  `format_pointer_probe.txt` (`FormatPointerProbe.mq5` also captured the `PrintFormat` journal
+  line in `format_printformat_probe.txt`). `tests/format_mismatch.rs` pins these results.
 - **`NormalizeDouble`:** half-away decimal rounding with an `FLT_EPSILON` tolerance in the scaled
   domain (so `1.005` with 2 digits is `1.01`, while `0.00499999` stays `0` and
   `0.004999999` rounds to `0.01`); negative digits leave the value unchanged; zero drops sign.

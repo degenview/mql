@@ -2489,6 +2489,22 @@ impl Checker<'_> {
                 );
             }
         }
+        if matches!(name.as_str(), "StringFormat" | "PrintFormat") {
+            for (index, (arg, arg_ty)) in args.iter().zip(arg_types.iter()).enumerate().skip(1) {
+                if self.format_argument_rejected(arg_ty, *arg) {
+                    let span_arg = self.tree.expr(*arg).map_or(span, |expr| expr.span);
+                    self.report(
+                        Code::TypeMismatch,
+                        span_arg,
+                        format!(
+                            "argument {} of '{name}' must be a simple type, found {}",
+                            index + 1,
+                            self.display_type(arg_ty)
+                        ),
+                    );
+                }
+            }
+        }
         match name.as_str() {
             "ArrayBsearch" => {
                 if matches!(arg_types.first(), Some(Type::Array(inner)) if **inner == Type::String)
@@ -2521,6 +2537,55 @@ impl Checker<'_> {
             _ => {}
         }
         spec.ret.ty()
+    }
+
+    fn format_argument_rejected(&self, ty: &Type, arg: ExprId) -> bool {
+        match ty {
+            Type::Error | Type::Template(_) => false,
+            Type::Array(_) | Type::BuiltinStruct(_) | Type::Null | Type::Void => true,
+            Type::Struct(id) => {
+                let Some(def) = self.table.type_defs.get(*id as usize) else {
+                    return false;
+                };
+                !def.is_class() || self.format_argument_object_value(arg)
+            }
+            _ => false,
+        }
+    }
+
+    fn format_argument_object_value(&self, id: ExprId) -> bool {
+        let Some(expr) = self.tree.expr(id) else {
+            return false;
+        };
+        match &expr.kind {
+            ExprKind::Ident(_) | ExprKind::Qualified(_) => match self.bindings.uses.get(&expr.span)
+            {
+                Some(Binding::Local(local)) => self
+                    .bindings
+                    .locals
+                    .get(*local as usize)
+                    .is_some_and(|info| !info.is_pointer),
+                Some(Binding::Global(global)) => self
+                    .table
+                    .globals
+                    .get(*global as usize)
+                    .is_some_and(|global| !global.is_pointer),
+                Some(Binding::Field { owner, name }) => self
+                    .table
+                    .lookup_field(*owner, *name)
+                    .is_some_and(|field| !field.is_pointer),
+                _ => false,
+            },
+            ExprKind::Member { target, name, .. } => {
+                let Some(Type::Struct(class_id)) = self.expr_types.get(target) else {
+                    return false;
+                };
+                self.table
+                    .lookup_field(*class_id, *name)
+                    .is_some_and(|field| !field.is_pointer)
+            }
+            _ => false,
+        }
     }
 
     fn check_string_method(&mut self, name: &str, args: &[ExprId], span: Span) -> Type {

@@ -50,6 +50,7 @@ pub struct LocalInfo {
     pub kind: LocalKind,
     pub is_const: bool,
     pub is_static: bool,
+    pub is_pointer: bool,
     pub type_: Type,
     pub owner_function: Option<FunctionId>,
 }
@@ -219,6 +220,7 @@ impl Resolver<'_> {
                     LocalKind::Parameter,
                     param.is_const,
                     false,
+                    param.is_pointer,
                     param.type_.clone(),
                     true,
                 );
@@ -265,6 +267,7 @@ impl Resolver<'_> {
         kind: LocalKind,
         is_const: bool,
         is_static: bool,
+        is_pointer: bool,
         type_: Type,
         is_param: bool,
     ) -> LocalId {
@@ -323,6 +326,7 @@ impl Resolver<'_> {
             kind,
             is_const,
             is_static,
+            is_pointer,
             type_,
             owner_function: self.current_function,
         });
@@ -351,6 +355,7 @@ impl Resolver<'_> {
                     kind,
                     var.modifiers.is_const,
                     var.modifiers.is_static,
+                    decl.is_pointer,
                     Type::Error,
                     false,
                 );

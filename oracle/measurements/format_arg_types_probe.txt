@@ -1,0 +1,8 @@
+probe=FormatArgTypesProbe.mq5
+result=6 errors, 0 warnings
+error.0=23,23,120
+error.1=24,23,293
+error.2=25,23,293
+error.3=27,23,293
+error.4=29,23,151
+error.5=30,22,120

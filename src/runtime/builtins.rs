@@ -3154,7 +3154,20 @@ impl FormatLength {
     }
 }
 
-fn pointer_bits(value: Option<&Value>) -> u64 {
+/// Deterministic surrogate for the address MT5 exposes through a string argument's raw slot
+/// bits. Keeping it in the user-pointer range makes `%f`/`%e` see a small subnormal double, as
+/// MT5's heap addresses do, while keeping `%p`/`%d`/`%c` reproducible.
+fn string_pointer_bits(text: &str) -> u64 {
+    let mut hash = 0xCBF2_9CE4_8422_2325u64;
+    for byte in text.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01B3);
+    }
+    hash & 0x0000_7FFF_FFFF_FFFF
+}
+
+/// The raw 64-bit argument slot MT5's formatter reads regardless of the requested specifier.
+fn argument_bits(value: Option<&Value>) -> u64 {
     match value {
         Some(Value::Int(number)) => *number as u64,
         Some(Value::Uint(number)) => *number,
@@ -3163,16 +3176,29 @@ fn pointer_bits(value: Option<&Value>) -> u64 {
         Some(Value::Color(color)) => u64::from(*color),
         Some(Value::Datetime(time)) => *time as u64,
         Some(Value::Function(id)) => u64::from(*id),
-        Some(Value::String(text)) => {
-            // MT5 prints the address of a string's storage; keep a deterministic surrogate.
-            let mut hash = 0xCBF2_9CE4_8422_2325u64;
-            for byte in text.as_bytes() {
-                hash ^= u64::from(*byte);
-                hash = hash.wrapping_mul(0x0000_0100_0000_01B3);
-            }
-            hash
-        }
+        Some(Value::String(text)) => string_pointer_bits(text),
         _ => 0,
+    }
+}
+
+fn float_argument(value: Option<&Value>) -> f64 {
+    match value {
+        Some(Value::Float(number)) => *number,
+        Some(Value::Int(number)) => *number as f64,
+        // MT5 converts the signed 64-bit slot, so a `ulong` above `LONG_MAX` prints negative.
+        Some(Value::Uint(number)) => (*number as i64) as f64,
+        Some(Value::Bool(flag)) => {
+            if *flag {
+                1.0
+            } else {
+                0.0
+            }
+        }
+        Some(Value::Color(color)) => f64::from(*color),
+        Some(Value::Datetime(time)) => *time as f64,
+        Some(Value::String(text)) => f64::from_bits(string_pointer_bits(text)),
+        Some(Value::Function(id)) => f64::from_bits(u64::from(*id)),
+        _ => 0.0,
     }
 }
 
@@ -3340,7 +3366,7 @@ pub(crate) fn format_mql(
         }
         let rendered = match kind {
             'd' | 'i' => {
-                let raw = value.and_then(Value::as_i128).unwrap_or(0);
+                let raw = i128::from(argument_bits(value));
                 let (number, _) = format_integer(length.bits(), raw, true);
                 let negative = number < 0;
                 let magnitude = number.unsigned_abs().to_string();
@@ -3366,7 +3392,7 @@ pub(crate) fn format_mql(
                 pad_formatted(sign, &digits, width_value, left, zero && !left)
             }
             'u' | 'x' | 'X' | 'o' => {
-                let raw = value.and_then(Value::as_i128).unwrap_or(0);
+                let raw = i128::from(argument_bits(value));
                 let (_, number) = format_integer(length.bits(), raw, false);
                 let raw = match kind {
                     'u' => number.to_string(),
@@ -3396,14 +3422,8 @@ pub(crate) fn format_mql(
                 pad_formatted(prefix, &digits, width_value, left, zero && !left)
             }
             'c' => {
-                let text = match value {
-                    Some(Value::String(_)) => "?".to_owned(),
-                    other => {
-                        let code = other.and_then(Value::as_i64).unwrap_or(0);
-                        char::from_u32((code as u32) & 0xFFFF)
-                            .map_or_else(String::new, |ch| ch.to_string())
-                    }
-                };
+                let code = (argument_bits(value) & 0xFFFF) as u32;
+                let text = char::from_u32(code).map_or_else(String::new, |ch| ch.to_string());
                 pad_formatted("", &text, width_value, left, false)
             }
             's' => {
@@ -3434,15 +3454,12 @@ pub(crate) fn format_mql(
                 pad_formatted("", &text, width_value, left, false)
             }
             'p' => {
-                let bits = pointer_bits(value);
+                let bits = argument_bits(value);
                 let text = format!("{bits:016X}");
                 pad_formatted("", &text, width_value, left, zero && !left)
             }
             'f' | 'e' | 'E' | 'g' | 'G' => {
-                let number = match value {
-                    Some(Value::String(_)) => 0.0,
-                    other => other.and_then(Value::as_f64).unwrap_or(0.0),
-                };
+                let number = float_argument(value);
                 let uppercase = matches!(kind, 'E' | 'G');
                 let special = number.is_nan() || number.is_infinite();
                 let negative = number.is_sign_negative();
