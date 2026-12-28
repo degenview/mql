@@ -261,11 +261,13 @@ impl SymbolTable {
 
     // ------------------------------------------------------------------ registration
 
+    #[allow(clippy::too_many_arguments)]
     fn register_type(
         &mut self,
         name: Symbol,
         namespace: &[Symbol],
         span: Span,
+        name_span: Span,
         kind: TypeKind,
         enclosing: Option<TypeDefId>,
         diagnostics: &mut Vec<Diagnostic>,
@@ -286,7 +288,7 @@ impl SymbolTable {
                 let _ = previous;
                 diagnostics.push(Diagnostic::error(
                     Code::DuplicateDeclaration,
-                    span,
+                    name_span,
                     "a type with this name is already declared in this scope",
                 ));
             } else {
@@ -330,7 +332,7 @@ impl SymbolTable {
                     if self.is_reserved_type_name(interner, class.name) {
                         diagnostics.push(Diagnostic::error(
                             Code::DuplicateDeclaration,
-                            item.span,
+                            class.name_span,
                             format!(
                                 "identifier '{}' is already used by a built-in",
                                 interner.resolve(class.name)
@@ -358,6 +360,7 @@ impl SymbolTable {
                         class.name,
                         namespace,
                         item.span,
+                        class.name_span,
                         TypeKind::Struct(info),
                         enclosing,
                         diagnostics,
@@ -376,7 +379,7 @@ impl SymbolTable {
                     if name != Symbol::EMPTY && self.is_reserved_type_name(interner, name) {
                         diagnostics.push(Diagnostic::error(
                             Code::DuplicateDeclaration,
-                            item.span,
+                            decl.name_span.unwrap_or(item.span),
                             format!(
                                 "identifier '{}' is already used by a built-in",
                                 interner.resolve(name)
@@ -387,6 +390,7 @@ impl SymbolTable {
                         name,
                         namespace,
                         item.span,
+                        decl.name_span.unwrap_or(item.span),
                         TypeKind::Enum(EnumInfo {
                             members: Vec::new(),
                             values: HashMap::new(),
@@ -399,7 +403,7 @@ impl SymbolTable {
                     if self.is_reserved_type_name(interner, typedef.name) {
                         diagnostics.push(Diagnostic::error(
                             Code::DuplicateDeclaration,
-                            item.span,
+                            typedef.name_span,
                             format!(
                                 "identifier '{}' is already used by a built-in",
                                 interner.resolve(typedef.name)
@@ -410,6 +414,7 @@ impl SymbolTable {
                         typedef.name,
                         namespace,
                         item.span,
+                        typedef.name_span,
                         TypeKind::Typedef(TypedefInfo {
                             target: typedef.target,
                         }),
@@ -881,7 +886,7 @@ impl SymbolTable {
                 is_pointer: param.is_pointer,
                 has_default: param.default.is_some(),
                 default_expr: param.default,
-                span: param.span,
+                span: param.name_span.unwrap_or(param.span),
             });
         }
         let id = u32::try_from(self.functions.len()).unwrap_or(u32::MAX);

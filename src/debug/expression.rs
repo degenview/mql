@@ -155,7 +155,7 @@ fn check_expression(
             }
             Ok(())
         }
-        ExprKind::Index { target, index } => {
+        ExprKind::Index { target, index, .. } => {
             check_expression(tree, interner, *target, depth + 1)?;
             check_expression(tree, interner, *index, depth + 1)
         }
@@ -198,7 +198,7 @@ fn check_call(
                 .join("::");
             check_function(&name)
         }
-        ExprKind::Member { target, name } => {
+        ExprKind::Member { target, name, .. } => {
             let method = interner.resolve(*name);
             if matches!(method, "Length" | "Substr" | "Find" | "Compare" | "Size") {
                 check_expression(tree, interner, *target, depth + 1)

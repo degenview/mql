@@ -1,0 +1,8 @@
+probe=StringConversionProbe.mq5
+result=0 errors, 6 warnings, 1631 ms elapsed, cpu='X64 Regular'
+warning.0=4,21,93
+warning.1=5,18,93
+warning.2=6,19,93
+warning.3=7,24,93
+warning.4=8,27,93
+warning.5=9,22,94

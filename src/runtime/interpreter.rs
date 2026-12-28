@@ -1135,7 +1135,7 @@ impl<'a> Interpreter<'a> {
                     )),
                 }
             }
-            ExprKind::Member { target, name } => {
+            ExprKind::Member { target, name, .. } => {
                 let target_ty = self
                     .lowered
                     .program
@@ -1180,7 +1180,7 @@ impl<'a> Interpreter<'a> {
                     )),
                 }
             }
-            ExprKind::Index { target, index } => {
+            ExprKind::Index { target, index, .. } => {
                 let target_lv = self.eval_lvalue(target)?;
                 let index_value = self.eval_expr(index)?;
                 let raw = index_value.as_i64().ok_or_else(|| {
@@ -1791,7 +1791,7 @@ impl<'a> Interpreter<'a> {
                     }
                 }
             },
-            ExprKind::Binary { op, lhs, rhs } => {
+            ExprKind::Binary { op, lhs, rhs, .. } => {
                 if matches!(op, BinaryOp::LogAnd | BinaryOp::LogOr) {
                     let left = self.eval_expr(lhs)?;
                     let left_bool = left.truthy();
@@ -1911,7 +1911,7 @@ impl<'a> Interpreter<'a> {
                 let lvalue = self.eval_lvalue(id)?;
                 self.read_lvalue(&lvalue, span)
             }
-            ExprKind::Member { target, name } => {
+            ExprKind::Member { target, name, .. } => {
                 let target_value = self.eval_expr(target)?;
                 let target_type = self
                     .lowered

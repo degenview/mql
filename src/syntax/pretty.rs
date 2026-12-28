@@ -778,7 +778,7 @@ impl Printer<'_> {
                     }
                 }
             }
-            ExprKind::Binary { op, lhs, rhs } => {
+            ExprKind::Binary { op, lhs, rhs, .. } => {
                 let precedence = op.precedence().saturating_add(3);
                 self.expr(*lhs, precedence);
                 self.out.push(' ');
@@ -815,13 +815,13 @@ impl Printer<'_> {
                 }
                 self.out.push(')');
             }
-            ExprKind::Index { target, index } => {
+            ExprKind::Index { target, index, .. } => {
                 self.expr(*target, 16);
                 self.out.push('[');
                 self.expr(*index, 0);
                 self.out.push(']');
             }
-            ExprKind::Member { target, name } => {
+            ExprKind::Member { target, name, .. } => {
                 self.expr(*target, 16);
                 self.out.push('.');
                 self.push_symbol(*name);

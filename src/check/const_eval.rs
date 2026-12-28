@@ -140,7 +140,7 @@ fn evaluate_expr(
                 | UnaryOp::PostDecrement => Err(ConstError::NotConstant),
             }
         }
-        ExprKind::Binary { op, lhs, rhs } => {
+        ExprKind::Binary { op, lhs, rhs, .. } => {
             // Short-circuit logical operators.
             if matches!(op, BinaryOp::LogAnd | BinaryOp::LogOr) {
                 let left = evaluate(tree, *lhs, resolver)?;

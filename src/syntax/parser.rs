@@ -304,7 +304,7 @@ impl<'a> Parser<'a> {
                 else_value,
             } => of(condition).max(of(then_value)).max(of(else_value)),
             ExprKind::Call { callee, args } => of(callee).max(all(args)),
-            ExprKind::Index { target, index } => of(target).max(of(index)),
+            ExprKind::Index { target, index, .. } => of(target).max(of(index)),
             ExprKind::Member { target, .. } => of(target),
             ExprKind::New { args, dims, .. } => all(args).max(all(dims)),
             ExprKind::Cast { value, .. } => of(value),
@@ -888,12 +888,12 @@ impl<'a> Parser<'a> {
                 }
                 self.skip();
             }
-            let name = match self.peek() {
+            let (name, name_span) = match self.peek() {
                 Some(token) if matches!(token.kind, TokenKind::Ident(_)) => {
                     let token = self.bump();
-                    token.map(|token| token.text)
+                    token.map_or((None, None), |token| (Some(token.text), Some(token.span)))
                 }
-                _ => None,
+                _ => (None, None),
             };
             let dims = self.parse_dims();
             let default = if self.eat_punct(Punct::Eq) {
@@ -905,6 +905,7 @@ impl<'a> Parser<'a> {
             params.push(Param {
                 type_id,
                 name,
+                name_span,
                 is_const,
                 is_reference,
                 is_pointer,
@@ -1332,8 +1333,8 @@ impl<'a> Parser<'a> {
     ) -> Option<Item> {
         let keyword = self.bump()?;
         let is_struct = keyword.is_keyword(Keyword::Struct);
-        let name = match self.expect_ident("a class name") {
-            Some(token) => token.text,
+        let (name, name_span) = match self.expect_ident("a class name") {
+            Some(token) => (token.text, token.span),
             None => {
                 self.recover_item();
                 return None;
@@ -1399,6 +1400,7 @@ impl<'a> Parser<'a> {
         Some(Item {
             kind: ItemKind::Class(ClassDecl {
                 name,
+                name_span,
                 is_struct,
                 base,
                 template_params,
@@ -1657,9 +1659,11 @@ impl<'a> Parser<'a> {
 
     fn parse_enum(&mut self, start: Span, access: Option<Access>) -> Option<Item> {
         self.skip(); // enum
-        let name = match self.peek() {
-            Some(token) if matches!(token.kind, TokenKind::Ident(_)) => self.bump().map(|t| t.text),
-            _ => None,
+        let (name, name_span) = match self.peek() {
+            Some(token) if matches!(token.kind, TokenKind::Ident(_)) => self
+                .bump()
+                .map_or((None, None), |t| (Some(t.text), Some(t.span))),
+            _ => (None, None),
         };
         if !self.expect_punct(Punct::LBrace) {
             self.recover_item();
@@ -1696,6 +1700,7 @@ impl<'a> Parser<'a> {
         Some(Item {
             kind: ItemKind::Enum(EnumDecl {
                 name,
+                name_span,
                 members,
                 span,
             }),
@@ -1735,6 +1740,7 @@ impl<'a> Parser<'a> {
             return Some(Item {
                 kind: ItemKind::Typedef(TypedefDecl {
                     name: name_token.text,
+                    name_span: name_token.span,
                     target: fn_type,
                     span,
                 }),
@@ -1753,6 +1759,7 @@ impl<'a> Parser<'a> {
         Some(Item {
             kind: ItemKind::Typedef(TypedefDecl {
                 name: name_token.text,
+                name_span: name_token.span,
                 target: ret_type,
                 span,
             }),
@@ -2441,12 +2448,18 @@ impl<'a> Parser<'a> {
             if precedence < min_precedence {
                 break;
             }
-            self.observe_precedence(op, token.span);
+            let op_span = token.span;
+            self.observe_precedence(op, op_span);
             self.skip();
             let rhs = self.parse_binary(precedence.saturating_add(1));
             let span = self.finish_span(start);
             lhs = self.push_expr(Expr {
-                kind: ExprKind::Binary { op, lhs, rhs },
+                kind: ExprKind::Binary {
+                    op,
+                    lhs,
+                    rhs,
+                    op_span,
+                },
                 span,
             });
         }
@@ -2780,6 +2793,7 @@ impl<'a> Parser<'a> {
                     });
                 }
                 TokenKind::Punct(Punct::LBracket) => {
+                    let bracket_span = token.span;
                     self.skip();
                     // MQL5 accepts `arr[i, j]` as shorthand for `arr[i][j]`.
                     let mut indices = vec![self.parse_assignment()];
@@ -2793,6 +2807,7 @@ impl<'a> Parser<'a> {
                             kind: ExprKind::Index {
                                 target: expr,
                                 index,
+                                bracket_span,
                             },
                             span,
                         });
@@ -2807,6 +2822,7 @@ impl<'a> Parser<'a> {
                     if matches!(member.kind, TokenKind::Ident(_))
                         || matches!(member.kind, TokenKind::Keyword(_))
                     {
+                        let name_span = member.span;
                         self.skip();
                         let name = if let TokenKind::Ident(symbol) = member.kind {
                             symbol
@@ -2815,7 +2831,11 @@ impl<'a> Parser<'a> {
                         };
                         let span = self.finish_span(start);
                         expr = self.push_expr(Expr {
-                            kind: ExprKind::Member { target: expr, name },
+                            kind: ExprKind::Member {
+                                target: expr,
+                                name,
+                                name_span,
+                            },
                             span,
                         });
                     } else {

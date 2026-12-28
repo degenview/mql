@@ -531,7 +531,7 @@ impl Resolver<'_> {
                     self.resolve_expr(arg);
                 }
             }
-            ExprKind::Index { target, index } => {
+            ExprKind::Index { target, index, .. } => {
                 self.resolve_expr(target);
                 self.resolve_expr(index);
             }

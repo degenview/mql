@@ -553,7 +553,7 @@ pub fn lower(program: CheckedProgram) -> LoweredProgram {
         };
         let binding_at = |span: crate::span::Span| program.bindings.uses.get(&span).cloned();
         let target = match &callee_expr.kind {
-            ExprKind::Member { target, name } => {
+            ExprKind::Member { target, name, .. } => {
                 let receiver_type = program.info.expr_types.get(target);
                 let text = program.interner.resolve(*name);
                 if matches!(receiver_type, Some(Type::String)) {

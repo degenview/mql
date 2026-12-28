@@ -263,8 +263,9 @@ Reason is shown for every `R`/`W` and for deferred items.
 - Implicit `string` ↔ number conversions are accepted with warnings (measured MetaEditor
   5.0.0.6416: `int x = "42";` warning 93, `string s = 7;` warning 94, and `int f(){return
   "text";}` compiles with warning 93). Our checker allows them implicitly and reports `MQL3104`
-  warnings at the conversion expression. Numeric narrowing also converts implicitly in
-  MetaEditor (warnings such as 43 are not yet emitted here).
+  warnings at the conversion expression (at the first character inside a string literal when
+  that expression is the literal). Numeric narrowing also converts implicitly in MetaEditor
+  (warnings such as 43 are not yet emitted here).
 - `NormalizeDouble(value, digits)` accepts digits 0…8. `DoubleToString(value, digits)`: fixed
   for 0…16 digits, scientific for −1…−16 (other values fall back to 8). `Print` of a double
   exposes the underlying double; explicit formatting is recommended. `MathIsValidNumber`
@@ -294,7 +295,7 @@ mixed expressions. Stage 3 measures each on MT5 and records the result.
   and parameters; hiding a predefined variable warns (code 64, e.g. `_Digits`); hiding an outer
   local by another local produces no warning; a local named like the built-in function
   `Period` produces no warning. Our warnings `MQL3102`/`MQL3103` fire on those rules at the
-  declarator span; warning code names and wording are our own scheme.
+  declared name; warning code names and wording are our own scheme.
 - Name lookup never depends on the runtime environment; the symbol catalogue for the editor is
   derived from the same declarations.
 
@@ -559,20 +560,21 @@ builtin.
 
 **Stage 2 semantic measurements (MetaEditor 5.0.0.6416, 2026-12-23).** The semantic
 conformance corpus (`conformance/semantic_valid` 6 scripts, `conformance/semantic_invalid` 19
-scripts) checks accept/reject and first-error lines against MetaEditor:
+scripts) checks accept/reject, first-error line and column, and semantic-warning line and column
+against MetaEditor:
 
 | Construct | MetaEditor 5.0.0.6416 | Our diagnostic |
 | --- | --- | --- |
 | Undeclared identifier | error 256 at the name | `MQL3001` at the name |
-| Unknown type | error 149/256 (parser-like) | `MQL3002` at the type (first error line matches the declaration) |
+| Unknown type | error 149/256 (parser-like) | `MQL3002` at the type name |
 | Wrong argument count | error 199 | `MQL3004` |
-| Struct/array to numeric parameter | error 246 | `MQL3006` |
+| Struct/array to numeric parameter | error 246 at the argument | `MQL3006` at the offending argument |
 | Ambiguous overload (string to int/double) | error 182 | `MQL3007` |
 | Duplicate local in one scope | error 125 | `MQL3009` |
 | Assign to `const` | error 189 | `MQL3010` |
 | Value returned from `void` | error 167 | `MQL3011` |
-| `string * int` | error 150 | `MQL3013` |
-| Index a non-array | error 241 | `MQL3014` |
+| `string * int` | error 150 at the operator (plus conversion warnings 93/94) | `MQL3013` at the operator (conversion warnings not emitted; see `known-differences.md`) |
+| Index a non-array | error 241 at `[` | `MQL3014` at `[` |
 | Member not found | error 256 | `MQL3015` |
 | Private member access | error 211 | `MQL3016` |
 | `delete` a non-object | error 237 | `MQL3017` |
@@ -580,21 +582,25 @@ scripts) checks accept/reject and first-error lines against MetaEditor:
 | Constant division by zero | error 198 | `MQL3019` |
 | Array size 0 / invalid size | error 203 | `MQL3020` |
 | Const variable without initializer | error 389 | `MQL3022` |
-| Array returned from `int` function | error 120 | `MQL3005` (line matches) |
-| Implicit string/number conversion | warnings 93 (to number) / 94 (to string) | `MQL3104` warning at the value expression |
-| Type named like a built-in (`struct Point`) | error 282 "identifier already used" | `MQL3009` duplicate declaration at the declaration |
-| Hides global variable (local or parameter) | warning 62 | `MQL3102` warning |
-| Hides predefined variable (`_Digits`) | warning 64 | `MQL3103` warning |
-| Syntax warning: operator precedence | warning 80 | not emitted (known difference) |
-| Syntax warning: empty controlled statement after a bad condition | warning 69 | not emitted (known difference) |
+| Array returned from `int` function | error 120 | `MQL3005` |
+| Implicit string/number conversion | warnings 93 (to number) / 94 (to string) at the value expression, or at the first character inside a string literal | `MQL3104` warning at the value expression (string literal content start) |
+| Type named like a built-in (`struct Point`) | error 282 "identifier already used" | `MQL3009` duplicate declaration at the type name |
+| Hides global variable (local or parameter) | warning 62 at the declared name | `MQL3102` warning at the declared name |
+| Hides predefined variable (`_Digits`) | warning 64 at the declared name | `MQL3103` warning at the declared name |
+| Syntax warning: operator precedence | warning 80 | `MQL3105` at the earlier logical operator or each mixed shift operator |
+| Syntax warning: empty controlled statement after a bad condition | warning 69 | `MQL3106` at the empty `;` or recovered statement semicolon |
 
 - Class templates compile cleanly in build 6416 (contrary to the reference's error 359 note);
   our checker accepts them and treats template parameters permissively (no instantiation
   validation yet).
-- Diagnostic columns are sometimes on a different token of the same line (e.g. ours points at
-  the start of the `'*'` expression or declaration, MetaEditor at the operator/name); first-error
-  lines agree across the semantic corpus. Our numeric code scheme (`MQL3xxx`) is deliberately
-  not MetaEditor's error numbers.
+- Semantic diagnostic locations match MetaEditor's line and column across the corpus: the AST
+  retains operator, member-name, index-bracket, array-dimension and declaration-name spans, and
+  the checker uses the offending argument, member, operator or dimension in its report.
+  String-literal conversion warnings point at the literal content as measured (including empty
+  and escaped literals: `oracle/probes/StringConversionProbe.mq5` +
+  `oracle/measurements/string_conversion_probe.txt`, pinned in `tests/diagnostic_columns.rs`).
+  Our numeric code scheme (`MQL3xxx`) is deliberately not MetaEditor's error numbers;
+  syntax-recovery columns outside the measured corpus keep approximate spans.
 - `const int Count = 4;` as a local fixed-array size (`int arr[Count];`) was rejected by
   MetaEditor 5.0.0.6416 with error 203 "invalid index value", while our constant folder accepts
   it; recorded in `known-differences.md`. Enum-sized arrays (`int Table[SIZE_LARGE];`) compile.

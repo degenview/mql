@@ -401,6 +401,23 @@ impl Checker<'_> {
         );
     }
 
+    fn conversion_span(&self, expr: ExprId, fallback: Span) -> Span {
+        let Some(item) = self.tree.expr(expr) else {
+            return fallback;
+        };
+        if matches!(item.kind, ExprKind::String(_))
+            && item.span.end > item.span.start.saturating_add(1)
+        {
+            Span::new(
+                item.span.file,
+                item.span.start.saturating_add(1),
+                item.span.end,
+            )
+        } else {
+            item.span
+        }
+    }
+
     fn check_conversion(&mut self, span: Span, from: &Type, to: &Type, context: &str) -> bool {
         if !self.assignable(from, to) {
             self.report_mismatch(span, from, to, context);
@@ -449,8 +466,14 @@ impl Checker<'_> {
                         ..
                     })
                 );
-                if is_division && let Some(expr) = self.tree.expr(id) {
-                    let span = expr.span;
+                if is_division
+                    && let Some(ExprKind::Binary { rhs, .. }) =
+                        self.tree.expr(id).map(|expr| &expr.kind)
+                {
+                    let span = self.tree.expr(*rhs).map_or(
+                        self.tree.expr(id).map_or(Span::dummy(), |expr| expr.span),
+                        |expr| expr.span,
+                    );
                     self.report(
                         Code::ConstantDivisionByZero,
                         span,
@@ -591,7 +614,7 @@ impl Checker<'_> {
             if let Some(default) = param.default_expr {
                 let actual = self.check_expr_expected(default, &param.type_);
                 let _ = self.check_conversion(
-                    default_span(self.tree, default),
+                    self.conversion_span(default, default_span(self.tree, default)),
                     &actual,
                     &param.type_,
                     "default parameter value",
@@ -636,13 +659,13 @@ impl Checker<'_> {
                     if !size_ty.is_integer() && !size_ty.is_error() && !size_ty.is_template() {
                         self.report(
                             Code::InvalidArraySize,
-                            self.tree.expr(size).map_or(decl.span, |expr| expr.span),
+                            dim.span,
                             "array size must be an integer constant",
                         );
                     } else if !self.const_values.contains_key(&size) {
                         self.report(
                             Code::InvalidArraySize,
-                            self.tree.expr(size).map_or(decl.span, |expr| expr.span),
+                            dim.span,
                             "array size must be a constant expression",
                         );
                     } else if let Some(value) =
@@ -651,7 +674,7 @@ impl Checker<'_> {
                         if value <= 0 {
                             self.report(
                                 Code::InvalidArraySize,
-                                self.tree.expr(size).map_or(decl.span, |expr| expr.span),
+                                dim.span,
                                 "array size must be a positive constant",
                             );
                         } else if dim_index == 0 {
@@ -715,10 +738,7 @@ impl Checker<'_> {
                     }
                     if let Some(init_expr) = init {
                         let actual = self.check_expr_expected(init_expr, &target);
-                        let init_span = self
-                            .tree
-                            .expr(init_expr)
-                            .map_or(decl.span, |expr| expr.span);
+                        let init_span = self.conversion_span(init_expr, decl.span);
                         let _ = self.check_conversion(init_span, &actual, &target, "initializer");
                         if is_const {
                             let value = self.const_of(init_expr);
@@ -738,10 +758,7 @@ impl Checker<'_> {
                     }
                     if let Some(init_expr) = init {
                         let actual = self.check_expr_expected(init_expr, &target);
-                        let init_span = self
-                            .tree
-                            .expr(init_expr)
-                            .map_or(decl.span, |expr| expr.span);
+                        let init_span = self.conversion_span(init_expr, decl.span);
                         let _ =
                             self.check_conversion(init_span, &actual, &target, "field initializer");
                     }
@@ -755,10 +772,7 @@ impl Checker<'_> {
                     }
                     if let Some(init_expr) = init {
                         let actual = self.check_expr_expected(init_expr, &target);
-                        let init_span = self
-                            .tree
-                            .expr(init_expr)
-                            .map_or(decl.span, |expr| expr.span);
+                        let init_span = self.conversion_span(init_expr, decl.span);
                         let _ = self.check_conversion(init_span, &actual, &target, "initializer");
                         if var.modifiers.is_const
                             && let Some(value) = self.const_of(init_expr)
@@ -919,7 +933,7 @@ impl Checker<'_> {
                         }
                     } else if let Some(value) = value {
                         let actual = self.check_expr_expected(value, &expected);
-                        let value_span = self.tree.expr(value).map_or(span, |expr| expr.span);
+                        let value_span = self.conversion_span(value, span);
                         let _ = self.check_conversion(
                             value_span,
                             &actual,
@@ -1155,7 +1169,12 @@ impl Checker<'_> {
                 let operand_ty = self.check_expr(*operand);
                 self.check_unary(*op, &operand_ty, span)
             }
-            ExprKind::Binary { op, lhs, rhs } => self.check_binary(*op, *lhs, *rhs, span),
+            ExprKind::Binary {
+                op,
+                lhs,
+                rhs,
+                op_span,
+            } => self.check_binary(*op, *lhs, *rhs, span, *op_span),
             ExprKind::Assign { op, target, value } => self.check_assign(*op, *target, *value, span),
             ExprKind::Ternary {
                 condition,
@@ -1169,7 +1188,11 @@ impl Checker<'_> {
                 self.common_type(&then_ty, &else_ty, span)
             }
             ExprKind::Call { callee, args } => self.check_call(*callee, args, span),
-            ExprKind::Index { target, index } => {
+            ExprKind::Index {
+                target,
+                index,
+                bracket_span,
+            } => {
                 let target_ty = self.check_expr(*target);
                 let index_ty = self.check_expr(*index);
                 if !index_ty.is_integer() && !index_ty.is_error() && !index_ty.is_template() {
@@ -1190,14 +1213,18 @@ impl Checker<'_> {
                     other => {
                         self.report(
                             Code::NotAnArray,
-                            span,
+                            *bracket_span,
                             format!("cannot index a value of type {}", self.display_type(&other)),
                         );
                         Type::Error
                     }
                 }
             }
-            ExprKind::Member { target, name } => self.check_member(*target, *name, span),
+            ExprKind::Member {
+                target,
+                name,
+                name_span,
+            } => self.check_member(*target, *name, span, *name_span),
             ExprKind::New {
                 type_id,
                 args,
@@ -1379,7 +1406,14 @@ impl Checker<'_> {
         }
     }
 
-    fn check_binary(&mut self, op: BinaryOp, lhs: ExprId, rhs: ExprId, span: Span) -> Type {
+    fn check_binary(
+        &mut self,
+        op: BinaryOp,
+        lhs: ExprId,
+        rhs: ExprId,
+        span: Span,
+        op_span: Span,
+    ) -> Type {
         let lhs_ty = self.check_expr(lhs);
         let rhs_ty = self.check_expr(rhs);
         if lhs_ty.is_error() || rhs_ty.is_error() {
@@ -1442,7 +1476,7 @@ impl Checker<'_> {
                     let b = self.display_type(&rhs_ty);
                     self.report(
                         Code::InvalidOperator,
-                        span,
+                        op_span,
                         format!(
                             "operator '{}' cannot be applied to '{a}' and '{b}'",
                             op.as_str()
@@ -1463,7 +1497,7 @@ impl Checker<'_> {
                     let b = self.display_type(&rhs_ty);
                     self.report(
                         Code::InvalidOperator,
-                        span,
+                        op_span,
                         format!(
                             "operator '{}' needs integer operands, found '{a}' and '{b}'",
                             op.as_str()
@@ -1503,7 +1537,7 @@ impl Checker<'_> {
                     let b = self.display_type(&rhs_ty);
                     self.report(
                         Code::InvalidOperator,
-                        span,
+                        op_span,
                         format!("operator '{}' cannot compare '{a}' and '{b}'", op.as_str()),
                     );
                     Type::Error
@@ -1534,7 +1568,7 @@ impl Checker<'_> {
         }
         let value_ty = self.check_expr_expected(value, &target_ty);
         if matches!(op, AssignOp::Assign) {
-            let value_span = self.tree.expr(value).map_or(span, |expr| expr.span);
+            let value_span = self.conversion_span(value, span);
             let _ = self.check_conversion(value_span, &value_ty, &target_ty, "assignment");
         } else if matches!(op, AssignOp::Add)
             && matches!(target_ty, Type::String)
@@ -1617,7 +1651,7 @@ impl Checker<'_> {
                 _ => false,
             },
             ExprKind::Index { target, .. } => self.is_const_lvalue(*target),
-            ExprKind::Member { target, name } => {
+            ExprKind::Member { target, name, .. } => {
                 if matches!(
                     self.tree.expr(*target).map(|expr| &expr.kind),
                     Some(ExprKind::This)
@@ -1693,7 +1727,7 @@ impl Checker<'_> {
         Type::Error
     }
 
-    fn check_member(&mut self, target: ExprId, name: Symbol, span: Span) -> Type {
+    fn check_member(&mut self, target: ExprId, name: Symbol, span: Span, name_span: Span) -> Type {
         let target_ty = self.check_expr(target);
         let name_text = self.interner.resolve(name).to_owned();
         match target_ty {
@@ -1711,7 +1745,7 @@ impl Checker<'_> {
                     {
                         self.report(
                             Code::AccessViolation,
-                            span,
+                            name_span,
                             format!("'{name_text}' is not accessible from here"),
                         );
                     }
@@ -1724,7 +1758,7 @@ impl Checker<'_> {
                     let ty_name = self.table.type_name(class_id, self.interner);
                     self.report(
                         Code::MemberNotFound,
-                        span,
+                        name_span,
                         format!("'{ty_name}' has no field named '{name_text}'"),
                     );
                     Type::Error
@@ -1735,7 +1769,7 @@ impl Checker<'_> {
                 None => {
                     self.report(
                         Code::MemberNotFound,
-                        span,
+                        name_span,
                         format!("'{}' has no field named '{name_text}'", builtin.name()),
                     );
                     Type::Error
@@ -1744,7 +1778,7 @@ impl Checker<'_> {
             other => {
                 self.report(
                     Code::MemberNotFound,
-                    span,
+                    name_span,
                     format!(
                         "type '{}' has no member named '{name_text}'",
                         self.display_type(&other)
@@ -1831,7 +1865,11 @@ impl Checker<'_> {
                 path,
                 args: type_args,
             } => self.check_template_call(path, type_args, args, span),
-            ExprKind::Member { target, name } => {
+            ExprKind::Member {
+                target,
+                name,
+                name_span,
+            } => {
                 let target_ty = self.check_expr(*target);
                 let name_text = self.interner.resolve(*name).to_owned();
                 match target_ty {
@@ -1853,7 +1891,7 @@ impl Checker<'_> {
                             }
                             self.report(
                                 Code::CallNotAFunction,
-                                span,
+                                *name_span,
                                 format!("'{}' is not a function", name_text),
                             );
                             return Type::Error;
@@ -1863,7 +1901,7 @@ impl Checker<'_> {
                             let ty_name = self.table.type_name(class_id, self.interner);
                             self.report(
                                 Code::MemberNotFound,
-                                span,
+                                *name_span,
                                 format!("'{ty_name}' has no method named '{name_text}'"),
                             );
                             let _ = self.check_args(args);
@@ -1872,7 +1910,7 @@ impl Checker<'_> {
                         let receiver_const = self.is_const_lvalue(*target);
                         match self.resolve_overload_single(candidates, args, span, Some(class_id)) {
                             Some((chosen, ret)) => {
-                                self.check_method_access(chosen, span);
+                                self.check_method_access(chosen, *name_span);
                                 if receiver_const
                                     && self.table.functions.get(chosen as usize).is_some_and(
                                         |function| !function.is_const_method && !function.is_static,
@@ -1880,7 +1918,7 @@ impl Checker<'_> {
                                 {
                                     self.report(
                                         Code::AssignmentToConst,
-                                        span,
+                                        *name_span,
                                         format!("method '{name_text}' is not const and cannot be called on a const object"),
                                     );
                                 }
@@ -1917,7 +1955,7 @@ impl Checker<'_> {
                             let _ = self.check_args(args);
                             self.report(
                                 Code::MemberNotFound,
-                                span,
+                                *name_span,
                                 format!("arrays have no method '{name_text}'"),
                             );
                             Type::Error
@@ -1927,7 +1965,7 @@ impl Checker<'_> {
                         let _ = self.check_args(args);
                         self.report(
                             Code::MemberNotFound,
-                            span,
+                            *name_span,
                             format!(
                                 "type '{}' has no method named '{name_text}'",
                                 self.display_type(&other)
@@ -2061,7 +2099,7 @@ impl Checker<'_> {
         for (index, arg) in args.iter().enumerate() {
             if let Some(param_ty) = params.get(index) {
                 let actual = self.check_expr_expected(*arg, param_ty);
-                let span_arg = self.tree.expr(*arg).map_or(span, |expr| expr.span);
+                let span_arg = self.conversion_span(*arg, span);
                 let _ = self.check_conversion(span_arg, &actual, param_ty, "argument");
             } else {
                 let _ = self.check_expr(*arg);
@@ -2218,6 +2256,22 @@ impl Checker<'_> {
                 .map(|func| self.interner.resolve(func.name).to_owned())
                 .unwrap_or_else(|| "function".to_owned());
             if any_arity {
+                let offending = args.iter().enumerate().find_map(|(index, arg)| {
+                    let actual_ty = actual.get(index).and_then(|ty| ty.as_ref())?;
+                    let accepted = candidates.iter().any(|fid| {
+                        self.table.functions.get(*fid as usize).is_some_and(|func| {
+                            args.len() >= func.required_params()
+                                && args.len() <= func.params.len()
+                                && func.params.get(index).is_some_and(|param| {
+                                    param.type_ == *actual_ty
+                                        || param.type_.assignable_from(actual_ty, self.table)
+                                })
+                        })
+                    });
+                    (!accepted)
+                        .then(|| self.tree.expr(*arg).map(|expr| expr.span))
+                        .flatten()
+                });
                 let given: Vec<String> = actual
                     .iter()
                     .map(|ty| {
@@ -2227,7 +2281,7 @@ impl Checker<'_> {
                     .collect();
                 self.report(
                     Code::NoMatchingOverload,
-                    span,
+                    offending.unwrap_or(span),
                     format!(
                         "no overload of '{name}' matches argument types ({})",
                         given.join(", ")
@@ -2255,7 +2309,7 @@ impl Checker<'_> {
                 } else {
                     substitute_type(&expected, &HashMap::new())
                 };
-                let span_arg = self.tree.expr(*arg).map_or(span, |expr| expr.span);
+                let span_arg = self.conversion_span(*arg, span);
                 let _ = self.check_conversion(span_arg, &arg_ty, &concrete_expected, "argument");
             }
         }
@@ -2264,7 +2318,7 @@ impl Checker<'_> {
             if let Some(Some(arg_ty)) = actual.get(index).cloned()
                 && let Some(param) = func.params.get(index)
             {
-                let span_arg = self.tree.expr(*arg).map_or(span, |expr| expr.span);
+                let span_arg = self.conversion_span(*arg, span);
                 let _ = self.check_conversion(span_arg, &arg_ty, &param.type_, "argument");
             }
         }

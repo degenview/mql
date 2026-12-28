@@ -12,9 +12,9 @@ never copy MetaQuotes examples, documentation or `.mqh` sources into this reposi
 writes `conformance/metaeditor.json` plus UTF-8 log copies under `conformance/logs/`. The corpus
 currently has 48 original scripts: 9 valid syntax, 14 invalid syntax, 6 semantic-valid (including
 diagnostics/warnings cases) and 19 semantic-invalid. Rust tests check parser accept/reject on the
-syntax folders, checker accept/reject on the semantic folders, first-error line agreement for
-semantic errors, and warning-line agreement on semantic-valid scripts. Diagnostic column
-differences and the syntax warnings not yet emitted are listed in `docs/known-differences.md`.
+syntax folders, checker accept/reject on the semantic folders, first-error line/column
+agreement for semantic errors, and warning line/column agreement on semantic-valid scripts.
+Remaining warning gaps are listed in `docs/known-differences.md`.
 
 Usage (from the repository root):
 
@@ -76,6 +76,11 @@ column (`oracle/measurements/precedence_warning_probe.txt`, `empty_statement_pro
 locations. Warning 80 covers unparenthesized `&&`/`||` changes (at the earlier operator) and
 shifts mixed with arithmetic (at each shift); warning 69 covers direct empty `if` bodies
 without `else` and recovery after an empty condition.
+
+`oracle/probes/StringConversionProbe.mq5` measured the column of implicit string/number
+conversion warnings (build 6416, 2026-12-28): on a string literal the warning starts at the
+first character inside the quotes, including empty and escaped literals. The locations are in
+`oracle/measurements/string_conversion_probe.txt` and pinned in `tests/diagnostic_columns.rs`.
 
 ## Runtime probes (stage 3)
 

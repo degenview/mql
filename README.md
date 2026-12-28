@@ -55,7 +55,7 @@ and its reason, is in [docs/design.md](docs/design.md):
   Alert), with measured terminal oracle coverage for numeric/formatting/string/colour/array/
   date-time edges (`tests/oracle_runtime.rs`, `tests/timezone.rs`, `tests/array_extras.rs`,
   `tests/string_time.rs`, `tests/indicator_warmup.rs`, `tests/warnings.rs`,
-  `oracle/measurements/`);
+  `tests/diagnostic_columns.rs`, `oracle/measurements/`);
   `Host::time_zone()` supplies local/DST/trade-server offsets and `Host::last_server_time_secs()`
   the stale server tick while calendar conversions remain wall-clock epoch fields.
 - **Stage 4 (done):** indicator metadata extraction from
@@ -146,7 +146,8 @@ sources are never committed.
 The compile-conformance harness is `oracle/metaeditor-conformance.sh` (MetaEditor 5.0.0.6416
 on the Windows VM): it runs `/compile` over the four `conformance/` corpus folders (48 scripts),
 checks in the UTF-8 logs and `conformance/metaeditor.json`, and `cargo test` compares
-MetaEditor's accept/reject and error/warning lines with the front end and checker. Measured
+MetaEditor's accept/reject and semantic error/warning locations (line and column) with the
+front end and checker. Measured
 MetaEditor CLI facts (quoting, `/s`, UTF-16 logs, exit code 1 = success) are in
 `oracle/README.md`.
 
