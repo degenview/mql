@@ -384,3 +384,31 @@ string Run()
     let host = InterpHost::hourly(B0, B1);
     assert_eq!(run(&source, "Run", &host), "0:4204");
 }
+
+#[test]
+fn future_anchor_on_the_period_grid_extends_the_line_and_keeps_raw_endpoint_time() {
+    let newest = B0 + 20 * 3_600;
+    let future = newest + 10 * 3_600;
+    let source = format!(
+        r#"
+{HELPERS}
+string Run()
+{{
+    datetime B0 = {B0};
+    datetime NEWEST = {newest};
+    datetime FUTURE = {future};
+    double P0 = {P0};
+    double P1 = {P1};
+    ObjectCreate(0, "F", OBJ_TREND, 0, B0, P0, FUTURE, P1);
+    return V("F", NEWEST, 0) + "|" + V("F", NEWEST + 3600, 0) + "|"
+        + V("F", FUTURE, 0) + "|" + V("F", FUTURE + 3600, 0) + "|"
+        + T("F", P0 + (P1 - P0) * 0.5, 0) + "|" + T("F", P1, 0);
+}}
+"#
+    );
+    let host = InterpHost::hourly(B0 - 2 * 3_600, newest);
+    assert_eq!(
+        run(&source, "Run", &host),
+        "1.070666666667:0|1.070700000000:0|1.071000000000:0|0.000000000000:4205|1798138800:0|1798192800:0"
+    );
+}

@@ -165,6 +165,20 @@ Original helpers:
   line 0 behaves as a line, exact anchor prices return raw anchor times, one-sided trend rays
   extend only their side, and failures return 0 with 4204 (time) or 4205 (value), or 4101 for
   a wrong chart id. Unsupported mapped shapes return those same object errors.
+- `oracle/probes/ChartLinesProbe.mq5` — stable regression/standard-deviation channel geometry,
+  channel time inversion, unaligned/reversed anchors, trend-by-angle and arrowed lines, angle
+  normalisation and future anchors; measured output is
+  `oracle/measurements/chart_lines_probe.txt` (EURUSD H1, build 6416, 2026-12-28). It measured
+  that channel line 0 is the least-squares fit of closes over the bars containing the anchor
+  range, line 1/2 are above/below the fit by the largest close residual (regression) or the
+  population standard deviation of closes (standard deviation), reversed anchors expose the
+  straight anchor line on ids 0–2, one-bar ranges fail with 4204/4205, and channel time-by-value
+  returns bar times clipped to the raw anchor range. Trend-by-angle needs two anchors for a
+  queryable line, honours rays, defaults `OBJPROP_ANGLE` to 90 and normalises it modulo 360,
+  while arrowed lines ignore rays. Whole-hour future anchors extend on the bar grid; fractional
+  future times are quantised through the chart's integer screen x pixels. MT5 also quantises
+  channel half-widths to the chart's screen pixel height; the fixture records the probe chart's
+  widths and the Rust tests pin the exact price-space statistics (within one screen pixel).
 - `oracle/scripts/Shot.mq5` — fixed-size `ChartScreenShot` for paired visual comparison.
 - `oracle/indicators/PairedEmas.mq5` — original three-EMA chart-window indicator used for paired
   screenshots; draws Fast/Slow/Trend EMA lines (12/26/50) in Aqua/Orange/Yellow.

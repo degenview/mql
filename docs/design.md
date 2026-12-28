@@ -737,7 +737,18 @@ chart's whole bar positions rather than clock seconds (weekend gaps preserve bar
 trend rays extrapolate one side at a time, channels expose lines 0 and 1 (line 1 starts at the
 third anchor with the first line's span), Fibo/Gann line 0 behave as lines, raw anchor prices
 return anchor times, and missing/unsupported/invalid cases return 0 with measured last-error
-codes 4101/4204/4205. Mapping objects to DegenView
+codes 4101/4204/4205. `tests/chart_lines.rs` pins the 2026-12-28 `ChartLinesProbe.mq5` results:
+`OBJ_REGRESSION` and `OBJ_STDDEVCHANNEL` fit closes by least squares on bars containing the
+anchor range, expose the fitted line as id 0 and upper/lower lines as ids 1/2 at the largest
+close residual or the population standard deviation of closes respectively, treat reversed
+anchors as a straight anchor line, reject one-bar/equal-time ranges and ids above 2, and keep
+channel time inversion on clipped bar times; `OBJ_TRENDBYANGLE` uses its two-anchor line with
+rays and a normalised `OBJPROP_ANGLE` (default 90, no effect on queries), while one anchor has
+no queryable geometry; `OBJ_ARROWED_LINE` is a plain line that ignores rays. MT5 quantises
+channel widths to the chart's screen pixel grid (and fractional future anchor times to screen
+pixel x), so the host-independent engine uses the exact price-space statistics and period-grid
+future snapping; the measured probe widths are within one screen pixel on the probe chart.
+Mapping objects to DegenView
 drawings and UI/MCP integration live in the application repo; paired MT5-vs-DegenView EURUSD H1
 screenshots are checked in under `oracle/screenshots/` (2026-12-24).
 
@@ -860,7 +871,8 @@ returns and `_LastError` effects are tested per function when implemented.
   `ChartGetInteger`/`Double`/`String` and `ChartSet*` for allow-listed properties (including
   measured `CHART_WINDOWS_TOTAL`, chart color and bid/ask constants); the host exposes one chart,
   so `ChartFirst` is the current chart id and `ChartNext` returns `-1`; everything else `MQL7xxx`.
-- **Mapped `ENUM_OBJECT`:** `OBJ_HLINE`, `OBJ_VLINE`, `OBJ_TREND`, `OBJ_RECTANGLE`,
+- **Mapped `ENUM_OBJECT`:** `OBJ_HLINE`, `OBJ_VLINE`, `OBJ_TREND`, `OBJ_TRENDBYANGLE`,
+  `OBJ_ARROWED_LINE`, `OBJ_REGRESSION`, `OBJ_STDDEVCHANNEL`, `OBJ_RECTANGLE`,
   `OBJ_TEXT`, `OBJ_LABEL`, `OBJ_ARROW_UP`, `OBJ_ARROW_DOWN`,
   `OBJ_ARROW`/`OBJ_ARROW_BUY`/`OBJ_ARROW_SELL`, `OBJ_FIBO`, `OBJ_CHANNEL`, `OBJ_TRIANGLE`,
   `OBJ_ELLIPSE`; others refused or warned with `MQL7xxx` after stage 5 measurement.

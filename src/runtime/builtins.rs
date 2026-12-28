@@ -2272,6 +2272,11 @@ pub(crate) fn invoke(
             if find_object_index(interp, chart_id, &name).is_some() {
                 return Ok(Value::Bool(false));
             }
+            let mut double_props = std::collections::BTreeMap::new();
+            if object_type == 3 {
+                // OBJ_TRENDBYANGLE starts at MT5's measured default angle of 90 degrees.
+                double_props.insert((1007, 0), 90.0);
+            }
             interp.chart.objects.push(ChartObject {
                 name: name.clone(),
                 chart_id,
@@ -2279,7 +2284,7 @@ pub(crate) fn invoke(
                 object_type,
                 points,
                 integer_props: std::collections::BTreeMap::new(),
-                double_props: std::collections::BTreeMap::new(),
+                double_props,
                 string_props: std::collections::BTreeMap::new(),
             });
             interp.push_output(RuntimeOutput::ChartObjectChanged(name))?;
@@ -5421,7 +5426,12 @@ fn set_object_property(
             object.set_integer(property, modifier, integer(args, value_index, span)?)
         }
         PropertyKind::Double => {
-            object.set_double(property, modifier, number(args, value_index, span)?)
+            let mut value = number(args, value_index, span)?;
+            if property == 1007 {
+                // MT5 normalises OBJPROP_ANGLE into [0, 360).
+                value = value.rem_euclid(360.0);
+            }
+            object.set_double(property, modifier, value)
         }
         PropertyKind::String => {
             object.set_string(property, modifier, string(args, value_index, span)?)
@@ -5483,6 +5493,9 @@ struct ObjectLine {
     allow_rays: bool,
     ray_left: bool,
     ray_right: bool,
+    /// Plain lines return raw anchor times for exact endpoint prices; computed channels map
+    /// those queries to bar times inside the raw anchor range instead.
+    raw_endpoints: bool,
 }
 
 impl ObjectLine {
@@ -5496,13 +5509,113 @@ impl ObjectLine {
     }
 }
 
-fn object_line(object: &ChartObject, line_id: i32) -> Option<ObjectLine> {
+fn channel_line(
+    interp: &Interpreter<'_>,
+    object: &ChartObject,
+    line_id: i32,
+) -> Option<ObjectLine> {
+    if !(0..=2).contains(&line_id) {
+        return None;
+    }
+    let first = *object.points.first()?;
+    let second = *object.points.get(1)?;
+    if first.0 == second.0 {
+        return None;
+    }
+    if first.0 > second.0 {
+        // Reversed anchors are not fitted; MT5 exposes the straight anchor line on all three
+        // line ids for both channel objects.
+        return Some(ObjectLine {
+            start: first,
+            end: second,
+            allow_rays: false,
+            ray_left: false,
+            ray_right: false,
+            raw_endpoints: true,
+        });
+    }
+    let start_position = chart_bar_position(interp, first.0)?;
+    let end_position = chart_bar_position(interp, second.0)?;
+    if start_position >= end_position {
+        return None;
+    }
+    let host = interp.host_ref();
+    let bars = host.bars(host.symbol(), host.period())?;
+    let start_index = usize::try_from(start_position).ok()?;
+    let end_index = usize::try_from(end_position).ok()?;
+    let selected = bars.get(start_index..=end_index)?;
+    if selected.len() < 2 {
+        return None;
+    }
+    let count = selected.len() as f64;
+    let mean_x = (count - 1.0) / 2.0;
+    let mean_y = selected.iter().map(|bar| bar.close).sum::<f64>() / count;
+    let mut sxx = 0.0;
+    let mut sxy = 0.0;
+    for (index, bar) in selected.iter().enumerate() {
+        let dx = index as f64 - mean_x;
+        sxx += dx * dx;
+        sxy += dx * (bar.close - mean_y);
+    }
+    if sxx == 0.0 {
+        return None;
+    }
+    let slope = sxy / sxx;
+    let intercept = mean_y - slope * mean_x;
+    let fitted = |position: f64| intercept + slope * position;
+    let width = if object.object_type == 7 {
+        // OBJ_REGRESSION's channel half-width is the largest close residual from the fit.
+        selected
+            .iter()
+            .enumerate()
+            .map(|(index, bar)| (bar.close - fitted(index as f64)).abs())
+            .fold(0.0_f64, f64::max)
+    } else {
+        // OBJ_STDDEVCHANNEL uses the population standard deviation of the closes.
+        (selected
+            .iter()
+            .map(|bar| {
+                let deviation = bar.close - mean_y;
+                deviation * deviation
+            })
+            .sum::<f64>()
+            / count)
+            .sqrt()
+    };
+    let offset = match line_id {
+        0 => 0.0,
+        1 => width,
+        2 => -width,
+        _ => return None,
+    };
+    Some(ObjectLine {
+        start: (first.0, fitted(0.0) + offset),
+        end: (second.0, fitted((selected.len() - 1) as f64) + offset),
+        allow_rays: false,
+        ray_left: false,
+        ray_right: false,
+        raw_endpoints: false,
+    })
+}
+
+fn object_line(interp: &Interpreter<'_>, object: &ChartObject, line_id: i32) -> Option<ObjectLine> {
+    if matches!(object.object_type, 6 | 7) {
+        return channel_line(interp, object, line_id);
+    }
     let first = object.points.first().copied()?;
     let second = object.points.get(1).copied().unwrap_or(first);
     let (start, end) = match object.object_type {
         // OBJ_TREND, OBJ_GANNLINE and OBJ_FIBO all expose one line through their
         // first two anchor points on MT5 build 6416.
         2 | 9 | 12 => {
+            if line_id != 0 {
+                return None;
+            }
+            (first, second)
+        }
+        // OBJ_TRENDBYANGLE accepts rays and exposes its anchor line; a single anchor has no
+        // queryable span. OBJ_ARROWED_LINE behaves as a plain line and ignores ray properties.
+        3 | 108 => {
             if line_id != 0 {
                 return None;
             }
@@ -5524,7 +5637,7 @@ fn object_line(object: &ChartObject, line_id: i32) -> Option<ObjectLine> {
         },
         _ => return None,
     };
-    let allow_rays = object.object_type == 2;
+    let allow_rays = matches!(object.object_type, 2 | 3);
     let ray_left = allow_rays && object.integer_property(1003, 0).unwrap_or(0) != 0;
     let ray_right = allow_rays && object.integer_property(1004, 0).unwrap_or(0) != 0;
     Some(ObjectLine {
@@ -5533,6 +5646,7 @@ fn object_line(object: &ChartObject, line_id: i32) -> Option<ObjectLine> {
         allow_rays,
         ray_left,
         ray_right,
+        raw_endpoints: true,
     })
 }
 
@@ -5675,7 +5789,7 @@ fn object_value_by_time(
     line_id: i32,
     time: i64,
 ) -> Option<f64> {
-    let line = object_line(object, line_id)?;
+    let line = object_line(interp, object, line_id)?;
     let (start_time, start_price) = line.start;
     let (end_time, end_price) = line.end;
     let min_time = start_time.min(end_time);
@@ -5706,17 +5820,19 @@ fn object_time_by_value(
     if !value.is_finite() {
         return None;
     }
-    let line = object_line(object, line_id)?;
+    let line = object_line(interp, object, line_id)?;
     let (start_time, start_price) = line.start;
     let (end_time, end_price) = line.end;
     if start_time == end_time || start_price == end_price {
         return None;
     }
-    if value == start_price {
-        return Some(start_time);
-    }
-    if value == end_price {
-        return Some(end_time);
+    if line.raw_endpoints {
+        if value == start_price {
+            return Some(start_time);
+        }
+        if value == end_price {
+            return Some(end_time);
+        }
     }
     let start_position = chart_bar_position(interp, start_time)?;
     let end_position = chart_bar_position(interp, end_time)?;

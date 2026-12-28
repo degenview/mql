@@ -96,7 +96,9 @@ and its reason, is in [docs/design.md](docs/design.md):
   through `Interpreter::chart_objects()`/`chart_state()` and chart output events; unmapped
   object types/properties emit named `MQL7xxx` warning outputs with a neutral fallback.
   Object interpolation follows the measured bar-grid contract (channels, Fibo/Gann line 0,
-  rays, raw endpoint times and 4101/4204/4205 last errors pinned in `tests/chart_interpolation.rs`). DegenView
+  rays, raw endpoint times and 4101/4204/4205 last errors pinned in `tests/chart_interpolation.rs`);
+  `OBJ_REGRESSION`/`OBJ_STDDEVCHANNEL` three-line fits, `OBJ_TRENDBYANGLE`/`OBJ_ARROWED_LINE`
+  geometry and angle properties are pinned in `tests/chart_lines.rs` from `ChartLinesProbe.mq5`. DegenView
   maps the neutral state to its drawings and runs the crate in its Studio, chart host, MCP tools
   and iCloud sync; paired MT5-vs-DegenView EURUSD H1 screenshots are in `oracle/screenshots/`
   (2026-12-24).
