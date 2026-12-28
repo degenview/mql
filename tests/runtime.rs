@@ -206,7 +206,8 @@ int Arrays()
     int total = 0;
     for(int i = 0; i < ArraySize(values); i++)
         total += values[i];
-    ArrayInsert(values, 0, 10);
+    int extra[] = {10};
+    ArrayInsert(values, extra, 0, 0, 1);
     ArrayRemove(values, ArraySize(values) - 1, 1);
     ArrayReverse(values, 0, 2);
     int max = values[ArrayMaximum(values, 0, WHOLE_ARRAY)];

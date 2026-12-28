@@ -224,10 +224,10 @@ pub fn builtin_functions() -> HashMap<&'static str, BuiltinFunction> {
     add("ArrayInitialize", &[Any, Number], 2, false, Ret::Int);
     add(
         "ArrayFill",
-        &[Any, Integer, Integer, Number],
+        &[Any, Integer, Integer, Any],
         4,
         false,
-        Ret::Int,
+        Ret::Void,
     );
     add(
         "ArrayCopy",
@@ -236,14 +236,26 @@ pub fn builtin_functions() -> HashMap<&'static str, BuiltinFunction> {
         false,
         Ret::Int,
     );
-    add("ArraySort", &[Any], 1, true, Ret::Bool);
-    add("ArrayBsearch", &[Any, Number], 2, true, Ret::Int);
+    add("ArraySort", &[Any], 1, false, Ret::Bool);
+    add("ArrayBsearch", &[Any, Any], 2, false, Ret::Int);
     add("ArrayMaximum", &[Any, Integer, Integer], 1, true, Ret::Int);
     add("ArrayMinimum", &[Any, Integer, Integer], 1, true, Ret::Int);
-    add("ArrayInsert", &[Any, Integer, Any], 3, false, Ret::Bool);
-    add("ArrayRemove", &[Any, Integer, Integer], 3, false, Ret::Bool);
-    add("ArrayReverse", &[Any], 1, true, Ret::Bool);
-    add("ArraySwap", &[Any, Integer, Integer], 3, false, Ret::Bool);
+    add(
+        "ArrayInsert",
+        &[Any, Any, Integer, Integer, Integer],
+        3,
+        false,
+        Ret::Bool,
+    );
+    add("ArrayRemove", &[Any, Integer, Integer], 2, false, Ret::Bool);
+    add(
+        "ArrayReverse",
+        &[Any, Integer, Integer],
+        1,
+        false,
+        Ret::Bool,
+    );
+    add("ArraySwap", &[Any, Any], 2, false, Ret::Bool);
     add("ArrayFree", &[Any], 1, false, Ret::Void);
 
     // ---- Date and time ----

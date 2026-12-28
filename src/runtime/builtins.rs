@@ -24,11 +24,10 @@ pub(crate) fn ref_args(id: BuiltinId) -> &'static [usize] {
         | BuiltinId::ArrayInitialize
         | BuiltinId::ArrayFill
         | BuiltinId::ArraySort
-        | BuiltinId::ArrayInsert
         | BuiltinId::ArrayRemove
         | BuiltinId::ArrayReverse
-        | BuiltinId::ArraySwap
         | BuiltinId::ArrayFree => &[0],
+        BuiltinId::ArrayInsert | BuiltinId::ArraySwap => &[0, 1],
         BuiltinId::ArrayCopy => &[0],
         BuiltinId::StringReplace
         | BuiltinId::StringSetCharacter
@@ -64,6 +63,21 @@ pub(crate) fn ref_args(id: BuiltinId) -> &'static [usize] {
         | BuiltinId::CopySpread
         | BuiltinId::CopyBuffer => &[4],
         _ => &[],
+    }
+}
+
+fn same_lvalue(first: Option<&LValue>, second: Option<&LValue>) -> bool {
+    match (first, second) {
+        (Some(LValue::Slot(a)), Some(LValue::Slot(b)))
+        | (Some(LValue::TempSlot(a)), Some(LValue::TempSlot(b))) => std::rc::Rc::ptr_eq(a, b),
+        (Some(LValue::ObjectField(a, ai)), Some(LValue::ObjectField(b, bi))) => {
+            ai == bi && std::rc::Rc::ptr_eq(a, b)
+        }
+        (Some(LValue::StructField(a, ai)), Some(LValue::StructField(b, bi)))
+        | (Some(LValue::Index(a, ai)), Some(LValue::Index(b, bi))) => {
+            ai == bi && same_lvalue(Some(a), Some(b))
+        }
+        _ => false,
     }
 }
 
@@ -802,15 +816,24 @@ pub(crate) fn invoke(
             Ok(Value::Int(array.elements.len() as i64))
         }
         ArrayFill => {
-            let start = integer(args, 1, span)?.max(0) as usize;
-            let count = integer(args, 2, span)?.max(0) as usize;
+            let start = integer(args, 1, span)?;
+            let count = integer(args, 2, span)?;
             let value = value_at(args, 3, span)?.clone();
             let len = array_ref(args, 0, span)?.elements.len();
-            let effective = start.saturating_add(count).min(len).saturating_sub(start);
-            interp.charge_work(effective.max(1) as u64, span)?;
+            let len = i64::try_from(len).unwrap_or(i64::MAX);
+            if start < 0 || count < 0 || start > len || count > len.saturating_sub(start) {
+                return Err(runtime_error(
+                    Code::RuntimeArrayOutOfBounds,
+                    span,
+                    "ArrayFill range is outside the array",
+                ));
+            }
+            let start = start as usize;
+            let count = count as usize;
+            interp.charge_work(count.max(1) as u64, span)?;
             let array = array_mut(args, 0, span)?;
-            for index in start..start.saturating_add(count).min(array.elements.len()) {
-                if let Some(slot) = array.elements.get_mut(index) {
+            for offset in 0..count {
+                if let Some(slot) = array.elements.get_mut(start + offset) {
                     *slot = value.clone();
                 }
             }
@@ -851,7 +874,17 @@ pub(crate) fn invoke(
             Ok(Value::Int(count as i64))
         }
         ArraySort => {
-            let len = array_ref(args, 0, span)?.elements.len();
+            let array = array_ref(args, 0, span)?;
+            if matches!(*array.default_element, Value::String(_))
+                || array
+                    .elements
+                    .iter()
+                    .any(|element| matches!(element, Value::String(_)))
+            {
+                interp.set_last_error(5054);
+                return Ok(Value::Bool(false));
+            }
+            let len = array.elements.len();
             let rounds = usize::BITS
                 .saturating_sub(len.max(1).leading_zeros())
                 .max(1);
@@ -867,9 +900,12 @@ pub(crate) fn invoke(
             if len == 0 {
                 return Ok(Value::Int(-1));
             }
+            let needle_number = needle.as_f64().unwrap_or(0.0);
             let mut low: usize = 0;
             let mut high: isize = len as isize - 1;
             let mut best: Option<usize> = None;
+            let mut nearest: Option<usize> = None;
+            let mut nearest_distance = f64::INFINITY;
             let mut last_mid = 0usize;
             while (low as isize) <= high {
                 let mid = low + ((high as usize - low) / 2);
@@ -877,6 +913,11 @@ pub(crate) fn invoke(
                 let Some(element) = array.elements.get(mid) else {
                     break;
                 };
+                let distance = (element.as_f64().unwrap_or(0.0) - needle_number).abs();
+                if distance <= nearest_distance {
+                    nearest_distance = distance;
+                    nearest = Some(mid);
+                }
                 match compare_sort(element, needle) {
                     std::cmp::Ordering::Equal => {
                         best = Some(mid);
@@ -894,7 +935,7 @@ pub(crate) fn invoke(
                     }
                 }
             }
-            Ok(Value::Int(best.unwrap_or(last_mid) as i64))
+            Ok(Value::Int(best.or(nearest).unwrap_or(last_mid) as i64))
         }
         ArrayMaximum | ArrayMinimum => {
             let array = array_ref(args, 0, span)?;
@@ -931,57 +972,234 @@ pub(crate) fn invoke(
             Ok(Value::Int(best_index as i64))
         }
         ArrayInsert => {
-            let position = integer(args, 1, span)?.max(0) as usize;
-            let value = value_at(args, 2, span)?.clone();
-            let array = array_mut(args, 0, span)?;
-            if position > array.elements.len() {
-                return Ok(Value::Bool(false));
-            }
-            interp.charge_work(array.elements.len().max(1) as u64, span)?;
-            array.elements.insert(position, value);
-            Ok(Value::Bool(true))
-        }
-        ArrayRemove => {
-            let position = integer(args, 1, span)?.max(0) as usize;
-            let count = optional_integer(args, 2, 1, span)?.max(0) as usize;
-            let array = array_mut(args, 0, span)?;
-            let end = position.saturating_add(count).min(array.elements.len());
-            if position >= array.elements.len() {
-                return Ok(Value::Bool(false));
-            }
-            interp.charge_work(array.elements.len().max(1) as u64, span)?;
-            array.elements.drain(position..end);
-            Ok(Value::Bool(true))
-        }
-        ArrayReverse => {
-            let start = optional_integer(args, 1, 0, span)?.max(0) as usize;
-            let requested = if args.len() > 2 {
-                Some(optional_integer(args, 2, 0, span)?.max(0) as usize)
-            } else {
-                None
+            let Some(first) = args.first() else {
+                return Err(invalid(span, "missing argument 1"));
             };
+            let Some(second) = args.get(1) else {
+                return Err(invalid(span, "missing argument 2"));
+            };
+            if same_lvalue(first.lvalue.as_ref(), second.lvalue.as_ref()) {
+                interp.set_last_error(4006);
+                return Ok(Value::Bool(false));
+            }
+            let (dest_len, dest_dynamic) = match &first.value {
+                Value::Array(array) => (array.elements.len(), array.dynamic),
+                _ => return Err(invalid(span, "ArrayInsert expects arrays")),
+            };
+            let source_len = match &second.value {
+                Value::Array(array) => array.elements.len(),
+                _ => return Err(invalid(span, "ArrayInsert expects arrays")),
+            };
+            let dst_index = integer(args, 2, span)?;
+            let src_index = if args.len() > 3 {
+                integer(args, 3, span)?
+            } else {
+                0
+            };
+            let requested = if args.len() > 4 {
+                integer(args, 4, span)?
+            } else {
+                -1
+            };
+            let dest_len_i = i64::try_from(dest_len).unwrap_or(i64::MAX);
+            let source_len_i = i64::try_from(source_len).unwrap_or(i64::MAX);
+            if dst_index < 0 || dst_index > dest_len_i {
+                interp.set_last_error(5052);
+                return Ok(Value::Bool(false));
+            }
+            if src_index < 0 || src_index > source_len_i {
+                interp.set_last_error(5052);
+                return Ok(Value::Bool(false));
+            }
+            let count = if requested < 0 {
+                source_len_i.saturating_sub(src_index)
+            } else {
+                requested
+            };
+            if count > source_len_i.saturating_sub(src_index) {
+                interp.set_last_error(5052);
+                return Ok(Value::Bool(false));
+            }
+            let dst_index_usize = dst_index as usize;
+            let src_index_usize = src_index as usize;
+            let count_usize = count as usize;
+            if !dest_dynamic && dst_index_usize.saturating_add(count_usize) > dest_len {
+                interp.set_last_error(5052);
+                return Ok(Value::Bool(false));
+            }
+            if count_usize == 0 {
+                return Ok(Value::Bool(true));
+            }
+            let inserted: Vec<Value> = match &second.value {
+                Value::Array(array) => array
+                    .elements
+                    .iter()
+                    .skip(src_index_usize)
+                    .take(count_usize)
+                    .cloned()
+                    .collect(),
+                _ => Vec::new(),
+            };
+            let old_bytes = value_bytes(&first.value);
+            let added_bytes = count_usize
+                .saturating_mul(std::mem::size_of::<Value>())
+                .saturating_add(
+                    inserted
+                        .iter()
+                        .map(value_bytes)
+                        .fold(0usize, usize::saturating_add),
+                );
+            if !interp.memory_fits_replacement(old_bytes, old_bytes.saturating_add(added_bytes)) {
+                interp.set_last_error(4004);
+                return Ok(Value::Bool(false));
+            }
+            let default_element = match &first.value {
+                Value::Array(array) => (*array.default_element).clone(),
+                _ => Value::Int(0),
+            };
+            interp.charge_work((dest_len.saturating_add(count_usize)).max(1) as u64, span)?;
             let array = array_mut(args, 0, span)?;
-            let len = array.elements.len();
-            if start < len {
-                let count = requested.unwrap_or(len - start);
-                let end = start.saturating_add(count).min(len);
-                interp.charge_work(end.saturating_sub(start).max(1) as u64, span)?;
-                if let Some(slice) = array.elements.get_mut(start..end) {
-                    slice.reverse();
+            let old_len = array.elements.len();
+            if array.dynamic {
+                array
+                    .elements
+                    .resize(old_len.saturating_add(count_usize), default_element);
+                if dst_index_usize < old_len {
+                    for index in (dst_index_usize..old_len).rev() {
+                        if let Some(value) = array.elements.get(index).cloned()
+                            && let Some(slot) = array.elements.get_mut(index + count_usize)
+                        {
+                            *slot = value;
+                        }
+                    }
+                }
+            } else {
+                let keep_end = old_len.saturating_sub(count_usize);
+                if dst_index_usize < keep_end {
+                    for index in (dst_index_usize..keep_end).rev() {
+                        if let Some(value) = array.elements.get(index).cloned()
+                            && let Some(slot) = array.elements.get_mut(index + count_usize)
+                        {
+                            *slot = value;
+                        }
+                    }
+                }
+            }
+            for (offset, value) in inserted.into_iter().enumerate() {
+                if let Some(slot) = array.elements.get_mut(dst_index_usize + offset) {
+                    *slot = value;
                 }
             }
             Ok(Value::Bool(true))
         }
-        ArraySwap => {
-            let a = integer(args, 1, span)?.max(0) as usize;
-            let b = integer(args, 2, span)?.max(0) as usize;
-            let array = array_mut(args, 0, span)?;
-            if a < array.elements.len() && b < array.elements.len() {
-                array.elements.swap(a, b);
-                Ok(Value::Bool(true))
+        ArrayRemove => {
+            let start = integer(args, 1, span)?;
+            let requested = if args.len() > 2 {
+                integer(args, 2, span)?
             } else {
-                Ok(Value::Bool(false))
+                -1
+            };
+            let array = array_ref(args, 0, span)?;
+            let len = array.elements.len();
+            let dynamic = array.dynamic;
+            let len_i = i64::try_from(len).unwrap_or(i64::MAX);
+            if start < 0 || start >= len_i {
+                interp.set_last_error(5052);
+                return Ok(Value::Bool(false));
             }
+            let start = start as usize;
+            if !dynamic && requested < 0 {
+                return Ok(Value::Bool(true));
+            }
+            let count = if requested < 0 {
+                len_i.saturating_sub(start as i64)
+            } else {
+                requested
+            };
+            if count > len_i.saturating_sub(start as i64) {
+                interp.set_last_error(4003);
+                return Ok(Value::Bool(false));
+            }
+            if count == 0 {
+                return Ok(Value::Bool(true));
+            }
+            let count = count as usize;
+            interp.charge_work(len.max(1) as u64, span)?;
+            let array = array_mut(args, 0, span)?;
+            if array.dynamic {
+                let end = start.saturating_add(count);
+                array.elements.drain(start..end);
+            } else {
+                let keep_end = len.saturating_sub(count);
+                if start < keep_end {
+                    for index in start..keep_end {
+                        if let Some(value) = array.elements.get(index + count).cloned()
+                            && let Some(slot) = array.elements.get_mut(index)
+                        {
+                            *slot = value;
+                        }
+                    }
+                }
+            }
+            Ok(Value::Bool(true))
+        }
+        ArrayReverse => {
+            let start = if args.len() > 1 {
+                integer(args, 1, span)?
+            } else {
+                0
+            };
+            let requested = if args.len() > 2 {
+                integer(args, 2, span)?
+            } else {
+                -1
+            };
+            let len = array_ref(args, 0, span)?.elements.len();
+            let len_i = i64::try_from(len).unwrap_or(i64::MAX);
+            if start < 0 || start >= len_i {
+                interp.set_last_error(5052);
+                return Ok(Value::Bool(false));
+            }
+            let start = start as usize;
+            let count = if requested < 0 {
+                len_i.saturating_sub(start as i64)
+            } else {
+                requested
+            };
+            if count == 0 || count > len_i.saturating_sub(start as i64) {
+                interp.set_last_error(4003);
+                return Ok(Value::Bool(false));
+            }
+            let count = count as usize;
+            interp.charge_work(count.max(1) as u64, span)?;
+            let array = array_mut(args, 0, span)?;
+            let end = start.saturating_add(count);
+            if let Some(slice) = array.elements.get_mut(start..end) {
+                slice.reverse();
+            }
+            Ok(Value::Bool(true))
+        }
+        ArraySwap => {
+            let Some((first, rest)) = args.split_first_mut() else {
+                return Err(invalid(span, "missing argument 1"));
+            };
+            let Some(second) = rest.first_mut() else {
+                return Err(invalid(span, "missing argument 2"));
+            };
+            let lengths = match (&first.value, &second.value) {
+                (Value::Array(a), Value::Array(b)) if a.dynamic && b.dynamic => {
+                    (a.elements.len(), b.elements.len())
+                }
+                _ => {
+                    interp.set_last_error(4006);
+                    return Ok(Value::Bool(false));
+                }
+            };
+            interp.charge_work((lengths.0 + lengths.1).max(1) as u64, span)?;
+            if let (Value::Array(a), Value::Array(b)) = (&mut first.value, &mut second.value) {
+                std::mem::swap(&mut a.elements, &mut b.elements);
+            }
+            Ok(Value::Bool(true))
         }
         ArrayFree => {
             let array = array_mut(args, 0, span)?;

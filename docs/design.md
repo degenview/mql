@@ -323,8 +323,9 @@ mixed expressions. Stage 3 measures each on MT5 and records the result.
 - Indexing outside an array is a critical run-time error in MT5 that stops the program; our
   runtime reports a named `MQL4xxx` error and stops the instance cleanly (never a panic).
 - `ArrayInsert`, `ArrayRemove`, `ArrayReverse`, `ArraySwap`, `ArrayCopy`, `ArraySort`,
-  `ArrayBsearch`, `ArrayMaximum`, `ArrayMinimum`, `ArrayFill`, `ArrayInitialize` follow their
-  documented parameter and return contracts.
+  `ArrayBsearch`, `ArrayMaximum`, `ArrayMinimum`, `ArrayFill`, `ArrayInitialize` follow the
+  measured parameter and return contracts in `tests/array_extras.rs` (including static/dynamic
+  differences and 4003/4006/5052/5054 last errors and `ArrayFill`'s fatal out-of-range error).
 
 **[to measure]** multi-dimensional array memory layout and copying, `ArrayResize` failure side
 effects, sorting stability/NaN order, `ArrayMaximum`/`ArrayMinimum` direction, series-flag
@@ -654,8 +655,20 @@ on the Windows VM and wrote their results to `oracle/measurements/` (`probe*.txt
 - Arrays now distinguish static allocation (explicit size or initializer) from dynamic
   allocations (`T a[]` without an initializer): `ArrayResize` error codes `4007`/`4011`,
   `ArraySetAsSeries` returning `false` on static arrays, `ArrayCopy` growing only dynamic
-  destinations, `ArrayBsearch` returning the first duplicate or the last compared index on a miss,
-  and `ArrayFree` only clearing dynamic arrays were all pinned.
+  destinations, `ArrayFree` only clearing dynamic arrays, and `ArrayBsearch` numeric search
+  behavior were pinned. Later array probes (`ArrayProbe.mq5`/`ArrayProbe2.mq5`, 2026-12-28)
+  measured the remaining contracts: `ArrayFill` is `void` and strictly checks the range
+  (out-of-range is a runtime array-out-of-range error, not clamped; zero count is a no-op);
+  `ArrayRemove`/`ArrayReverse` default omitted count to `WHOLE_ARRAY`, return `false` with
+  `5052` for bad start and `4003` for zero/overlong count (static remove shifts left and leaves
+  the fixed size/stale tail, while default-count static remove is a no-op success);
+  `ArraySwap` exchanges contents only between two dynamic arrays, preserves per-array series
+  flags, and returns `false`/`4006` if either is static; `ArrayInsert` takes
+  `(dest, src, dst_index, src_index=0, count=rest)`, copies a slice, rejects self with `4006`,
+  bad ranges with `5052`, and static destinations keep capacity and truncate the tail;
+  `ArraySort` sorts numeric arrays but returns `false`/`5054` for string arrays unchanged;
+  `ArrayBsearch` takes exactly two arguments, rejects string arrays in the checker, returns the
+  first duplicate on a hit and the nearest element on a miss.
 - `TIME_DATE=1`, `TIME_MINUTES=2`, `TIME_SECONDS=4`; `TimeToString` flags/defaults (flags 3,
   flags 0 returns epoch seconds) and common `StringToTime` forms (dot/slash/dash/compact dates,
   optional time, wall-clock calendar fields and out-of-range month/day normalization) now match.
@@ -676,10 +689,9 @@ on the Windows VM and wrote their results to `oracle/measurements/` (`probe*.txt
 
 Remaining approximations are recorded in `docs/known-differences.md`: MT5's 16th-decimal CRT
 rounding artifacts on some values, `NormalizeDouble` digits above the common 0-8 range,
-allocator-dependent `StringBufferLen`, odd `StringToTime`/`StringToColor` partial inputs,
-unmeasured array operation edge cases and unmeasured terminal runtime error codes.
-`TerminalInfo*`/`MQLInfo*` return neutral zero/empty values until the app host supplies
-properties.
+allocator-dependent `StringBufferLen`, odd `StringToTime`/`StringToColor` partial inputs and
+unmeasured terminal runtime error codes. `TerminalInfo*`/`MQLInfo*` return neutral zero/empty
+values until the app host supplies properties.
 
 **Stage 4 core implementation (in progress, 2026-12-23).** `src/indicator.rs` extracts
 `#property indicator_*` metadata (`chart_window`/`separate_window`, buffer/plot counts, per-plot

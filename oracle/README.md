@@ -115,8 +115,20 @@ What the probes measured (MT5 build 6416):
   only an uninitialized `T name[]` is dynamic. `ArrayResize` fails with `-1` and last error
   `4007` on static arrays and `4011` for a negative size; `ArraySetAsSeries` returns `false` on
   static arrays; `ArrayCopy` never grows static arrays but grows dynamic destinations from the
-  requested offset; `ArrayFree` only clears dynamic arrays; `ArrayBsearch` returns the first
-  duplicate on a hit and the last compared index on a miss.
+  requested offset; `ArrayFree` only clears dynamic arrays. `ArrayProbe.mq5` (2026-12-28)
+  measured valid static/dynamic `ArrayFill`, `ArrayRemove`, `ArrayReverse`, `ArraySwap`,
+  `ArrayInsert`, numeric sorting and search; `ArrayProbe2.mq5` measured invalid ranges/defaults,
+  binary-search misses and string-array restrictions. `ArrayFill` is void and rejects a range
+  past the array as a runtime out-of-range error (zero count is accepted); `ArrayRemove` and
+  `ArrayReverse` default omitted count to `WHOLE_ARRAY`, failing with 5052 for bad start and
+  4003 for zero/overlong count, with static remove shifting elements while leaving the fixed
+  size and stale tail; `ArraySwap` only swaps two dynamic arrays' contents (preserving each
+  array's series flag, otherwise false/4006); `ArrayInsert` copies a source slice
+  `(dest, src, dst_index, src_index=0, count=rest)`, rejecting self with 4006 and bad ranges
+  with 5052 while keeping static capacity; `ArraySort` returns false/5054 and leaves string
+  arrays untouched; `ArrayBsearch` takes two arguments, rejects string arrays at compile time,
+  returns the first duplicate on a hit and the nearest element on a miss. Fixtures:
+  `oracle/measurements/array_probe*.txt`.
 - **Date/time:** `TIME_DATE=1`, `TIME_MINUTES=2`, `TIME_SECONDS=4`; `TimeToString` defaults to
   flags 3 (`YYYY.MM.DD HH:MM`), flags 0 returns the epoch string, and flags compose date/time
   fields. Common `StringToTime` forms (`YYYY.MM.DD`, `YYYY/MM/DD`, `YYYY-MM-DD`, compact

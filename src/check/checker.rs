@@ -2403,6 +2403,7 @@ impl Checker<'_> {
             name.as_str(),
             "TimeCurrent" | "TimeLocal" | "TimeGMT" | "TimeTradeServer"
         );
+        let mut arg_types = Vec::with_capacity(args.len());
         for (index, arg) in args.iter().enumerate() {
             let arg_ty = self.check_expr(*arg);
             if fills_date
@@ -2418,6 +2419,7 @@ impl Checker<'_> {
                     format!("'{name}' takes an MqlDateTime"),
                 );
             }
+            arg_types.push(arg_ty.clone());
             if let Some(kind) = spec.params.get(index)
                 && !kind.accepts(&arg_ty)
             {
@@ -2432,6 +2434,37 @@ impl Checker<'_> {
                     ),
                 );
             }
+        }
+        match name.as_str() {
+            "ArrayBsearch" => {
+                if matches!(arg_types.first(), Some(Type::Array(inner)) if **inner == Type::String)
+                {
+                    self.report(
+                        Code::TypeMismatch,
+                        span,
+                        "ArrayBsearch does not support string arrays",
+                    );
+                }
+            }
+            "ArrayInsert" | "ArraySwap" => {
+                if let (Some(Type::Array(first)), Some(Type::Array(second))) =
+                    (arg_types.first(), arg_types.get(1))
+                    && first != second
+                    && !matches!(first.as_ref(), Type::Error)
+                    && !matches!(second.as_ref(), Type::Error)
+                {
+                    let span_arg = args
+                        .get(1)
+                        .and_then(|arg| self.tree.expr(*arg))
+                        .map_or(span, |expr| expr.span);
+                    self.report(
+                        Code::TypeMismatch,
+                        span_arg,
+                        format!("'{name}' requires arrays of the same element type"),
+                    );
+                }
+            }
+            _ => {}
         }
         spec.ret.ty()
     }
