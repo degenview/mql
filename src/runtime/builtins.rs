@@ -4248,7 +4248,18 @@ fn applied_price_values(
         AppliedPrice::Handle(_) => match dependency {
             Some(values) if values.len() == bars.len() => {
                 interp.charge_work(bars.len().max(1) as u64, span)?;
-                Ok(Some(values.to_vec()))
+                Ok(Some(
+                    values
+                        .iter()
+                        .map(|value| {
+                            if *value == INDICATOR_EMPTY {
+                                0.0
+                            } else {
+                                *value
+                            }
+                        })
+                        .collect(),
+                ))
             }
             Some(_) => Err(runtime_error(
                 Code::RuntimeUnsupported,
@@ -4290,7 +4301,10 @@ fn compute_indicator_buffers(
             } else {
                 interp.charge_work(len.max(1) as u64, span)?;
             }
-            let values = moving_average_values(&prices, *ma_period, *method);
+            let mut values = moving_average_values(&prices, *ma_period, *method);
+            if *method != 1 {
+                fill_warmup(&mut values, (*ma_period).saturating_sub(1));
+            }
             vec![values]
         }
         IndicatorSpec::Rsi {
@@ -4322,12 +4336,16 @@ fn compute_indicator_buffers(
             interp.charge_work(len.max(1) as u64, span)?;
             let fast_line = ema_values(&prices, *fast);
             let slow_line = ema_values(&prices, *slow);
-            let main_line: Vec<f64> = fast_line
+            let mut main_line: Vec<f64> = fast_line
                 .iter()
                 .zip(slow_line.iter())
                 .map(|(a, b)| a - b)
                 .collect();
-            let signal_line = ema_values(&main_line, *signal);
+            let mut signal_line = sma_values(&main_line, *signal);
+            let main_first = slow.saturating_sub(1);
+            let signal_first = main_first.saturating_add(signal.saturating_sub(1));
+            fill_warmup(&mut main_line, main_first);
+            fill_warmup(&mut signal_line, signal_first);
             vec![main_line, signal_line]
         }
         IndicatorSpec::Bands {
@@ -4340,7 +4358,7 @@ fn compute_indicator_buffers(
                 return Ok(ComputedBuffers::Unavailable);
             };
             interp.charge_work(len.saturating_mul(*ma_period).max(1) as u64, span)?;
-            let middle = moving_average_values(&prices, *ma_period, 0);
+            let mut middle = moving_average_values(&prices, *ma_period, 0);
             let mut upper = middle.clone();
             let mut lower = middle.clone();
             for index in 0..prices.len() {
@@ -4362,6 +4380,10 @@ fn compute_indicator_buffers(
                     *slot = mean - deviation * std;
                 }
             }
+            let first_valid = ma_period.saturating_sub(1);
+            fill_warmup(&mut middle, first_valid);
+            fill_warmup(&mut upper, first_valid);
+            fill_warmup(&mut lower, first_valid);
             vec![middle, upper, lower]
         }
         IndicatorSpec::Stochastic {
@@ -4388,7 +4410,13 @@ fn compute_indicator_buffers(
                     *slot = smooth_num.get(index).copied().unwrap_or(0.0) / den * 100.0;
                 }
             }
-            let signal = moving_average_values(&main, *d_period, *method);
+            let mut signal = moving_average_values(&main, *d_period, *method);
+            let main_first = (*k_period)
+                .saturating_sub(1)
+                .saturating_add((*slowing).saturating_sub(1));
+            let signal_first = main_first.saturating_add((*d_period).saturating_sub(1));
+            fill_warmup(&mut main, main_first);
+            fill_warmup(&mut signal, signal_first);
             vec![main, signal]
         }
         IndicatorSpec::Adx { period: adx_period } => {
@@ -4433,6 +4461,7 @@ fn compute_indicator_buffers(
                         / (0.015 * dev / count as f64);
                 }
             }
+            fill_warmup(&mut out, ma_period.saturating_sub(1));
             vec![out]
         }
         IndicatorSpec::StdDev {
@@ -4465,6 +4494,9 @@ fn compute_indicator_buffers(
                     *slot = (variance / count as f64).sqrt();
                 }
             }
+            if *method != 1 {
+                fill_warmup(&mut out, ma_period.saturating_sub(1));
+            }
             vec![out]
         }
         IndicatorSpec::Momentum {
@@ -4475,7 +4507,7 @@ fn compute_indicator_buffers(
                 return Ok(ComputedBuffers::Unavailable);
             };
             interp.charge_work(len.max(1) as u64, span)?;
-            let mut out = vec![0.0; len];
+            let mut out = vec![INDICATOR_EMPTY; len];
             for index in *ma_period..prices.len() {
                 let current = prices.get(index).copied().unwrap_or(0.0);
                 let past = prices.get(index - *ma_period).copied().unwrap_or(0.0);
@@ -4498,7 +4530,9 @@ fn compute_indicator_buffers(
                 } else {
                     bar.tick_volume as f64
                 };
-                if index > 0 {
+                if index == 0 {
+                    total += volume;
+                } else {
                     let prev = bars.get(index - 1).map_or(bar.close, |bar| bar.close);
                     if bar.close > prev {
                         total += volume;
@@ -4514,7 +4548,7 @@ fn compute_indicator_buffers(
         }
         IndicatorSpec::Volumes { volume_mode } => {
             interp.charge_work(len.max(1) as u64, span)?;
-            let values = bars
+            let mut values: Vec<f64> = bars
                 .iter()
                 .map(|bar| {
                     if *volume_mode == 1 {
@@ -4524,6 +4558,7 @@ fn compute_indicator_buffers(
                     }
                 })
                 .collect();
+            fill_warmup(&mut values, 1);
             vec![values]
         }
         IndicatorSpec::Sar { step, maximum } => {
@@ -4818,6 +4853,15 @@ fn apply_shift_historical(values: &[f64], shift: i64) -> Vec<f64> {
         .collect()
 }
 
+const INDICATOR_EMPTY: f64 = f64::MAX;
+
+fn fill_warmup(values: &mut [f64], first_valid: usize) {
+    let count = first_valid.min(values.len());
+    for value in values.iter_mut().take(count) {
+        *value = INDICATOR_EMPTY;
+    }
+}
+
 fn sma_values(values: &[f64], period: usize) -> Vec<f64> {
     let mut out = vec![0.0; values.len()];
     if period == 0 {
@@ -4920,7 +4964,7 @@ fn moving_average_values(values: &[f64], period: usize, method: i32) -> Vec<f64>
 }
 
 fn rsi_values(values: &[f64], period: usize) -> Vec<f64> {
-    let mut out = vec![0.0; values.len()];
+    let mut out = vec![INDICATOR_EMPTY; values.len()];
     if period == 0 || values.len() <= period {
         return out;
     }
@@ -4994,11 +5038,15 @@ fn true_ranges(bars: &[Bar]) -> Vec<f64> {
 
 fn atr_values(bars: &[Bar], period: usize, method: i32) -> Vec<f64> {
     let tr = true_ranges(bars);
-    moving_average_values(&tr, period, method)
+    let mut values = moving_average_values(&tr, period, method);
+    if method != 1 {
+        fill_warmup(&mut values, period.saturating_sub(1));
+    }
+    values
 }
 
 fn wpr_values(bars: &[Bar], period: usize) -> Vec<f64> {
-    let mut out = vec![0.0; bars.len()];
+    let mut out = vec![INDICATOR_EMPTY; bars.len()];
     if period == 0 {
         return out;
     }
@@ -5024,7 +5072,7 @@ fn wpr_values(bars: &[Bar], period: usize) -> Vec<f64> {
 }
 
 fn demarker_values(bars: &[Bar], period: usize) -> Vec<f64> {
-    let mut out = vec![0.0; bars.len()];
+    let mut out = vec![INDICATOR_EMPTY; bars.len()];
     let mut max_ma = vec![0.0; bars.len()];
     let mut min_ma = vec![0.0; bars.len()];
     for index in 1..bars.len() {
@@ -5131,29 +5179,31 @@ fn adx_values(bars: &[Bar], period: usize) -> (Vec<f64>, Vec<f64>, Vec<f64>) {
 }
 
 fn sar_values(bars: &[Bar], step: f64, maximum: f64) -> Vec<f64> {
-    let mut out = vec![0.0; bars.len()];
-    let Some(first) = bars.first().copied() else {
+    let mut out = vec![INDICATOR_EMPTY; bars.len()];
+    if bars.len() < 2 {
+        return out;
+    }
+    let Some(first) = bars.first() else {
+        return out;
+    };
+    let Some(second) = bars.get(1) else {
         return out;
     };
     let step = if step > 0.0 { step } else { 0.02 };
     let maximum = if maximum > step { maximum } else { 0.2 };
-    let mut bullish = bars
-        .get(1)
-        .is_some_and(|second| second.close >= first.close);
+    let mut bullish = second.close >= first.close;
     let mut af = step;
-    let mut ep = if bullish { first.high } else { first.low };
+    let mut ep = if bullish { second.high } else { second.low };
     let mut sar = if bullish { first.low } else { first.high };
-    if let Some(slot) = out.first_mut() {
+    if let Some(slot) = out.get_mut(1) {
         *slot = sar;
     }
-    for index in 1..bars.len() {
+    for index in 2..bars.len() {
         let Some(bar) = bars.get(index) else {
             continue;
         };
         sar += af * (ep - sar);
-        if index >= 2
-            && let (Some(previous), Some(before_previous)) =
-                (bars.get(index - 1), bars.get(index - 2))
+        if let (Some(previous), Some(before_previous)) = (bars.get(index - 1), bars.get(index - 2))
         {
             // SAR stays outside the previous two bars' range.
             if bullish {

@@ -1177,7 +1177,9 @@ fn oracle_builtin_indicators_match_mt5_on_fixture() {
     check_range(6, 14, 25, 200, 1e-7); // StdDev
     check_range(7, 15, 14, 200, 1e-7); // Momentum
     check_range(8, 16, 20, 200, 1e-6); // CCI
-    check_range(10, 28, 0, 200, 1e-6); // Volumes
+    // A finite host history leaves its first bar uncalculated for iVolumes; this 200-bar
+    // fixture is a slice of MT5 history, so compare from the second host bar.
+    check_range(10, 28, 1, 200, 1e-6); // Volumes
     check_range(13, 17, 25, 200, 1e-7); // Bands middle
     check_range(14, 18, 25, 200, 1e-7); // Bands upper
     check_range(15, 19, 25, 200, 1e-7); // Bands lower
@@ -1194,9 +1196,10 @@ fn oracle_builtin_indicators_match_mt5_on_fixture() {
     check_range(18, 24, 150, 200, 1e-4); // ADX main
     check_range(19, 25, 150, 200, 1e-4); // ADX +DI
     check_range(20, 26, 150, 200, 1e-4); // ADX -DI
-    // SAR matches from its first reversal after warm-up; the first bars depend on older
-    // history before the exported window (like EMA/RSI/MACD/OBV).
-    check_range(21, 29, 20, 200, 1e-7); // SAR
+    // SAR starts from the host's first bar with MT5's short-history initialization; on this
+    // 200-bar slice its state finishes synchronizing with MT5's older history at bar 50. The
+    // deeper-history fixture in tests/indicator_warmup.rs matches from the first window bar.
+    check_range(21, 29, 50, 200, 1e-7); // SAR
     check_range(22, 30, 13, 200, 1e-7); // WPR
     check_range(23, 31, 14, 200, 1e-7); // DeMarker
     // OBV is cumulative from full MT5 history; differences between adjacent bars match.

@@ -86,8 +86,9 @@ and its reason, is in [docs/design.md](docs/design.md):
   MetaTrader 5 buffers on exported EURUSD H1 and GBPUSD H4 fixtures
   (`oracle/measurements/indicator_sma_*.csv`), and the built-in indicator handles are pinned to
   an exported MT5 EURUSD H1 fixture (`oracle/measurements/builtin_eurusd_h1.csv`) in
-  `tests/indicator.rs`; `iSAR` matches MT5 from its first reversal after warm-up, and
-  `CopySeries` copies the selected `MqlRates` fields in struct order.
+  `tests/indicator.rs`; short-history warm-up and `EMPTY_VALUE` bars are pinned to custom-symbol
+  MT5 fixtures in `tests/indicator_warmup.rs`, including MACD's SMA signal and `iSAR`'s
+  short-history initialization; `CopySeries` copies the selected `MqlRates` fields in struct order.
 - **Stage 5 (done):** neutral chart-object state
   (`ObjectCreate`, `ObjectDelete`, `ObjectFind`, `ObjectName`, `ObjectsTotal`,
   `ObjectsDeleteAll`, `ObjectMove`, `ObjectSet/GetInteger/Double/String`,

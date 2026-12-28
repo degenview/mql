@@ -715,10 +715,18 @@ original `SmaSample` indicator matches MT5 buffers on 200 EURUSD H1 and 150 GBPU
 (`oracle/measurements/indicator_sma_*.csv`), and the built-in indicator handles (MA families,
 RSI, ATR, StdDev, Momentum, CCI, Bands, MACD, Stochastic, ADX, OBV, Volumes) are compared to
 an exported MT5 EURUSD H1 fixture (`oracle/measurements/builtin_eurusd_h1.csv`) in
-`tests/indicator.rs`. `CopySeries` copies the fields selected by `COPY_RATES_*` flags into the
-caller's arrays in `MqlRates` field order; `iSAR` uses the parabolic algorithm with the two-bar
-range clamp and is pinned to MT5 from its first reversal after warm-up (the first bars depend on
-pre-window history, documented in `known-differences.md`).
+`tests/indicator.rs`. Warm-up bars read `EMPTY_VALUE` (`DBL_MAX`) as measured: windowed
+averages, oscillators and bands fill at their first full window; RSI/Momentum need `period`
+changes; MACD main starts at `slow - 1` and its signal is the simple moving average of the main
+line from `slow + signal - 2`; WPR/DeMarker start at `period - 1`; OBV adds the first bar's
+volume; `iVolumes` leaves the first history bar empty; `iSAR` starts at bar 1 from bar 0's
+extreme, using `close[1] >= close[0]` for direction and bar 1's high/low as the initial extreme
+point before the two-bar range clamp. `tests/indicator_warmup.rs` pins 60-bar histories that
+start at bar 0 via MT5 custom symbols (`builtin_short60_*`), a 30-bar SAR initialization
+fixture (`builtin_sar_warmup_eurusd_h1.txt`), and a 600-bar history
+(`builtin_deep_eurusd_h1.csv`) that matches the 200-bar fixture from its first bar and OBV
+changes. `CopySeries` copies the fields selected by `COPY_RATES_*` flags into the caller's
+arrays in `MqlRates` field order.
 
 **Stage 5 crate core (in progress, 2026-12-23).** `runtime::chart` holds neutral
 `ChartObject` records (name, chart id, subwindow, object type, anchor points, integer/double/
@@ -845,8 +853,11 @@ returns and `_LastError` effects are tested per function when implemented.
   while formatting rather than allocating before the output check.
 - **Built-in indicator handles:** `iMA`, `iRSI`, `iATR`, `iMACD`, `iBands`, `iStochastic`,
   `iADX`, `iWPR`, `iDeMarker`, `iCCI`, `iStdDev`, `iMomentum`, `iOBV`, `iVolumes`, `iSAR`,
-  `iCustom` (further built-ins added from corpus frequency, each measured against MT5). Each
-  handle owns its calculation specification and explicit refresh status; a handle is refreshed
+  `iCustom` (further built-ins added from corpus frequency, each measured against MT5). Their
+  warm-up bars return `EMPTY_VALUE` (`DBL_MAX`), MACD's signal line is the measured SMA of the
+  main line, `iSAR` uses the measured short-history start/direction/initial-extreme rule, and
+  `tests/indicator_warmup.rs` pins bar-0 custom-symbol histories and a deeper 600-bar history.
+  Each handle owns its calculation specification and explicit refresh status; a handle is refreshed
   the first time it is read in each entry call, and a failed refresh is never answered with the
   previous buffers. An indicator handle passed as an applied-price selector resolves as a
   dependency; `BarsCalculated` on an invalid or released handle returns `-1` with error 4024.

@@ -260,3 +260,30 @@ December, now including `iWPR` and `iDeMarker`). `oracle/indicators/BuiltinHandl
 original test indicator that calls those handles and copies their buffers; `tests/indicator.rs`
 compares every pinned buffer against the fixture (with warm-up/history tolerances for recursive
 averages).
+
+### Indicator warm-up fixtures (2026-12-28)
+
+The 200-bar fixture is a slice of older MT5 history, so it cannot show what a handle returns on
+a host history that starts at bar 0. `oracle/probes/BuiltinWarmupProbe.mq5` therefore exports
+600 bars (`oracle/measurements/builtin_deep_eurusd_h1.csv`) and creates a custom symbol from the
+last 60 bars as its complete history before copying the same handles
+(`oracle/measurements/builtin_short60_eurusd_h1.csv`). `BuiltinWarmupProbe2.mq5` repeats the
+60-bar custom-symbol measurement from a different slice (`builtin_short60_13_eurusd_h1.csv`);
+`BuiltinSarWarmupProbe.mq5` creates a 30-bar custom symbol starting at EURUSD H1 bar 227 and
+exports its SAR values (`builtin_sar_warmup_eurusd_h1.txt`). Measured on MetaTrader 5 build 6416,
+EURUSD H1, 2026-12-28:
+
+- Uncalculated bars read `EMPTY_VALUE` (`DBL_MAX`) from `CopyBuffer`: SMA/SMMA/LWMA, ATR, CCI,
+  StdDev, Stochastic and Bands first fill at their window warm-up; EMA and ADX start at bar 0;
+  RSI and Momentum start at `period`;
+  MACD main at `slow - 1` and signal at `slow + signal - 2`; WPR/DeMarker at `period - 1`;
+  `iVolumes` leaves history bar 0 empty.
+- MACD's signal buffer is a simple moving average of the main line, not an EMA.
+- OBV starts with the first history bar's tick volume; later bars add or subtract volume against
+  the prior close.
+- `iSAR` leaves bar 0 empty; direction is `close[1] >= close[0]`; SAR at bar 1 is bar 0's low
+  (uptrend) or high (downtrend), the initial extreme point is bar 1's high/low, and the two-bar
+  range clamp applies from bar 2.
+
+`tests/indicator_warmup.rs` pins both 60-bar histories, the SAR fixture, and the 600-bar deep
+history matching the 200-bar fixture from its first window bar (OBV by adjacent changes).
