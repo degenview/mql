@@ -118,7 +118,7 @@ fn check_expression(
         ExprKind::Template { .. } => Err(ExpressionError::new(
             "Template calls and functions of the script cannot be called while debugging.",
         )),
-        ExprKind::Unary { op, operand } => {
+        ExprKind::Unary { op, operand, .. } => {
             if matches!(
                 op,
                 UnaryOp::PreIncrement
@@ -143,6 +143,7 @@ fn check_expression(
             condition,
             then_value,
             else_value,
+            ..
         } => {
             check_expression(tree, interner, *condition, depth + 1)?;
             check_expression(tree, interner, *then_value, depth + 1)?;

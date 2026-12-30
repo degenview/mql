@@ -363,6 +363,26 @@ impl Type {
     }
 }
 
+pub fn substitute_type(ty: &Type, mapping: &std::collections::HashMap<Symbol, Type>) -> Type {
+    match ty {
+        Type::Template(symbol) => mapping.get(symbol).cloned().unwrap_or_else(|| ty.clone()),
+        Type::Array(element) => Type::Array(Box::new(substitute_type(element, mapping))),
+        Type::FunctionPointer {
+            ret,
+            params,
+            variadic,
+        } => Type::FunctionPointer {
+            ret: Box::new(substitute_type(ret, mapping)),
+            params: params
+                .iter()
+                .map(|param| substitute_type(param, mapping))
+                .collect(),
+            variadic: *variadic,
+        },
+        other => other.clone(),
+    }
+}
+
 impl fmt::Display for BuiltinStruct {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.name())

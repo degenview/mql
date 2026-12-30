@@ -97,7 +97,7 @@ impl Evaluator<'_, '_, '_> {
                 "Template calls and functions of the script cannot be called while debugging."
                     .to_owned(),
             ),
-            ExprKind::Unary { op, operand } => {
+            ExprKind::Unary { op, operand, .. } => {
                 let value = self.eval(operand, depth + 1)?;
                 match op {
                     UnaryOp::Plus => Ok(value),
@@ -153,6 +153,7 @@ impl Evaluator<'_, '_, '_> {
                 condition,
                 then_value,
                 else_value,
+                ..
             } => {
                 let condition = self.eval(condition, depth + 1)?;
                 if condition.truthy() {
@@ -539,7 +540,7 @@ impl Evaluator<'_, '_, '_> {
                     .collect();
                 self.resolve_type_name(&names)
             }
-            AstTypeKind::Template { path, args } => {
+            AstTypeKind::Template { path, args, .. } => {
                 let head = path.first().map(|symbol| self.text(*symbol));
                 if head == Some("array")
                     && args.len() == 1

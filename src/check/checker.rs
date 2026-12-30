@@ -1,13 +1,13 @@
 //! Type checker, overload resolution, constant folding and member/virtual resolution.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::check::const_eval::{self, ConstError, ConstResolver, ConstValue};
 use crate::check::table::{NamespacePath, SymbolTable, TypeDef, TypeKind};
 use crate::check::types::*;
 use crate::diagnostic::{Code, Diagnostic};
 use crate::intern::{Interner, Symbol};
-use crate::scope::{Binding, Bindings};
+use crate::scope::{self, Binding, Bindings};
 use crate::span::Span;
 use crate::syntax::ast::*;
 
@@ -231,8 +231,10 @@ pub fn check_types(
         namespace: Vec::new(),
         in_loop: 0,
         in_switch: 0,
+        validated_templates: HashSet::new(),
     };
     checker.check_items(&tree.items, &Vec::new(), None);
+    checker.validate_template_instances();
     let event_handlers = validate_event_handlers(checker.table, interner, checker.diagnostics);
     TypeCheckInfo {
         expr_types: checker.expr_types,
@@ -373,6 +375,7 @@ struct Checker<'a> {
     namespace: NamespacePath,
     in_loop: usize,
     in_switch: usize,
+    validated_templates: HashSet<TypeDefId>,
 }
 
 impl Checker<'_> {
@@ -405,16 +408,39 @@ impl Checker<'_> {
         let Some(item) = self.tree.expr(expr) else {
             return fallback;
         };
-        if matches!(item.kind, ExprKind::String(_))
-            && item.span.end > item.span.start.saturating_add(1)
-        {
-            Span::new(
+        match &item.kind {
+            ExprKind::String(_) if item.span.end > item.span.start.saturating_add(1) => Span::new(
                 item.span.file,
                 item.span.start.saturating_add(1),
                 item.span.end,
-            )
-        } else {
-            item.span
+            ),
+            ExprKind::Member { name_span, .. } => *name_span,
+            ExprKind::Call { callee, .. } => self.conversion_span(*callee, item.span),
+            ExprKind::Binary { op_span, .. } => *op_span,
+            _ => item.span,
+        }
+    }
+
+    fn constant_warning_span(&self, expr: ExprId) -> Span {
+        let Some(item) = self.tree.expr(expr) else {
+            return Span::dummy();
+        };
+        match &item.kind {
+            ExprKind::Binary { op_span, .. } => *op_span,
+            ExprKind::Unary {
+                op: UnaryOp::Plus,
+                operand,
+                ..
+            } => self.constant_warning_span(*operand),
+            ExprKind::Unary { op_span, .. } => *op_span,
+            _ => self.conversion_span(expr, item.span),
+        }
+    }
+
+    fn warn(&mut self, code: Code, span: Span, message: impl Into<String>) {
+        if self.diagnostics.len() < 500 {
+            self.diagnostics
+                .push(Diagnostic::warning(code, span, message));
         }
     }
 
@@ -428,13 +454,54 @@ impl Checker<'_> {
         if string_to_number || number_to_string {
             let from_text = self.display_type(from);
             let to_text = self.display_type(to);
-            if self.diagnostics.len() < 500 {
-                self.diagnostics.push(Diagnostic::warning(
-                    Code::ImplicitConversion,
+            self.warn(
+                Code::ImplicitConversion,
+                span,
+                format!("implicit conversion from '{from_text}' to '{to_text}'"),
+            );
+        }
+        true
+    }
+
+    fn check_expression_conversion(
+        &mut self,
+        expr: ExprId,
+        narrowing_span: Span,
+        from: &Type,
+        to: &Type,
+        context: &str,
+    ) -> bool {
+        let source_span = self.conversion_span(expr, narrowing_span);
+        if !self.check_conversion(source_span, from, to, context) {
+            return false;
+        }
+        if !from.is_numeric() || !to.is_numeric() {
+            return true;
+        }
+        if !narrowing_pair(from, to) {
+            return true;
+        }
+        if let Some(value) = self.const_of(expr) {
+            if constant_conversion_loses(from, to, &value) {
+                let from_text = self.display_type(from);
+                let to_text = self.display_type(to);
+                let span = self.constant_warning_span(expr);
+                self.warn(
+                    Code::ConstantTruncation,
                     span,
-                    format!("implicit conversion from '{from_text}' to '{to_text}'"),
-                ));
+                    format!("truncation of constant value from '{from_text}' to '{to_text}'"),
+                );
             }
+        } else {
+            let from_text = self.display_type(from);
+            let to_text = self.display_type(to);
+            self.warn(
+                Code::NarrowingConversion,
+                narrowing_span,
+                format!(
+                    "possible loss of data due to type conversion from '{from_text}' to '{to_text}'"
+                ),
+            );
         }
         true
     }
@@ -513,6 +580,181 @@ impl Checker<'_> {
         )
     }
 
+    fn validate_template_instances(&mut self) {
+        loop {
+            let mut pending: Vec<TypeDefId> = self
+                .table
+                .instance_origin
+                .keys()
+                .copied()
+                .filter(|id| !self.validated_templates.contains(id))
+                .collect();
+            pending.sort_unstable();
+            if pending.is_empty() {
+                break;
+            }
+            for instance_id in pending {
+                self.validated_templates.insert(instance_id);
+                self.validate_template_instance(instance_id);
+            }
+        }
+    }
+
+    fn validate_template_instance(&mut self, instance_id: TypeDefId) {
+        let Some(origin_id) = self.table.instance_origin.get(&instance_id).copied() else {
+            return;
+        };
+        let Some(origin_def) = self.table.type_defs.get(origin_id as usize).cloned() else {
+            return;
+        };
+        let Some(class_decl) = find_class_decl(self.tree, origin_def.span) else {
+            return;
+        };
+        let namespace = origin_def.namespace.clone();
+        let saved_ns = std::mem::replace(&mut self.namespace, namespace);
+        let saved_class = self.current_class.replace(instance_id);
+        let saved_function = self.current_function.take();
+        let saved_return = std::mem::replace(&mut self.current_return, Type::Void);
+
+        for member in &class_decl.members {
+            match &member.kind {
+                ItemKind::Function(_) => {
+                    let Some(origin_fid) = self.table.function_by_span.get(&member.span).copied()
+                    else {
+                        continue;
+                    };
+                    let Some(fid) = self
+                        .table
+                        .template_function_clones
+                        .get(&(instance_id, origin_fid))
+                        .copied()
+                    else {
+                        continue;
+                    };
+                    let Some(func) = self.table.functions.get(fid as usize).cloned() else {
+                        continue;
+                    };
+                    for param in &func.params {
+                        if !param.is_reference
+                            && !param.is_pointer
+                            && matches!(param.type_, Type::Struct(_) | Type::BuiltinStruct(_))
+                        {
+                            self.report(
+                                Code::ObjectByValue,
+                                param.type_span,
+                                "objects are passed by reference only",
+                            );
+                        }
+                    }
+                    self.clear_function_cache(&func);
+                    scope::resolve_template_function(
+                        self.tree,
+                        self.interner,
+                        &*self.table,
+                        &mut *self.bindings,
+                        self.diagnostics,
+                        fid,
+                    );
+                    self.check_function(fid);
+                }
+                ItemKind::Variables(var) => {
+                    scope::resolve_template_var(
+                        self.tree,
+                        self.interner,
+                        &*self.table,
+                        &mut *self.bindings,
+                        self.diagnostics,
+                        instance_id,
+                        var,
+                    );
+                    let field_types: Vec<(Symbol, Type)> = self
+                        .table
+                        .type_defs
+                        .get(instance_id as usize)
+                        .and_then(|def| match &def.kind {
+                            TypeKind::Struct(info) => Some(
+                                info.fields
+                                    .iter()
+                                    .map(|field| (field.name, field.type_.clone()))
+                                    .collect(),
+                            ),
+                            _ => None,
+                        })
+                        .unwrap_or_default();
+                    for decl in &var.decls {
+                        let target = field_types
+                            .iter()
+                            .find(|(name, _)| *name == decl.name)
+                            .map(|(_, ty)| ty.clone())
+                            .unwrap_or(Type::Error);
+                        for dim in &decl.dims {
+                            if let Some(size) = dim.size {
+                                let size_ty = self.check_expr(size);
+                                if !size_ty.is_integer()
+                                    && !size_ty.is_error()
+                                    && !size_ty.is_template()
+                                {
+                                    self.report(
+                                        Code::InvalidArraySize,
+                                        dim.span,
+                                        "array size must be an integer constant",
+                                    );
+                                }
+                            }
+                        }
+                        if let Some(init_expr) = decl.init {
+                            let actual = self.check_expr_expected(init_expr, &target);
+                            let op_span = decl.eq_span.unwrap_or(decl.span);
+                            self.check_expression_conversion(
+                                init_expr,
+                                op_span,
+                                &actual,
+                                &target,
+                                "field initializer",
+                            );
+                        }
+                    }
+                }
+                ItemKind::Class(_)
+                | ItemKind::Enum(_)
+                | ItemKind::Typedef(_)
+                | ItemKind::InputGroup { .. }
+                | ItemKind::Namespace(_)
+                | ItemKind::Error => {}
+            }
+        }
+        self.current_return = saved_return;
+        self.current_function = saved_function;
+        self.current_class = saved_class;
+        self.namespace = saved_ns;
+    }
+
+    fn clear_function_cache(&mut self, func: &crate::check::table::FuncDef) {
+        let mut exprs = Vec::new();
+        for param in &func.params {
+            if let Some(default) = param.default_expr {
+                collect_expr_tree(self.tree, default, &mut exprs);
+            }
+        }
+        for initializer in &func.initializers {
+            for arg in &initializer.args {
+                collect_expr_tree(self.tree, *arg, &mut exprs);
+            }
+            if let Some(value) = initializer.value {
+                collect_expr_tree(self.tree, value, &mut exprs);
+            }
+        }
+        if let Some(body) = &func.body {
+            for stmt in body {
+                collect_stmt_tree(self.tree, *stmt, &mut exprs);
+            }
+        }
+        for id in exprs {
+            self.expr_types.remove(&id);
+            self.const_values.remove(&id);
+        }
+    }
+
     fn check_items(&mut self, items: &[Item], namespace: &[Symbol], class: Option<TypeDefId>) {
         for item in items {
             match &item.kind {
@@ -527,6 +769,9 @@ impl Checker<'_> {
                     self.namespace = saved;
                 }
                 ItemKind::Class(decl) => {
+                    if !decl.template_params.is_empty() {
+                        continue;
+                    }
                     if let Some(id) = self.table.type_by_span.get(&item.span).copied() {
                         let saved_ns = std::mem::replace(&mut self.namespace, namespace.to_vec());
                         let saved_class = self.current_class;
@@ -556,7 +801,8 @@ impl Checker<'_> {
                 }
                 ItemKind::Function(decl) => {
                     if let Some(id) = self.table.function_by_span.get(&item.span).copied() {
-                        self.check_function(id, decl);
+                        let _ = decl;
+                        self.check_function(id);
                     }
                 }
             }
@@ -566,9 +812,9 @@ impl Checker<'_> {
     fn check_class(&mut self, class: &ClassDecl, id: TypeDefId, namespace: &[Symbol]) {
         for member in &class.members {
             match &member.kind {
-                ItemKind::Function(decl) => {
+                ItemKind::Function(_) => {
                     if let Some(fid) = self.table.function_by_span.get(&member.span).copied() {
-                        self.check_function(fid, decl);
+                        self.check_function(fid);
                     }
                 }
                 ItemKind::Variables(var) => {
@@ -580,6 +826,9 @@ impl Checker<'_> {
                     self.current_function = saved_function;
                 }
                 ItemKind::Class(nested) => {
+                    if !nested.template_params.is_empty() {
+                        continue;
+                    }
                     if let Some(nested_id) = self.table.type_by_span.get(&member.span).copied() {
                         let saved_class = self.current_class;
                         self.current_class = Some(nested_id);
@@ -599,7 +848,7 @@ impl Checker<'_> {
         }
     }
 
-    fn check_function(&mut self, id: FunctionId, decl: &FunctionDecl) {
+    fn check_function(&mut self, id: FunctionId) {
         let Some(func) = self.table.functions.get(id as usize).cloned() else {
             return;
         };
@@ -613,8 +862,10 @@ impl Checker<'_> {
         for (index, param) in func.params.iter().enumerate() {
             if let Some(default) = param.default_expr {
                 let actual = self.check_expr_expected(default, &param.type_);
-                let _ = self.check_conversion(
-                    self.conversion_span(default, default_span(self.tree, default)),
+                let default_span_value = default_span(self.tree, default);
+                let _ = self.check_expression_conversion(
+                    default,
+                    default_span_value,
                     &actual,
                     &param.type_,
                     "default parameter value",
@@ -622,7 +873,7 @@ impl Checker<'_> {
             }
             let _ = index;
         }
-        for initializer in &decl.initializers {
+        for initializer in &func.initializers {
             for arg in &initializer.args {
                 let _ = self.check_expr(*arg);
             }
@@ -689,6 +940,7 @@ impl Checker<'_> {
             // A non-pointer class variable with no initializer is constructed automatically by
             // its default constructor (or the implicit constructor when none are declared).
             if init.is_none()
+                && decl.ctor_args.is_none()
                 && !decl.is_pointer
                 && (is_local || owner.is_none())
                 && !decl.dims.iter().any(|dim| dim.size.is_none())
@@ -700,6 +952,32 @@ impl Checker<'_> {
                     .is_some_and(TypeDef::is_class)
             {
                 self.check_default_constructor(class_id, decl.span);
+            }
+            if let Some(args) = &decl.ctor_args {
+                if let Type::Struct(class_id) = base {
+                    let constructors = self.table.lookup_constructors(class_id);
+                    if constructors.is_empty() && !args.is_empty() {
+                        let _ = self.check_args(args);
+                        self.report(
+                            Code::WrongArgumentCount,
+                            decl.span,
+                            "this class has no constructor taking arguments",
+                        );
+                    } else if constructors.is_empty() {
+                        // Implicit default constructor.
+                    } else if let Some((chosen, _)) =
+                        self.resolve_overload_single(constructors, args, decl.span, Some(class_id))
+                    {
+                        self.resolutions.insert(decl.span, chosen);
+                    }
+                } else {
+                    let _ = self.check_args(args);
+                    self.report(
+                        Code::InvalidNewDelete,
+                        decl.span,
+                        "constructor arguments require a class type",
+                    );
+                }
             }
             if let (Some(init_expr), Some(limit)) = (init, first_dim_size)
                 && let Some(Expr {
@@ -738,8 +1016,14 @@ impl Checker<'_> {
                     }
                     if let Some(init_expr) = init {
                         let actual = self.check_expr_expected(init_expr, &target);
-                        let init_span = self.conversion_span(init_expr, decl.span);
-                        let _ = self.check_conversion(init_span, &actual, &target, "initializer");
+                        let init_span = decl.eq_span.unwrap_or(decl.span);
+                        let _ = self.check_expression_conversion(
+                            init_expr,
+                            init_span,
+                            &actual,
+                            &target,
+                            "initializer",
+                        );
                         if is_const {
                             let value = self.const_of(init_expr);
                             if let Some(value) = value {
@@ -758,9 +1042,14 @@ impl Checker<'_> {
                     }
                     if let Some(init_expr) = init {
                         let actual = self.check_expr_expected(init_expr, &target);
-                        let init_span = self.conversion_span(init_expr, decl.span);
-                        let _ =
-                            self.check_conversion(init_span, &actual, &target, "field initializer");
+                        let init_span = decl.eq_span.unwrap_or(decl.span);
+                        let _ = self.check_expression_conversion(
+                            init_expr,
+                            init_span,
+                            &actual,
+                            &target,
+                            "field initializer",
+                        );
                     }
                 } else if let Some(global_id) = self.table.global_by_span.get(&decl.span).copied() {
                     if var.modifiers.is_const && init.is_none() {
@@ -772,8 +1061,14 @@ impl Checker<'_> {
                     }
                     if let Some(init_expr) = init {
                         let actual = self.check_expr_expected(init_expr, &target);
-                        let init_span = self.conversion_span(init_expr, decl.span);
-                        let _ = self.check_conversion(init_span, &actual, &target, "initializer");
+                        let init_span = decl.eq_span.unwrap_or(decl.span);
+                        let _ = self.check_expression_conversion(
+                            init_expr,
+                            init_span,
+                            &actual,
+                            &target,
+                            "initializer",
+                        );
                         if var.modifiers.is_const
                             && let Some(value) = self.const_of(init_expr)
                         {
@@ -822,6 +1117,7 @@ impl Checker<'_> {
             StmtKind::Error | StmtKind::Empty => {}
             StmtKind::Expr(expr) => {
                 let _ = self.check_expr(expr);
+                self.warn_unused_expression(expr);
             }
             StmtKind::Decl(var) => self.check_var_decl(&var, true, None),
             StmtKind::Block(stmts) => {
@@ -933,9 +1229,9 @@ impl Checker<'_> {
                         }
                     } else if let Some(value) = value {
                         let actual = self.check_expr_expected(value, &expected);
-                        let value_span = self.conversion_span(value, span);
-                        let _ = self.check_conversion(
-                            value_span,
+                        let _ = self.check_expression_conversion(
+                            value,
+                            span,
                             &actual,
                             &expected,
                             "return statement",
@@ -980,7 +1276,147 @@ impl Checker<'_> {
                 span,
                 "a void expression cannot be used as a condition",
             );
+            return;
         }
+        self.warn_not_boolean(ty, expr);
+    }
+
+    fn warn_not_boolean(&mut self, ty: &Type, expr: ExprId) {
+        if matches!(
+            ty,
+            Type::Bool | Type::Error | Type::Template(_) | Type::Void
+        ) {
+            return;
+        }
+        if self.const_of(expr).is_some() {
+            return;
+        }
+        let Some(item) = self.tree.expr(expr).cloned() else {
+            return;
+        };
+        let span = match &item.kind {
+            ExprKind::Ident(_)
+            | ExprKind::Qualified(_)
+            | ExprKind::Int(_)
+            | ExprKind::Float(_)
+            | ExprKind::String(_)
+            | ExprKind::Char(_)
+            | ExprKind::Date(_)
+            | ExprKind::Color(_)
+            | ExprKind::Bool(_)
+            | ExprKind::Null
+            | ExprKind::This
+            | ExprKind::Template { .. }
+            | ExprKind::Call { .. }
+            | ExprKind::Member { .. }
+            | ExprKind::SizeofType(_)
+            | ExprKind::SizeofExpr(_) => return,
+            ExprKind::Unary {
+                op: UnaryOp::Plus, ..
+            } => return,
+            ExprKind::Unary { op_span, .. } => *op_span,
+            ExprKind::Binary { op_span, .. } => *op_span,
+            ExprKind::Assign { op_span, .. } => *op_span,
+            ExprKind::Ternary { question_span, .. } => *question_span,
+            ExprKind::Cast { .. } => item.span,
+            ExprKind::Index { bracket_span, .. } => *bracket_span,
+            ExprKind::New { .. } => item.span,
+            ExprKind::InitList(_) => item.span,
+            ExprKind::Comma(items) => items
+                .last()
+                .and_then(|last| self.tree.expr(*last))
+                .map_or(item.span, |expr| expr.span),
+            ExprKind::Error => return,
+        };
+        self.warn(Code::ExpressionNotBoolean, span, "expression not boolean");
+    }
+
+    fn expression_has_side_effect(&self, expr: ExprId) -> bool {
+        let Some(item) = self.tree.expr(expr) else {
+            return false;
+        };
+        match &item.kind {
+            ExprKind::Call { .. } | ExprKind::Assign { .. } | ExprKind::New { .. } => true,
+            ExprKind::Unary { op, operand, .. } => {
+                matches!(
+                    op,
+                    UnaryOp::PreIncrement
+                        | UnaryOp::PreDecrement
+                        | UnaryOp::PostIncrement
+                        | UnaryOp::PostDecrement
+                ) || self.expression_has_side_effect(*operand)
+            }
+            ExprKind::Binary { lhs, rhs, .. } => {
+                self.expression_has_side_effect(*lhs) || self.expression_has_side_effect(*rhs)
+            }
+            ExprKind::Ternary {
+                condition,
+                then_value,
+                else_value,
+                ..
+            } => {
+                self.expression_has_side_effect(*condition)
+                    || self.expression_has_side_effect(*then_value)
+                    || self.expression_has_side_effect(*else_value)
+            }
+            ExprKind::Index { target, index, .. } => {
+                self.expression_has_side_effect(*target) || self.expression_has_side_effect(*index)
+            }
+            ExprKind::Member { target, .. } => self.expression_has_side_effect(*target),
+            ExprKind::Cast { value, .. } => self.expression_has_side_effect(*value),
+            ExprKind::SizeofExpr(value) => self.expression_has_side_effect(*value),
+            ExprKind::InitList(items) | ExprKind::Comma(items) => items
+                .iter()
+                .any(|item| self.expression_has_side_effect(*item)),
+            _ => false,
+        }
+    }
+
+    fn warn_unused_expression(&mut self, expr: ExprId) {
+        let Some(item) = self.tree.expr(expr).cloned() else {
+            return;
+        };
+        match &item.kind {
+            ExprKind::Call { .. } | ExprKind::Assign { .. } => return,
+            ExprKind::Unary {
+                op:
+                    UnaryOp::PreIncrement
+                    | UnaryOp::PreDecrement
+                    | UnaryOp::PostIncrement
+                    | UnaryOp::PostDecrement,
+                ..
+            } => {
+                return;
+            }
+            ExprKind::Comma(items) => {
+                if let Some(last) = items.last() {
+                    self.warn_unused_expression(*last);
+                }
+                return;
+            }
+            ExprKind::Ternary { .. } if self.expression_has_side_effect(expr) => return,
+            ExprKind::Binary { op_span, .. } if self.expression_has_side_effect(expr) => {
+                self.warn(
+                    Code::UnusedExpressionResult,
+                    *op_span,
+                    "result of expression not used",
+                );
+                return;
+            }
+            _ => {}
+        }
+        if self.expression_has_side_effect(expr) {
+            return;
+        }
+        let span = match &item.kind {
+            ExprKind::Binary { op_span, .. } => *op_span,
+            ExprKind::Ternary { question_span, .. } => *question_span,
+            ExprKind::Unary { op_span, .. } => *op_span,
+            ExprKind::Cast { .. } => item.span,
+            ExprKind::String(_) | ExprKind::Member { .. } => self.conversion_span(expr, item.span),
+            _ => item.span,
+        };
+        self.warn(Code::ExpressionNoEffect, span, "expression has no effect");
     }
 
     fn check_expr_expected(&mut self, id: ExprId, expected: &Type) -> Type {
@@ -1023,10 +1459,14 @@ impl Checker<'_> {
             Type::Array(element) => {
                 for item in items {
                     let actual = self.check_expr_expected(item, element);
-                    if !self.assignable(&actual, element) {
-                        let span = self.tree.expr(item).map_or(expr.span, |expr| expr.span);
-                        self.report_mismatch(span, &actual, element, "array initializer");
-                    }
+                    let span = self.tree.expr(item).map_or(expr.span, |expr| expr.span);
+                    let _ = self.check_expression_conversion(
+                        item,
+                        span,
+                        &actual,
+                        element,
+                        "array initializer",
+                    );
                 }
                 expected.clone()
             }
@@ -1061,10 +1501,14 @@ impl Checker<'_> {
                         break;
                     };
                     let actual = self.check_expr_expected(*item, field_ty);
-                    if !self.assignable(&actual, field_ty) {
-                        let span = self.tree.expr(*item).map_or(expr.span, |expr| expr.span);
-                        self.report_mismatch(span, &actual, field_ty, "struct initializer");
-                    }
+                    let span = self.tree.expr(*item).map_or(expr.span, |expr| expr.span);
+                    let _ = self.check_expression_conversion(
+                        *item,
+                        span,
+                        &actual,
+                        field_ty,
+                        "struct initializer",
+                    );
                 }
                 expected.clone()
             }
@@ -1165,7 +1609,7 @@ impl Checker<'_> {
                 );
                 Type::Error
             }
-            ExprKind::Unary { op, operand } => {
+            ExprKind::Unary { op, operand, .. } => {
                 let operand_ty = self.check_expr(*operand);
                 self.check_unary(*op, &operand_ty, span)
             }
@@ -1175,11 +1619,17 @@ impl Checker<'_> {
                 rhs,
                 op_span,
             } => self.check_binary(*op, *lhs, *rhs, span, *op_span),
-            ExprKind::Assign { op, target, value } => self.check_assign(*op, *target, *value, span),
+            ExprKind::Assign {
+                op,
+                target,
+                value,
+                op_span,
+            } => self.check_assign(*op, *target, *value, span, *op_span),
             ExprKind::Ternary {
                 condition,
                 then_value,
                 else_value,
+                ..
             } => {
                 let cond_ty = self.check_expr(*condition);
                 self.require_truthy(&cond_ty, *condition);
@@ -1462,16 +1912,14 @@ impl Checker<'_> {
                 Type::Bool
             }
             BinaryOp::Add if matches!(lhs_ty, Type::String) || matches!(rhs_ty, Type::String) => {
-                if matches!(lhs_ty, Type::String) || matches!(rhs_ty, Type::String) {
-                    Type::String
-                } else {
-                    Type::Error
-                }
+                self.warn_string_binary_operand(&lhs_ty, lhs, &rhs_ty, rhs, op_span, false);
+                Type::String
             }
             BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div | BinaryOp::Mod => {
                 if lhs_ty.is_numeric() && rhs_ty.is_numeric() {
                     Type::numeric_result(&lhs_ty, &rhs_ty, self.table)
                 } else {
+                    self.warn_string_binary_operand(&lhs_ty, lhs, &rhs_ty, rhs, op_span, true);
                     let a = self.display_type(&lhs_ty);
                     let b = self.display_type(&rhs_ty);
                     self.report(
@@ -1482,6 +1930,13 @@ impl Checker<'_> {
                             op.as_str()
                         ),
                     );
+                    if matches!(lhs_ty, Type::Struct(_)) && matches!(rhs_ty, Type::Struct(_)) {
+                        self.report(
+                            Code::ObjectReturn,
+                            op_span,
+                            "object cannot be returned, copy constructor not found",
+                        );
+                    }
                     Type::Error
                 }
             }
@@ -1491,8 +1946,20 @@ impl Checker<'_> {
             | BinaryOp::BitOr
             | BinaryOp::BitXor => {
                 if lhs_ty.is_integer() && rhs_ty.is_integer() {
+                    if matches!(op, BinaryOp::Shl | BinaryOp::Shr)
+                        && let Some(count) = self.const_of(rhs).and_then(|value| value.as_int())
+                        && !(0..=31).contains(&count)
+                    {
+                        let span = default_span(self.tree, rhs);
+                        self.warn(
+                            Code::ShiftCountOutOfRange,
+                            span,
+                            format!("shift count {count} is out of range [0,31]"),
+                        );
+                    }
                     Type::numeric_result(&lhs_ty, &rhs_ty, self.table)
                 } else {
+                    self.warn_string_binary_operand(&lhs_ty, lhs, &rhs_ty, rhs, op_span, true);
                     let a = self.display_type(&lhs_ty);
                     let b = self.display_type(&rhs_ty);
                     self.report(
@@ -1512,8 +1979,14 @@ impl Checker<'_> {
             | BinaryOp::Le
             | BinaryOp::Gt
             | BinaryOp::Ge => {
+                let string_numeric = (matches!(lhs_ty, Type::String) && rhs_ty.is_numeric())
+                    || (matches!(rhs_ty, Type::String) && lhs_ty.is_numeric());
+                if string_numeric {
+                    self.warn_string_binary_operand(&lhs_ty, lhs, &rhs_ty, rhs, op_span, false);
+                }
                 let comparable = (lhs_ty.is_numeric() && rhs_ty.is_numeric())
                     || (matches!(lhs_ty, Type::String) && matches!(rhs_ty, Type::String))
+                    || string_numeric
                     || (matches!(lhs_ty, Type::Null)
                         && matches!(
                             rhs_ty,
@@ -1546,7 +2019,48 @@ impl Checker<'_> {
         }
     }
 
-    fn check_assign(&mut self, op: AssignOp, target: ExprId, value: ExprId, span: Span) -> Type {
+    fn warn_string_binary_operand(
+        &mut self,
+        lhs_ty: &Type,
+        lhs: ExprId,
+        rhs_ty: &Type,
+        rhs: ExprId,
+        op_span: Span,
+        invalid_operator: bool,
+    ) {
+        let (numeric_ty, numeric_expr) = match (lhs_ty, rhs_ty) {
+            (Type::String, other) if other.is_numeric() => (other, rhs),
+            (other, Type::String) if other.is_numeric() => (other, lhs),
+            _ => return,
+        };
+        let fallback = self
+            .tree
+            .expr(numeric_expr)
+            .map_or(Span::dummy(), |expr| expr.span);
+        let numeric_span = self.conversion_span(numeric_expr, fallback);
+        let numeric_text = self.display_type(numeric_ty);
+        self.warn(
+            Code::ImplicitConversion,
+            numeric_span,
+            format!("implicit conversion from '{numeric_text}' to 'string'"),
+        );
+        if invalid_operator {
+            self.warn(
+                Code::ImplicitConversion,
+                op_span,
+                "implicit conversion from 'string' to 'int'",
+            );
+        }
+    }
+
+    fn check_assign(
+        &mut self,
+        op: AssignOp,
+        target: ExprId,
+        value: ExprId,
+        span: Span,
+        op_span: Span,
+    ) -> Type {
         let target_ty = self.check_expr(target);
         if !self.is_lvalue(target) {
             let target_span = self.tree.expr(target).map_or(span, |expr| expr.span);
@@ -1568,18 +2082,28 @@ impl Checker<'_> {
         }
         let value_ty = self.check_expr_expected(value, &target_ty);
         if matches!(op, AssignOp::Assign) {
-            let value_span = self.conversion_span(value, span);
-            let _ = self.check_conversion(value_span, &value_ty, &target_ty, "assignment");
-        } else if matches!(op, AssignOp::Add)
+            let _ = self.check_expression_conversion(
+                value,
+                op_span,
+                &value_ty,
+                &target_ty,
+                "assignment",
+            );
+        } else if (matches!(op, AssignOp::Add)
             && matches!(target_ty, Type::String)
             && (matches!(value_ty, Type::String)
                 || value_ty.is_numeric()
                 || value_ty.is_error()
-                || value_ty.is_template())
+                || value_ty.is_template()))
+            || (target_ty.is_numeric() && value_ty.is_numeric())
         {
-            // string += accepts string or scalar concatenation
-        } else if target_ty.is_numeric() && value_ty.is_numeric() {
-            // numeric compound assignment converts back to the left type
+            let _ = self.check_expression_conversion(
+                value,
+                op_span,
+                &value_ty,
+                &target_ty,
+                "compound assignment",
+            );
         } else if target_ty.is_template()
             || value_ty.is_template()
             || target_ty.is_error()
@@ -1864,6 +2388,7 @@ impl Checker<'_> {
             ExprKind::Template {
                 path,
                 args: type_args,
+                ..
             } => self.check_template_call(path, type_args, args, span),
             ExprKind::Member {
                 target,
@@ -2099,8 +2624,9 @@ impl Checker<'_> {
         for (index, arg) in args.iter().enumerate() {
             if let Some(param_ty) = params.get(index) {
                 let actual = self.check_expr_expected(*arg, param_ty);
-                let span_arg = self.conversion_span(*arg, span);
-                let _ = self.check_conversion(span_arg, &actual, param_ty, "argument");
+                let span_arg = self.tree.expr(*arg).map_or(span, |expr| expr.span);
+                let _ =
+                    self.check_expression_conversion(*arg, span_arg, &actual, param_ty, "argument");
             } else {
                 let _ = self.check_expr(*arg);
             }
@@ -2309,8 +2835,14 @@ impl Checker<'_> {
                 } else {
                     substitute_type(&expected, &HashMap::new())
                 };
-                let span_arg = self.conversion_span(*arg, span);
-                let _ = self.check_conversion(span_arg, &arg_ty, &concrete_expected, "argument");
+                let span_arg = self.tree.expr(*arg).map_or(span, |expr| expr.span);
+                let _ = self.check_expression_conversion(
+                    *arg,
+                    span_arg,
+                    &arg_ty,
+                    &concrete_expected,
+                    "argument",
+                );
             }
         }
         // Implicit conversions on ordinary arguments (deferred ones were checked above).
@@ -2318,8 +2850,14 @@ impl Checker<'_> {
             if let Some(Some(arg_ty)) = actual.get(index).cloned()
                 && let Some(param) = func.params.get(index)
             {
-                let span_arg = self.conversion_span(*arg, span);
-                let _ = self.check_conversion(span_arg, &arg_ty, &param.type_, "argument");
+                let span_arg = self.tree.expr(*arg).map_or(span, |expr| expr.span);
+                let _ = self.check_expression_conversion(
+                    *arg,
+                    span_arg,
+                    &arg_ty,
+                    &param.type_,
+                    "argument",
+                );
             }
         }
         Some((chosen, ret))
@@ -2675,5 +3213,380 @@ fn substitute_type(ty: &Type, mapping: &HashMap<Symbol, Type>) -> Type {
             variadic: *variadic,
         },
         other => other.clone(),
+    }
+}
+
+fn find_class_decl(tree: &SyntaxTree, span: Span) -> Option<&ClassDecl> {
+    fn from_items<'a>(
+        tree: &'a SyntaxTree,
+        items: &'a [Item],
+        span: Span,
+    ) -> Option<&'a ClassDecl> {
+        for item in items {
+            match &item.kind {
+                ItemKind::Class(class) if item.span == span => return Some(class),
+                ItemKind::Class(class) => {
+                    if let Some(found) = from_items(tree, &class.members, span) {
+                        return Some(found);
+                    }
+                }
+                ItemKind::Namespace(ns) => {
+                    if let Some(found) = from_items(tree, &ns.items, span) {
+                        return Some(found);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let _ = tree;
+        None
+    }
+    from_items(tree, &tree.items, span)
+}
+
+fn collect_stmt_tree(tree: &SyntaxTree, id: StmtId, out: &mut Vec<ExprId>) {
+    let Some(stmt) = tree.stmt(id) else {
+        return;
+    };
+    match &stmt.kind {
+        StmtKind::Error | StmtKind::Empty | StmtKind::Break | StmtKind::Continue => {}
+        StmtKind::Expr(expr) => collect_expr_tree(tree, *expr, out),
+        StmtKind::Decl(var) => collect_var_tree(tree, var, out),
+        StmtKind::Block(stmts) => {
+            for stmt in stmts {
+                collect_stmt_tree(tree, *stmt, out);
+            }
+        }
+        StmtKind::If {
+            condition,
+            then_branch,
+            else_branch,
+        } => {
+            collect_expr_tree(tree, *condition, out);
+            collect_stmt_tree(tree, *then_branch, out);
+            if let Some(else_branch) = else_branch {
+                collect_stmt_tree(tree, *else_branch, out);
+            }
+        }
+        StmtKind::While { condition, body } => {
+            collect_expr_tree(tree, *condition, out);
+            collect_stmt_tree(tree, *body, out);
+        }
+        StmtKind::DoWhile { body, condition } => {
+            collect_stmt_tree(tree, *body, out);
+            collect_expr_tree(tree, *condition, out);
+        }
+        StmtKind::For {
+            init,
+            condition,
+            step,
+            body,
+        } => {
+            if let Some(init) = init {
+                match init {
+                    ForInit::Expr(expr) => collect_expr_tree(tree, *expr, out),
+                    ForInit::Decl(var) => collect_var_tree(tree, var, out),
+                }
+            }
+            if let Some(condition) = condition {
+                collect_expr_tree(tree, *condition, out);
+            }
+            if let Some(step) = step {
+                collect_expr_tree(tree, *step, out);
+            }
+            collect_stmt_tree(tree, *body, out);
+        }
+        StmtKind::Switch { value, cases } => {
+            collect_expr_tree(tree, *value, out);
+            for case in cases {
+                if let Some(label) = case.label {
+                    collect_expr_tree(tree, label, out);
+                }
+                for stmt in &case.stmts {
+                    collect_stmt_tree(tree, *stmt, out);
+                }
+            }
+        }
+        StmtKind::Return(value) => {
+            if let Some(value) = value {
+                collect_expr_tree(tree, *value, out);
+            }
+        }
+        StmtKind::Delete(value) => collect_expr_tree(tree, *value, out),
+    }
+}
+
+fn collect_var_tree(tree: &SyntaxTree, var: &VarDecl, out: &mut Vec<ExprId>) {
+    for decl in &var.decls {
+        for dim in &decl.dims {
+            if let Some(size) = dim.size {
+                collect_expr_tree(tree, size, out);
+            }
+        }
+        if let Some(args) = &decl.ctor_args {
+            for arg in args {
+                collect_expr_tree(tree, *arg, out);
+            }
+        }
+        if let Some(init) = decl.init {
+            collect_expr_tree(tree, init, out);
+        }
+    }
+}
+
+fn collect_expr_tree(tree: &SyntaxTree, id: ExprId, out: &mut Vec<ExprId>) {
+    out.push(id);
+    let Some(expr) = tree.expr(id) else {
+        return;
+    };
+    match &expr.kind {
+        ExprKind::Error
+        | ExprKind::Int(_)
+        | ExprKind::Float(_)
+        | ExprKind::String(_)
+        | ExprKind::Char(_)
+        | ExprKind::Date(_)
+        | ExprKind::Color(_)
+        | ExprKind::Bool(_)
+        | ExprKind::Null
+        | ExprKind::Ident(_)
+        | ExprKind::Qualified(_)
+        | ExprKind::Template { .. }
+        | ExprKind::This
+        | ExprKind::SizeofType(_) => {}
+        ExprKind::Unary { operand, .. } => collect_expr_tree(tree, *operand, out),
+        ExprKind::Binary { lhs, rhs, .. } => {
+            collect_expr_tree(tree, *lhs, out);
+            collect_expr_tree(tree, *rhs, out);
+        }
+        ExprKind::Assign { target, value, .. } => {
+            collect_expr_tree(tree, *target, out);
+            collect_expr_tree(tree, *value, out);
+        }
+        ExprKind::Ternary {
+            condition,
+            then_value,
+            else_value,
+            ..
+        } => {
+            collect_expr_tree(tree, *condition, out);
+            collect_expr_tree(tree, *then_value, out);
+            collect_expr_tree(tree, *else_value, out);
+        }
+        ExprKind::Call { callee, args } => {
+            collect_expr_tree(tree, *callee, out);
+            for arg in args {
+                collect_expr_tree(tree, *arg, out);
+            }
+        }
+        ExprKind::Index { target, index, .. } => {
+            collect_expr_tree(tree, *target, out);
+            collect_expr_tree(tree, *index, out);
+        }
+        ExprKind::Member { target, .. } => collect_expr_tree(tree, *target, out),
+        ExprKind::New { args, dims, .. } => {
+            for arg in args {
+                collect_expr_tree(tree, *arg, out);
+            }
+            for dim in dims {
+                collect_expr_tree(tree, *dim, out);
+            }
+        }
+        ExprKind::Cast { value, .. } => collect_expr_tree(tree, *value, out),
+        ExprKind::SizeofExpr(value) => collect_expr_tree(tree, *value, out),
+        ExprKind::InitList(items) | ExprKind::Comma(items) => {
+            for item in items {
+                collect_expr_tree(tree, *item, out);
+            }
+        }
+    }
+}
+
+fn numeric_base(ty: &Type) -> Type {
+    match ty {
+        Type::Enum(_) => Type::Int,
+        other => other.clone(),
+    }
+}
+
+fn narrowing_pair(from: &Type, to: &Type) -> bool {
+    let from = numeric_base(from);
+    let to = numeric_base(to);
+    matches!(
+        (from, to),
+        (Type::Uchar, Type::Char)
+            | (Type::Short, Type::Char | Type::Uchar)
+            | (Type::Ushort, Type::Char | Type::Uchar | Type::Short)
+            | (
+                Type::Int,
+                Type::Char | Type::Uchar | Type::Short | Type::Ushort | Type::Float | Type::Color
+            )
+            | (
+                Type::Uint,
+                Type::Char
+                    | Type::Uchar
+                    | Type::Short
+                    | Type::Ushort
+                    | Type::Int
+                    | Type::Float
+                    | Type::Color
+            )
+            | (
+                Type::Long,
+                Type::Char
+                    | Type::Uchar
+                    | Type::Short
+                    | Type::Ushort
+                    | Type::Int
+                    | Type::Uint
+                    | Type::Float
+                    | Type::Double
+                    | Type::Datetime
+                    | Type::Color
+            )
+            | (
+                Type::Ulong,
+                Type::Char
+                    | Type::Uchar
+                    | Type::Short
+                    | Type::Ushort
+                    | Type::Int
+                    | Type::Uint
+                    | Type::Long
+                    | Type::Float
+                    | Type::Double
+                    | Type::Datetime
+                    | Type::Color
+            )
+            | (
+                Type::Float,
+                Type::Char
+                    | Type::Uchar
+                    | Type::Short
+                    | Type::Ushort
+                    | Type::Int
+                    | Type::Uint
+                    | Type::Long
+                    | Type::Ulong
+                    | Type::Datetime
+                    | Type::Color
+            )
+            | (
+                Type::Double,
+                Type::Char
+                    | Type::Uchar
+                    | Type::Short
+                    | Type::Ushort
+                    | Type::Int
+                    | Type::Uint
+                    | Type::Long
+                    | Type::Ulong
+                    | Type::Float
+                    | Type::Datetime
+                    | Type::Color
+            )
+            | (
+                Type::Datetime,
+                Type::Char
+                    | Type::Uchar
+                    | Type::Short
+                    | Type::Ushort
+                    | Type::Int
+                    | Type::Uint
+                    | Type::Float
+                    | Type::Double
+                    | Type::Color
+            )
+            | (
+                Type::Color,
+                Type::Char | Type::Uchar | Type::Short | Type::Ushort | Type::Float
+            )
+    )
+}
+
+fn integer_target_bounds(ty: &Type) -> Option<(i128, i128)> {
+    Some(match numeric_base(ty) {
+        Type::Char => (i128::from(i8::MIN), i128::from(i8::MAX)),
+        Type::Uchar => (0, i128::from(u8::MAX)),
+        Type::Short => (i128::from(i16::MIN), i128::from(i16::MAX)),
+        Type::Ushort => (0, i128::from(u16::MAX)),
+        Type::Int => (i128::from(i32::MIN), i128::from(i32::MAX)),
+        Type::Uint => (0, i128::from(u32::MAX)),
+        Type::Long => (i128::from(i64::MIN), i128::from(i64::MAX)),
+        Type::Ulong => (0, i128::from(u64::MAX)),
+        Type::Datetime => (i128::from(i64::MIN), i128::from(i64::MAX)),
+        Type::Color => (0, i128::from(u32::MAX)),
+        _ => return None,
+    })
+}
+
+fn constant_conversion_loses(from: &Type, to: &Type, value: &ConstValue) -> bool {
+    if !from.is_numeric() || !to.is_numeric() {
+        return false;
+    }
+    let from = numeric_base(from);
+    let to = numeric_base(to);
+    if matches!(from, Type::Bool) || matches!(to, Type::Bool) {
+        return false;
+    }
+    if value.as_float().is_some_and(|number| number < 0.0)
+        && matches!(
+            to,
+            Type::Uchar | Type::Ushort | Type::Uint | Type::Ulong | Type::Color
+        )
+    {
+        return false;
+    }
+    match to {
+        Type::Float => {
+            let number = match value {
+                ConstValue::Float(number) => *number,
+                _ => match value.as_float() {
+                    Some(number) => number,
+                    None => return false,
+                },
+            };
+            if !number.is_finite() {
+                return false;
+            }
+            f64::from(number as f32) != number
+        }
+        Type::Double => {
+            if matches!(value, ConstValue::Float(_)) {
+                return false;
+            }
+            let Some(integer) = value.as_int() else {
+                return false;
+            };
+            let number = integer as f64;
+            if !number.is_finite() {
+                return true;
+            }
+            (number as i128) != integer
+        }
+        _ => {
+            let Some((min, max)) = integer_target_bounds(&to) else {
+                return false;
+            };
+            let integer = match value {
+                ConstValue::Float(number) => {
+                    if !number.is_finite() {
+                        return false;
+                    }
+                    if number.fract() != 0.0 {
+                        return true;
+                    }
+                    if *number < min as f64 || *number > max as f64 {
+                        return true;
+                    }
+                    *number as i128
+                }
+                _ => match value.as_int() {
+                    Some(integer) => integer,
+                    None => return false,
+                },
+            };
+            integer < min || integer > max
+        }
     }
 }

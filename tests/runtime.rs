@@ -707,3 +707,29 @@ fn period_seconds_reads_the_timeframe_encoding() {
         );
     }
 }
+
+#[test]
+fn class_template_instances_construct_and_run_with_concrete_member_types() {
+    let source = r#"
+template <typename T>
+class Box
+{
+public:
+   T value;
+   Box() {}
+   Box(T v) { value = v; }
+   T get() { return value; }
+   void set(T v) { value = v; }
+};
+int Run()
+{
+   Box<int> i;
+   i.set(5);
+   Box<int> c(7);
+   int a = i.get() + c.get();
+   Box<double> d(1.5);
+   return a + (int)d.get();
+}
+"#;
+    assert_eq!(run(source, "Run", vec![]).0.unwrap(), int(13));
+}

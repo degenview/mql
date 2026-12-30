@@ -144,7 +144,7 @@ Reason is shown for every `R`/`W` and for deferred items.
 | Static members, `const` methods, `const`/`&` parameters | S1–S3 | `const` object cannot call non-const methods. |
 | Function overloading, default parameters (trailing), references `&` | S1–S2 | Resolution order documented in §7. |
 | Function templates (≤8 template parameters, explicit overloads) | S1–S2 | Templates cannot be `virtual`. |
-| Class templates | S1–S2 | Measured on MetaEditor 5.0.0.6416 (2026-12-23): a template class compiles cleanly despite reference error 359. Accepted; template parameters are permissive placeholders in stage 2 (no per-instantiation validation yet). |
+| Class templates | S1–S2 | Measured on MetaEditor 5.0.0.6416 (2026-12-23): a template class compiles cleanly despite reference error 359. Each concrete `Type<Args>` instantiation validates its fields and all method bodies against the substituted types; never-used template classes stay unvalidated, as measured. |
 | Typedef function pointers | S1–S3 | Exact declaration syntax measured; pointers to methods are unsupported (documented error 386). |
 | Namespaces, nested namespaces, `::` | S1–S3 | Global `::` qualification. |
 | `static`, `const`, `input`, `input group`, `sinput`, `extern` | S1–S3 | Inputs are read-only and set before `OnInit`; complex/array inputs are compile errors. |
@@ -573,7 +573,7 @@ against MetaEditor:
 | Duplicate local in one scope | error 125 | `MQL3009` |
 | Assign to `const` | error 189 | `MQL3010` |
 | Value returned from `void` | error 167 | `MQL3011` |
-| `string * int` | error 150 at the operator (plus conversion warnings 93/94) | `MQL3013` at the operator (conversion warnings not emitted; see `known-differences.md`) |
+| `string * int` | error 150 at the operator (plus warning 94 at the numeric operand and warning 93 at the operator) | `MQL3013` at the operator plus `MQL3104` warnings at the measured columns |
 | Index a non-array | error 241 at `[` | `MQL3014` at `[` |
 | Member not found | error 256 | `MQL3015` |
 | Private member access | error 211 | `MQL3016` |
@@ -583,16 +583,30 @@ against MetaEditor:
 | Array size 0 / invalid size | error 203 | `MQL3020` |
 | Const variable without initializer | error 389 | `MQL3022` |
 | Array returned from `int` function | error 120 | `MQL3005` |
-| Implicit string/number conversion | warnings 93 (to number) / 94 (to string) at the value expression, or at the first character inside a string literal | `MQL3104` warning at the value expression (string literal content start) |
+| Implicit string/number conversion | warnings 93 (to number) / 94 (to string) at the value expression, string literal content, member/method name or operator; string/numeric comparisons warn 94 at the numeric operand | `MQL3104` warning at the measured source position |
+| Non-boolean condition (`if`/`while`/`for`/`do`/ternary/logical operands) | warning 39 at the binary/unary/assignment/cast/ternary-token inside the condition; bare identifiers, literals, calls, `+i`, logical negation and constant-folded expressions do not warn | `MQL3107` (`ExpressionNotBoolean`) at the measured token |
+| Numeric narrowing conversion (non-constant) | warning 43 at the declaration `=`, assignment/compound operator, `return` keyword, argument expression or initializer element, using the measured source→target matrix | `MQL3108` (`NarrowingConversion`) at the measured token |
+| Constant truncation/precision loss | warning 44 at the constant (literal, unary minus, binary operator, or cast/Cast start); exact constants and negative→unsigned constants do not warn | `MQL3109` (`ConstantTruncation`) at the measured constant token |
+| Expression has no effect / result unused | warning 95 for pure expression statements (at literal/identifier start, unary/binary/ternary operator, cast start, string content or member name); warning 89 at the binary operator when a discarded expression contains a call with side effects; calls, assignments, `++`/`--` and empty blocks do not warn | `MQL3110` (`ExpressionNoEffect`) and `MQL3111` (`UnusedExpressionResult`) at the measured tokens |
+| Shift count outside `[0,31]` | warning 75 at the constant right operand | `MQL3112` (`ShiftCountOutOfRange`) at the right operand |
+| Class template instantiation | only concrete instantiations are validated; fields/methods substitute the concrete arguments, method bodies and field initializers are checked per instance, arity errors point at `<`, an unparameterized class-template name reports template mismatch, object by-value parameters report error 293, and missing members report error 256 | Synthetic concrete `TypeDef`/`FuncDef` copies in `check::table`; `MQL3035` (`ObjectByValue`), `MQL3036` (`ObjectReturn`), `MQL3026` (`InvalidTemplate`) and existing member/operator diagnostics at the measured definition spans |
 | Type named like a built-in (`struct Point`) | error 282 "identifier already used" | `MQL3009` duplicate declaration at the type name |
 | Hides global variable (local or parameter) | warning 62 at the declared name | `MQL3102` warning at the declared name |
 | Hides predefined variable (`_Digits`) | warning 64 at the declared name | `MQL3103` warning at the declared name |
 | Syntax warning: operator precedence | warning 80 | `MQL3105` at the earlier logical operator or each mixed shift operator |
 | Syntax warning: empty controlled statement after a bad condition | warning 69 | `MQL3106` at the empty `;` or recovered statement semicolon |
 
-- Class templates compile cleanly in build 6416 (contrary to the reference's error 359 note);
-  our checker accepts them and treats template parameters permissively (no instantiation
-  validation yet).
+- Class templates compile cleanly in build 6416 (contrary to the reference's error 359 note).
+  MetaEditor validates template member bodies only when a concrete `Type<Args>` is used
+  (`oracle/probes/TemplateInstantiationProbe{,2,3,4}.mq5`): never-used invalid templates emit no
+  errors, each used instantiation substitutes its arguments and checks all fields and methods,
+  and direct-initialization (`Box<int> c(2);`) resolves concrete constructors. Our table creates
+  synthetic concrete `TypeDef`/`FuncDef` definitions per `(origin, arguments)`, runs scope
+  resolution and type checking for each instantiation and reports object-by-value parameters,
+  invalid operators and missing members at the template definition spans. Residual differences
+  are only diagnostic cascades/counts on the same line (e.g. MetaEditor additionally emits
+  error 232 at `.` and error 152 after an undeclared member, and reports unknown template
+  arguments only until earlier errors stop compilation).
 - Semantic diagnostic locations match MetaEditor's line and column across the corpus: the AST
   retains operator, member-name, index-bracket, array-dimension and declaration-name spans, and
   the checker uses the offending argument, member, operator or dimension in its report.
@@ -606,13 +620,16 @@ against MetaEditor:
   it; recorded in `known-differences.md`. Enum-sized arrays (`int Table[SIZE_LARGE];`) compile.
 - Stage 2 implementation scope: `scope::resolve` is the separate binding pass (uses keyed by
   spans, local slots, lexical scopes, class members/`this`, namespaces, enum constants,
-  warnings); `check::table` collects types/functions/globals/builtins and class/namespace
-  lookup; `check::checker` type-checks all statements/expressions, overloads (including
-  templates with explicit or deduced type arguments), references/`const`, class access and
-  operator overloads, function pointers, arrays/initializers, enum constants, constant folding
-  (Map by `ExprId`, plus global/local constants), `sizeof`, and computes approximate struct
-  layout offsets/sizes for the primitive layout model (layout in bytes is inferred; exact
-  packing is still to be measured on MT5 in stage 3).
+  warnings), and resolves concrete class-template method bodies lazily on instantiation;
+  `check::table` collects types/functions/globals/builtins and class/namespace lookup and
+  builds synthetic concrete `TypeDef`/`FuncDef` copies for each class-template instantiation;
+  `check::checker` type-checks all statements/expressions, overloads (including templates with
+  explicit or deduced type arguments), references/`const`, class access and operator overloads,
+  function pointers, arrays/initializers, enum constants, constant folding (Map by `ExprId`,
+  plus global/local constants), semantic warnings (non-boolean conditions, narrowing and
+  constant truncation, implicit string/number conversions, unused expressions, shift counts),
+  `sizeof`, and computes approximate struct layout offsets/sizes for the primitive layout
+  model (layout in bytes is inferred; exact packing is still to be measured on MT5 in stage 3).
 
 **Stage 3 runtime implementation (2026-12-23).** `lower::lower` binds every call site to a
 `CallTarget` (concrete `FunctionId`, method, `BuiltinId` or string method), flattens struct
