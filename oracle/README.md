@@ -203,6 +203,25 @@ Not measured by these probes (still in `docs/known-differences.md`): runtime dia
 dynamic integer division by zero, allocator-dependent `StringBufferLen`, and extreme
 `NormalizeDouble` digits beyond the common 0-8 range.
 
+### UTF-16 strings and chart property applicability (MetaTrader 5 build 6416, 2026-12-30)
+
+Original runtime probes `Utf16StringProbe.mq5` and `Utf16StringProbe2.mq5` measured UTF-16
+code-unit string semantics: length/indexing/slicing/find/replace/split/format widths and
+precision, surrogate-pair splitting and lone surrogates, embedded NUL/zero behaviours, destination
+offset/count rules for `StringToShortArray`/`StringToCharArray` and terminator handling in
+`ShortArrayToString`/`CharArrayToString`, CP1252/ANSI char-array bytes, ASCII-only trim set,
+simple one-unit case mapping, and negative `StringSubstr` starts. Outputs are in
+`oracle/measurements/utf16_string_probe.txt` and `utf16_string_probe2.txt`, pinned by
+`tests/utf16_strings.rs`.
+
+Original runtime probes `ChartPropertyApplicabilityProbe2.mq5` and
+`ChartPropertyApplicabilityProbe3.mq5` measured the full 40-object-type x property applicability
+matrix with `ObjectGetInteger` last errors, object defaults, `OBJPROP_TYPE` read-only set
+behaviour, all object/property constant values (notably the measured `OBJPROP_ARROWCODE=1008` and
+`OBJPROP_FILL=1031`), and arrow-code applicability/value changes for arrow types. Outputs are in
+`oracle/measurements/chart_property_probe2.txt` and `chart_property_probe3.txt`, pinned by
+`tests/chart_objects.rs`.
+
 ## Buffers, objects and screenshots (stages 4-5)
 
 Original helpers:

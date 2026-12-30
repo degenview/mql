@@ -134,7 +134,7 @@ Reason is shown for every `R`/`W` and for deferred items.
 | --- | --- | --- |
 | `bool`, `char`, `uchar`, `short`, `ushort`, `int`, `uint`, `long`, `ulong` | S1–S3 | Widths and conversions in §6. |
 | `float`, `double` | S1–S3 | IEEE 754; formatting measured. |
-| `string` | S1–S3 | Unicode; indexing/`StringLen` width measured (UTF-16 code units or code points). |
+| `string` | S1–S3 | Measured UTF-16 code-unit sequence (length/indexing/slicing/find/replace/split/format/arrays); lone surrogates and embedded NULs are preserved where MT5 preserves them. |
 | `datetime`, `color` | S1–S3 | 64-bit seconds since 1970-01-01; colour as integer RGB bytes. |
 | `enum` (including built-in enums) | S1–S3 | Integer-backed; member names and values. |
 | `struct`, `class` | S1–S3 | Value structs; automatic class objects (default/implicit constructors) and pointer objects with `new`/`delete`. |
@@ -248,7 +248,7 @@ Reason is shown for every `R`/`W` and for deferred items.
   `int`/`uint` 32-bit, `long`/`ulong` 64-bit. `bool` is true/false. `float` is 32-bit IEEE 754,
   `double` 64-bit. `datetime` is 64-bit unsigned seconds since 1970-01-01 (documented range
   1970–3000). `color` is 4 bytes with an ignored byte and B/G/R components; integer form is
-  `0x00BBGGRR` (red in the low byte). `string` is Unicode.
+  `0x00BBGGRR` (red in the low byte). `string` is a UTF-16 code-unit sequence.
 - Integer literals: decimal, `0x` hex, `B'…'` binary. Float literals: decimal point/exponent.
   Character literals: single quotes, escapes, values 0…65535, type `ushort`. String literals:
   double quotes, escapes, adjacent-literal concatenation, `NULL` becomes an empty string. Date
@@ -274,8 +274,8 @@ Reason is shown for every `R`/`W` and for deferred items.
 **[to measure]** signed overflow behaviour (wrap vs other), integer division by zero at run
 time (diagnostic vs value), shift counts ≥ width, `uint` promotion corners, exact
 `DoubleToString`/`Print`/`NormalizeDouble` output and rounding, datetime string formats,
-string UTF-16 vs code-point semantics and the 65534/65535 length limits, float precision in
-mixed expressions. Stage 3 measures each on MT5 and records the result.
+extreme string length limits beyond the measured 65536, float precision in mixed expressions.
+Stage 3 measures each on MT5 and records the result.
 
 ## 7. Scoping and names
 
@@ -680,6 +680,21 @@ on the Windows VM and wrote their results to `oracle/measurements/` (`probe*.txt
   tie. Non-existent guessed methods and built-ins (`String` `.Len`/`.ToLower`/`.ToUpper`/`.Trim`/
   `.Double`/`.Integer`/`.Time`, `TimeDay`/`TimeHour`/... part functions and
   `PlotIndexGetDouble`/`PlotIndexGetString`) were removed from the catalogue.
+- UTF-16 string semantics are measured by `Utf16StringProbe.mq5`/`Utf16StringProbe2.mq5`
+  (build 6416, 2026-12-30, pinned in `tests/utf16_strings.rs`): strings are explicit-length UTF-16
+  code-unit sequences; `StringLen`/`.Length`, `Substr`, `Find`, `Replace`, `Split`, `Format` width/precision and `Compare` operate on 16-bit code units, with surrogate pairs kept as
+  two units and lone surrogates preserved by `StringSubstr`/`StringSetCharacter`;
+  `StringGetCharacter`/`StringSetCharacter` use UTF-16 units (code truncated to 16 bits, negative
+  index returns 0, setting 0 truncates at that unit); negative `StringSubstr` start counts from
+  the end; empty needles return -1 and empty/NUL separators do not split. `StringToShortArray` and
+  `StringToCharArray` take a destination start offset and copy count including the terminator when
+  requested, returning the copied count; `ShortArrayToString` stops at NUL and copies UTF-16 units,
+  while `CharArrayToString` interprets bytes through the measured Windows-1252/ANSI mapping
+  (unrepresentable UTF-16 units become `?`; surrogate pairs become two `?`). `StringTrimLeft/Right`
+  remove only tab/LF/CR/space (not VT/FF or non-ASCII spaces); `StringToLower/Upper` use one-unit
+  simple case mapping (`ß` and `İ` stay unchanged), and comparisons order decoded scalar values
+  after simple case folding. Internal strings outside valid Unicode scalar sequences are stored as
+  a wide-code-unit variant, keeping ordinary strings as Rust `String` for host/API compatibility.
 - Colours now carry all 140 measured `clr*` names/values (canonical names `clrAqua`/`clrFuchsia`
   for aliases), `ColorToString(..., true)`/implicit colour-to-string/`Print` return the canonical
   name or `R,G,B`. `StringToColor` matches the measured parser (`ColorStringProbe.mq5` through
@@ -799,7 +814,16 @@ chart's whole bar positions rather than clock seconds (weekend gaps preserve bar
 trend rays extrapolate one side at a time, channels expose lines 0 and 1 (line 1 starts at the
 third anchor with the first line's span), Fibo/Gann line 0 behave as lines, raw anchor prices
 return anchor times, and missing/unsupported/invalid cases return 0 with measured last-error
-codes 4101/4204/4205. `tests/chart_lines.rs` pins the 2026-12-28 `ChartLinesProbe.mq5` results:
+codes 4101/4204/4205. `ChartPropertyApplicabilityProbe2.mq5`/`ChartPropertyApplicabilityProbe3.mq5` (2026-12-30,
+build 6416) measured every `OBJPROP_*` applicability set across all 40 declared object types and
+the `OBJPROP_ARROWCODE=1008` constant; `tests/chart_objects.rs` pins the full matrix:
+`ObjectGet*` on a mapped-but-inapplicable property returns the neutral `0`/`0.0`/`""` value and
+sets `_LastError=4203` (for example `OBJPROP_ANGLE` on `OBJ_ARROWED_LINE`), while `ObjectSet*`
+keeps MT5's true return and `ObjectSetInteger(..., OBJPROP_TYPE, ...)` returns `false` with
+`_LastError=4003`; level properties apply to Gann/Fibo types, font/size to text/button/edit,
+rays/angle/anchor/geometry/fill/border/read-only properties follow the measured type sets.
+`OBJPROP_FILL`, `OBJPROP_TIMEFRAMES` and `OBJPROP_ARROWCODE` are mapped properties now.
+`tests/chart_lines.rs` pins the 2026-12-28 `ChartLinesProbe.mq5` results:
 `OBJ_REGRESSION` and `OBJ_STDDEVCHANNEL` fit closes by least squares on bars containing the
 anchor range, expose the fitted line as id 0 and upper/lower lines as ids 1/2 at the largest
 close residual or the population standard deviation of closes respectively, treat reversed
@@ -980,8 +1004,9 @@ stage shown and the answer recorded here / in `known-differences.md`.
    `Print`/`PrintFormat`/`DoubleToString`/`NormalizeDouble` exact outputs and rounding; `float`
    precision in mixed expressions; colour/datetime arithmetic and formatting. (Incomplete hex
    `0x` measured as warning 36 with value 0; see §12.)
-4. **Strings (stage 3):** UTF-16 code units vs Unicode code points for `StringLen`, indexing,
-   `StringSetCharacter` on surrogate pairs, max length and truncation behaviour.
+4. **Strings (stage 3):** UTF-16 code-unit length/indexing/slicing/arrays/format/compare and
+   surrogate-pair behaviour are measured (`Utf16StringProbe{,2}.mq5`); extreme string lengths
+   beyond the measured 65536 remain unprobed.
    (Incomplete hex `0x` measured accepted with warning 36; see §12.)
 5. **Error state (stages 3/4):** codes for array out-of-range, divide-by-zero and series-not-
    available (absent from the official error table); which builtins set/clear `_LastError` on
