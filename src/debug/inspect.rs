@@ -392,6 +392,10 @@ pub(crate) fn summarize(env: &Env<'_, '_>, value: &Value, depth: usize) -> Strin
         Value::Uint(number) => number.to_string(),
         Value::Float(number) => format_double_default(*number),
         Value::String(text) => format!("\"{text}\""),
+        Value::StringUtf16(units) => format!(
+            "\"{}\"",
+            crate::runtime::value::units_to_lossy_string(units)
+        ),
         Value::Color(color) => format_color(*color),
         Value::Datetime(time) => format_datetime(*time),
         Value::Function(id) => format!("<function {id}>"),
@@ -479,6 +483,7 @@ pub(crate) fn summarize(env: &Env<'_, '_>, value: &Value, depth: usize) -> Strin
 pub(crate) fn template_text(env: &Env<'_, '_>, value: &Value) -> String {
     match value {
         Value::String(text) => text.clone(),
+        Value::StringUtf16(units) => crate::runtime::value::units_to_lossy_string(units),
         other => summarize(env, other, 0),
     }
 }
@@ -510,7 +515,7 @@ pub(crate) fn value_type_name(env: &Env<'_, '_>, value: &Value) -> String {
         Value::Int(_) => "int".to_owned(),
         Value::Uint(_) => "uint".to_owned(),
         Value::Float(_) => "double".to_owned(),
-        Value::String(_) => "string".to_owned(),
+        Value::String(_) | Value::StringUtf16(_) => "string".to_owned(),
         Value::Color(_) => "color".to_owned(),
         Value::Datetime(_) => "datetime".to_owned(),
         Value::Array(_) => "array".to_owned(),

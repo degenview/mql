@@ -217,6 +217,7 @@ impl Evaluator<'_, '_, '_> {
                     Value::Int(_) | Value::Uint(_) | Value::Float(_) | Value::Color(_) => 4,
                     Value::Datetime(_) => 8,
                     Value::String(text) => text.len() + 1,
+                    Value::StringUtf16(units) => units.len().saturating_mul(2) + 2,
                     _ => 0,
                 };
                 Ok(Value::Int(size as i64))
@@ -449,8 +450,14 @@ impl Evaluator<'_, '_, '_> {
                 for arg in args {
                     values.push(self.eval(*arg, depth + 1)?);
                 }
+                let receiver = match receiver {
+                    Value::String(text) => {
+                        Value::StringUtf16(crate::runtime::value::encode_units(&text))
+                    }
+                    other => other,
+                };
                 match receiver {
-                    Value::String(mut text) => {
+                    Value::StringUtf16(mut text) => {
                         let Some(method) = StringMethodId::from_name(&method_name) else {
                             return Err(format!("Unknown string method '{method_name}'."));
                         };
@@ -604,7 +611,10 @@ fn binary_result_type(op: BinaryOp, left: &Value, right: &Value) -> Type {
         | BinaryOp::Ge
         | BinaryOp::LogAnd
         | BinaryOp::LogOr => Type::Bool,
-        BinaryOp::Add if matches!(left, Value::String(_)) || matches!(right, Value::String(_)) => {
+        BinaryOp::Add
+            if matches!(left, Value::String(_) | Value::StringUtf16(_))
+                || matches!(right, Value::String(_) | Value::StringUtf16(_)) =>
+        {
             Type::String
         }
         BinaryOp::Div | BinaryOp::Mod | BinaryOp::Mul | BinaryOp::Sub | BinaryOp::Add => {
