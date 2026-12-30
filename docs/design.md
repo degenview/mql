@@ -812,6 +812,23 @@ fixture (`builtin_sar_warmup_eurusd_h1.txt`), and a 600-bar history
 changes. `CopySeries` copies the fields selected by `COPY_RATES_*` flags into the caller's
 arrays in `MqlRates` field order.
 
+**Series and handle error states (2026-12-30, build 6416).** `SeriesErrorsProbe.mq5`,
+`IndicatorHandleErrorsProbe.mq5` and `SymbolPropertyProbe.mq5` measured the failure contract:
+missing symbols on series functions set `4301` and invalid/missing periods `4401`;
+`CopyRates` and the copy-array family return -1 with `4003` for count <= 0 and `4401` for a
+negative start; `CopySeries` returns -1 without changing last error for a missing symbol/period
+or bad count/start; `i*` series shifts outside history set `4401`, `iBarShift` clamps a future
+target to shift 0, and `iHighest`/`iLowest` treat count <= 0 as all available bars and set
+`4401` for an invalid start. `SymbolInfo*` uses the measured valid per-kind property id sets:
+missing symbols set `4301`, invalid property ids `4303`, and `SymbolInfoTick` on a missing
+symbol returns false, sets `4302` and leaves the output tick untouched. Handle creation sets
+`4302` for a missing symbol, `4805` for an invalid timeframe, `4002` for zero/negative indicator
+periods and `4802` for a missing or failed `iCustom`; invalid/released handles set `4807` in
+`BarsCalculated`, `CopyBuffer` and `IndicatorRelease`. `CopyBuffer` sets `4806` for a bad buffer
+index or unselectable start and `4003` for count <= 0; date-range copies with a start time past
+the last bar copy the last `count` bars. This contract is pinned by `tests/series_errors.rs`
+against `oracle/measurements/{series_errors,indicator_handle_errors,symbol_property}_probe.txt`.
+
 **Stage 5 crate core (in progress, 2026-12-23).** `runtime::chart` holds neutral
 `ChartObject` records (name, chart id, subwindow, object type, anchor points, integer/double/
 string property maps) and `ChartState` (chart property maps and redraw counter). Builtins

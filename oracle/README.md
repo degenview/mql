@@ -267,6 +267,25 @@ Further build-6416 probes measured object lifecycle/ordering and chart property 
 These fixtures are pinned by `tests/chart_objects.rs` (using a host that supplies the measured
 chart window metrics and program name for `ChartGet*`).
 
+### Series, symbol-info and indicator-handle errors (MetaTrader 5 build 6416, 2026-12-30)
+
+Original runtime probes measured series/copy/symbol and indicator handle failure behavior:
+
+- `SeriesErrorsProbe.mq5` — `Bars`, `SeriesInfoInteger`, `CopyRates`/`CopyTime`/`CopyOpen`/
+  `CopyHigh`/`CopyLow`/`CopyClose`/`CopyTickVolume`/`CopyRealVolume`/`CopySpread`, `CopySeries`,
+  `iTime`/`iClose`/`iOpen`/`iHigh`/`iLow`/`iVolume`/`iRealVolume`/`iSpread`, `iBarShift`,
+  `iHighest`/`iLowest` and `SymbolInfo*` return values and last errors for missing symbols,
+  invalid periods/properties, bad starts/counts and future times; output
+  `oracle/measurements/series_errors_probe.txt`.
+- `IndicatorHandleErrorsProbe.mq5` — built-in and custom handle creation validation (missing
+  symbol, bad period, zero/negative indicator periods, missing custom indicator), invalid and
+  released handles, `BarsCalculated`, `CopyBuffer` buffer/start/count failures and
+  `IndicatorRelease`; output `oracle/measurements/indicator_handle_errors_probe.txt`.
+- `SymbolPropertyProbe.mq5` — valid property ids for `SymbolInfoDouble`/`Integer`/`String` and
+  `CopySeries` count/start edge cases; output `oracle/measurements/symbol_property_probe.txt`.
+
+All three fixtures are pinned by `tests/series_errors.rs`.
+
 ## Buffers, objects and screenshots (stages 4-5)
 
 Original helpers:
