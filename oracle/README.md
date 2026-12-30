@@ -239,6 +239,34 @@ measured the remaining defaults and setter rules:
 All four outputs are pinned by `tests/chart_objects.rs` together with the applicability matrix
 and property-constant fixtures.
 
+Further build-6416 probes measured object lifecycle/ordering and chart property functions:
+
+- `ObjectLifecycleErrorsProbe.mq5` — object create/delete/find/name/total/delete-all/move/set/get
+  error codes and return values, including missing objects, bad chart ids, invalid types/names
+  and out-of-range positions; output `oracle/measurements/object_lifecycle_probe.txt`.
+- `ObjectLifecycleFollowupProbe.mq5` — duplicate creation updating anchors in place while
+  preserving type/properties, subwindow arguments, name lengths and move point indices; output
+  `oracle/measurements/object_lifecycle_followup_probe.txt`.
+- `ObjectNameOrderProbe.mq5` — 63-character object-name truncation, collision after truncation
+  and alphabetical `ObjectName` order; output
+  `oracle/measurements/object_name_order_probe.txt`.
+- `ChartPropertyDefaultsProbe.mq5` — getter validity and defaults for property ids `0..=130`
+  across integer/double/string getters, subwindow modifiers and bad chart ids; output
+  `oracle/measurements/chart_property_defaults_probe.txt`.
+- `ChartPropertySetProbe.mq5` — broad setter scan across property ids `0..=130` recording
+  return values, errors and read-back; output
+  `oracle/measurements/chart_property_set_probe.txt` (reference scan; state-dependent geometry
+  lines are covered by the targeted probe).
+- `ChartPropertyTargetedProbe.mq5` — isolated setter/restore behavior, wrong-kind setters,
+  read-only/derived properties and boundary/invalid ids; output
+  `oracle/measurements/chart_property_targeted_probe.txt`.
+- `ChartExtraConstantsProbe.mq5` — `CHART_COMMENT=20`, `CHART_COLOR_BID=30`,
+  `CHART_COLOR_ASK=31`, comment set/get and 3-argument/4-argument `ChartSetInteger(CHART_SCALE)`
+  forms; output `oracle/measurements/chart_extra_constants_probe.txt`.
+
+These fixtures are pinned by `tests/chart_objects.rs` (using a host that supplies the measured
+chart window metrics and program name for `ChartGet*`).
+
 ## Buffers, objects and screenshots (stages 4-5)
 
 Original helpers:

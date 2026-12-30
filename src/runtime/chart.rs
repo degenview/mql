@@ -2,6 +2,8 @@
 
 use std::collections::BTreeMap;
 
+use super::host::ChartMetrics;
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct ChartObject {
     pub name: String,
@@ -56,6 +58,11 @@ pub struct ChartState {
     pub text_font_set: bool,
 }
 
+/// Object type ids accepted by `ObjectCreate` (MetaTrader 5 build 6416).
+pub fn object_type_valid(object_type: i32) -> bool {
+    matches!(object_type, 0..=26 | 31 | 32 | 100..=110)
+}
+
 /// Object types mapped to DegenView's neutral drawing shapes in Stage 5.
 pub fn object_type_supported(object_type: i32) -> bool {
     matches!(
@@ -101,6 +108,7 @@ pub fn object_property_supported(property: i32) -> bool {
     matches!(
         property,
         0..=10
+            | 12
             | 200..=208
             | 1001
             | 1002
@@ -397,6 +405,177 @@ pub fn object_default_double(
             _ => 0.0,
         },
         _ => 0.0,
+    }
+}
+
+pub fn chart_integer_property_valid(property: i32) -> bool {
+    matches!(property, 0..=57 | 100..=111 | 113..=118)
+}
+
+pub fn chart_double_property_valid(property: i32) -> bool {
+    matches!(property, 0..=57 | 100..=111 | 113..=118)
+}
+
+pub fn chart_string_property_valid(property: i32) -> bool {
+    matches!(property, 0..=56 | 100..=111 | 113..=118)
+}
+
+pub fn chart_property_modifier_valid(property: i32, modifier: i32) -> bool {
+    if matches!(property, 57 | 108 | 109) {
+        modifier == 0
+    } else {
+        true
+    }
+}
+
+pub fn chart_property_storage_modifier(property: i32, modifier: i32) -> i32 {
+    if matches!(property, 102 | 107 | 110) {
+        modifier
+    } else {
+        0
+    }
+}
+
+pub fn chart_integer_property_writable(property: i32) -> bool {
+    matches!(
+        property,
+        0 | 1 | 2 | 4 | 5 | 6 | 7 | 10 | 12..=19 | 21..=34 | 37 | 38..=40 | 44 | 46 | 48 | 52..=56
+            | 118
+    )
+}
+
+pub fn chart_integer_set_error(property: i32) -> bool {
+    matches!(
+        property,
+        100 | 101 | 102 | 103 | 104 | 105 | 106 | 110 | 111 | 112 | 115 | 116 | 117
+    )
+}
+
+pub fn chart_double_property_writable(property: i32) -> bool {
+    matches!(property, 3 | 8 | 9 | 11)
+}
+
+pub fn chart_double_set_error(property: i32) -> bool {
+    matches!(property, 108 | 109)
+}
+
+pub fn chart_string_set_error(property: i32) -> bool {
+    matches!(property, 113 | 114)
+}
+
+pub fn chart_default_integer(property: i32, modifier: i32, metrics: &ChartMetrics) -> i64 {
+    match property {
+        0 => 1,
+        1 => 0,
+        2 => 0,
+        3 => 0,
+        4 => 1,
+        5 => 4,
+        6 => 0,
+        7 => 0,
+        8 => 0,
+        9 => 0,
+        10 => 0,
+        11 => 0,
+        12 => 0,
+        13 => 1,
+        14 => 0,
+        15 => 0,
+        16 => 0,
+        17 => 1,
+        18 => 3,
+        19 => 0,
+        20 => 0,
+        21 => 0,
+        22 => 16_777_215,
+        23 => 10_061_943,
+        24 => 3_329_330,
+        25 => 65_280,
+        26 => 65_280,
+        27 => 65_280,
+        28 => 0,
+        29 => 16_777_215,
+        30 => 10_061_943,
+        31 => 255,
+        32 => 49_152,
+        33 => 255,
+        34 => 1,
+        35 => 1,
+        36 => 1,
+        37 => 1,
+        38 => 0,
+        39 => 0,
+        40 => 0,
+        41 => 0,
+        42 => 1,
+        43 => 1,
+        44 => 0,
+        45 => 1,
+        46 => 1,
+        47 => 1,
+        48 => 0,
+        49 => 1,
+        50 => 1,
+        51 => 1,
+        52 => 0,
+        53 => 0,
+        54 => 0,
+        55 => 0,
+        56 => 1,
+        57 => 0,
+        100 => metrics.visible_bars,
+        101 => i64::from(metrics.windows_total),
+        102 => {
+            if modifier == 0 && metrics.windows_total > 0 {
+                1
+            } else {
+                0
+            }
+        }
+        103 => metrics.window_handle,
+        104 => metrics.first_visible_bar,
+        105 => metrics.width_in_bars,
+        106 => metrics.width_in_pixels,
+        107 => {
+            if modifier == 0 {
+                metrics.height_in_pixels
+            } else {
+                0
+            }
+        }
+        108 | 109 => 0,
+        110 => {
+            if modifier == 0 {
+                metrics.window_y_distance
+            } else {
+                0
+            }
+        }
+        111 => 0,
+        113 => 0,
+        114 => 0,
+        115 => 0,
+        116 => 0,
+        117 => -1,
+        118 => 1,
+        _ => 0,
+    }
+}
+
+pub fn chart_default_double(property: i32, metrics: &ChartMetrics) -> f64 {
+    match property {
+        3 => metrics.shift_size,
+        8 | 109 => metrics.price_max,
+        9 | 108 => metrics.price_min,
+        11 => 1.0,
+        _ => 0.0,
+    }
+}
+
+pub fn chart_default_string(property: i32, metrics: &ChartMetrics) -> &str {
+    match property {
+        114 => &metrics.program_name,
+        _ => "",
     }
 }
 

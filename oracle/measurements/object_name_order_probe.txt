@@ -1,0 +1,12 @@
+long64.create=1,0
+long64.name=63,0,xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+long64.find64=0,0
+long64.find63=0,0
+long64.del63=1,0,0
+same63.create=1,0,1,0,1
+same63.name0=63,xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx,0
+long512.create=1,0,63
+order.0=Alpha,0
+order.1=Middle,0
+order.2=Zeta,0
+done=1
