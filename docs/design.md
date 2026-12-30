@@ -839,6 +839,24 @@ keeps MT5's true return and `ObjectSetInteger(..., OBJPROP_TYPE, ...)` returns `
 `_LastError=4003`; level properties apply to Gann/Fibo types, font/size to text/button/edit,
 rays/angle/anchor/geometry/fill/border/read-only properties follow the measured type sets.
 `OBJPROP_FILL`, `OBJPROP_TIMEFRAMES` and `OBJPROP_ARROWCODE` are mapped properties now.
+`ObjectLifecycleErrorsProbe.mq5`, `ObjectLifecycleFollowupProbe.mq5` and
+`ObjectNameOrderProbe.mq5` measured lifecycle errors and catalogue ordering: object names are
+truncated to 63 characters and duplicate creation succeeds by updating existing anchor points
+while keeping the object type and properties, `ObjectName` enumerates names alphabetically,
+empty names fail with 5040, invalid object types and negative subwindows with 4003, bad charts
+with 4101, missing-object getters/name lookups with 4203/4202, while missing-object delete,
+move and set and out-of-range move indices return true without error; this is pinned against
+`oracle/measurements/{object_lifecycle,object_lifecycle_followup,object_name_order}_probe.txt`.
+`ChartPropertyDefaultsProbe.mq5`, `ChartPropertyTargetedProbe.mq5`,
+`ChartExtraConstantsProbe.mq5` and the broader `ChartPropertySetProbe.mq5` measured chart
+property getters, defaults, setter validation and error codes: valid property id groups are
+`0..=57`, `100..=111` and `113..=118` (string getters exclude 57), invalid ids and bad charts
+return 4109/4101, static defaults cover chart mode/flags/colors/scale and property flags,
+host-dependent geometry/price/shift/handle/program-name values come from
+`Host::chart_metrics()`, read-only ids reject setters with 4109, unknown/wrong-kind setters
+return true without storing, and `CHART_COMMENT=20`, `CHART_COLOR_BID=30`,
+`CHART_COLOR_ASK=31` were measured; fixtures live in
+`oracle/measurements/{chart_property_defaults,chart_property_targeted,chart_property_set,chart_extra_constants}_probe.txt`.
 `ChartObjectDefaultsProbe.mq5`, `ChartObjectSetProbe.mq5`, `ChartObjectExtendedPropProbe.mq5`
 and `ChartObjectLevelsProbe.mq5` (2026-12-30, build 6416) then measured the defaults and setter
 rules for all 40 object types: colors/styles/widths, timeframes, hidden, z-order, type, font
@@ -995,20 +1013,25 @@ returns and `_LastError` effects are tested per function when implemented.
   constants covering chart modes/flags/window properties, object offsets/scales/periods/symbol
   trade/swap/volume properties, terminal/MQL info properties, `STO_LOWHIGH`, arrow codes and
   `ERR_*` values (pinned by `tests/builtin_constants.rs`); `FinalDetailsProbe.mq5` confirmed
-  `VOLUME_TICK=0`/`VOLUME_REAL=1`. The `Host` trait exposes `chart_has_window`,
-  `chart_time_price_to_xy`, `chart_xy_to_time_price`, `chart_set_symbol_period` and `text_size`
+  `VOLUME_TICK=0`/`VOLUME_REAL=1`. `ChartExtraConstantsProbe.mq5` confirmed `CHART_COMMENT=20`,
+  `CHART_COLOR_BID=30` and `CHART_COLOR_ASK=31`. The `Host` trait exposes `chart_has_window`,
+  `chart_time_price_to_xy`, `chart_xy_to_time_price`, `chart_set_symbol_period`,
+  `chart_metrics` (window/bars/pixel/price/shift geometry used by `ChartGet*`) and `text_size`
   hooks so the embedding app supplies chart pixels and font metrics; defaults keep the crate
-  deterministic (unavailable geometry/metrics produce false/4107).
+  deterministic (one window, zero metrics; unavailable geometry/metrics produce false/4107).
 - **Chart:** `ChartRedraw`, `ChartID`, `ChartSymbol`, `ChartPeriod`, `ChartSetSymbolPeriod`,
   `ChartFirst`, `ChartNext`, `ChartWindowFind`, `ChartWindowOnDropped`/`ChartXOnDropped`/
   `ChartYOnDropped`/`ChartPriceOnDropped`/`ChartTimeOnDropped`, `ChartTimePriceToXY`,
   `ChartXYToTimePrice`, `TextSetFont`, `TextGetSize`, `ChartGetInteger`/`Double`/`String` and
   `ChartSet*` for allow-listed properties (including measured `CHART_WINDOWS_TOTAL`, chart color
-  and bid/ask constants); the host exposes one chart, so `ChartFirst` is the current chart id,
-  `ChartNext` returns `-1`, unknown chart ids set 4101, `ChartSetSymbolPeriod` asks the host
-  hook (default accepts valid chart ids), `ChartTimePriceToXY`/`ChartXYToTimePrice` call host
-  pixel geometry hooks (unavailable geometry returns false/4107), and `TextSetFont`/
-  `TextGetSize` keep font state and ask host metrics; everything else `MQL7xxx`.
+  and bid/ask constants, static measured defaults, validity/error codes 4101/4109, read-only
+  setter rejection and ignored unknown/wrong-kind setters); the host exposes one chart, so
+  `ChartFirst` is the current chart id, `ChartNext` returns `-1`, unknown chart ids set 4101,
+  `ChartSetSymbolPeriod` asks the host hook (default accepts valid chart ids),
+  `ChartTimePriceToXY`/`ChartXYToTimePrice` call host pixel geometry hooks (unavailable
+  geometry returns false/4107), `ChartGet*` reads host-supplied window geometry through
+  `chart_metrics`, and `TextSetFont`/`TextGetSize` keep font state and ask host metrics;
+  everything else `MQL7xxx`.
 - **Mapped `ENUM_OBJECT`:** `OBJ_HLINE`, `OBJ_VLINE`, `OBJ_TREND`, `OBJ_TRENDBYANGLE`,
   `OBJ_ARROWED_LINE`, `OBJ_REGRESSION`, `OBJ_STDDEVCHANNEL`, `OBJ_RECTANGLE`,
   `OBJ_TEXT`, `OBJ_LABEL`, `OBJ_ARROW_UP`, `OBJ_ARROW_DOWN`,

@@ -1,10 +1,14 @@
 //! Built-in functions implemented by the stage 3 runtime.
 
 use super::chart::{
-    ChartObject, object_default_double, object_default_integer, object_default_string,
-    object_level_count, object_point, object_property_applicable,
+    ChartObject, chart_default_double, chart_default_integer, chart_default_string,
+    chart_double_property_valid, chart_double_property_writable, chart_double_set_error,
+    chart_integer_property_valid, chart_integer_property_writable, chart_integer_set_error,
+    chart_property_modifier_valid, chart_property_storage_modifier, chart_string_property_valid,
+    chart_string_set_error, object_default_double, object_default_integer, object_default_string,
+    object_level_count, object_point, object_point_capacity, object_property_applicable,
     object_property_modifier_applicable, object_property_name, object_property_supported,
-    object_type_name, object_type_supported,
+    object_type_name, object_type_supported, object_type_valid,
 };
 use super::host::{Bar, Host};
 use super::indicator::{
@@ -2901,6 +2905,32 @@ pub(crate) fn invoke(
         ObjectCreate => {
             let (chart_id, name, mut idx) = parse_chart_and_name(interp, args, span)?;
             let object_type = integer(args, idx, span)? as i32;
+            idx += 1;
+            let window = optional_integer(args, idx, 0, span)? as i32;
+            idx += 1;
+            let mut points = Vec::new();
+            while idx + 1 < args.len() {
+                let time = integer(args, idx, span)?;
+                let price = number(args, idx + 1, span)?;
+                points.push((time, price));
+                idx += 2;
+            }
+            if chart_id != interp.host_ref().chart_id() {
+                interp.set_last_error(4101);
+                return Ok(Value::Bool(false));
+            }
+            if !object_type_valid(object_type) {
+                interp.set_last_error(4003);
+                return Ok(Value::Bool(false));
+            }
+            if name.is_empty() {
+                interp.set_last_error(5040);
+                return Ok(Value::Bool(false));
+            }
+            if window < 0 {
+                interp.set_last_error(4003);
+                return Ok(Value::Bool(false));
+            }
             if !object_type_supported(object_type) {
                 push_chart_warning(
                     interp,
@@ -2912,21 +2942,15 @@ pub(crate) fn invoke(
                     ),
                 )?;
             }
-            idx += 1;
-            let window = optional_integer(args, idx, 0, span)? as i32;
-            idx += 1;
-            let mut points = Vec::new();
-            while idx + 1 < args.len() {
-                let time = integer(args, idx, span)?;
-                let price = number(args, idx + 1, span)?;
-                points.push((time, price));
-                idx += 2;
+            if let Some(index) = find_object_index(interp, chart_id, &name) {
+                if let Some(object) = interp.chart.objects.get_mut(index) {
+                    object.points = points;
+                }
+                interp.push_output(RuntimeOutput::ChartObjectChanged(name))?;
+                return Ok(Value::Bool(true));
             }
-            if name.is_empty() || name.chars().count() > 63 {
-                return Ok(Value::Bool(false));
-            }
-            if find_object_index(interp, chart_id, &name).is_some() {
-                return Ok(Value::Bool(false));
+            if !interp.host_ref().chart_has_window(chart_id, window) {
+                return Ok(Value::Bool(true));
             }
             interp.chart.objects.push(ChartObject {
                 name: name.clone(),
@@ -2943,21 +2967,33 @@ pub(crate) fn invoke(
         }
         ObjectDelete => {
             let (chart_id, name, _) = parse_chart_and_name(interp, args, span)?;
+            if chart_id != interp.host_ref().chart_id() {
+                interp.set_last_error(4101);
+                return Ok(Value::Bool(false));
+            }
             if let Some(index) = find_object_index(interp, chart_id, &name) {
                 interp.chart.objects.remove(index);
                 interp.push_output(RuntimeOutput::ChartObjectDeleted(name))?;
-                Ok(Value::Bool(true))
-            } else {
-                Ok(Value::Bool(false))
             }
+            Ok(Value::Bool(true))
         }
         ObjectFind => {
             let (chart_id, name, _) = parse_chart_and_name(interp, args, span)?;
-            Ok(Value::Int(
-                find_object_index(interp, chart_id, &name)
-                    .and_then(|index| interp.chart.objects.get(index))
-                    .map_or(-1, |object| i64::from(object.window)),
-            ))
+            if chart_id != interp.host_ref().chart_id() {
+                interp.set_last_error(4101);
+                return Ok(Value::Int(-1));
+            }
+            if let Some(index) = find_object_index(interp, chart_id, &name) {
+                let window = interp
+                    .chart
+                    .objects
+                    .get(index)
+                    .map_or(0, |object| i64::from(object.window));
+                Ok(Value::Int(window))
+            } else {
+                interp.set_last_error(4202);
+                Ok(Value::Int(-1))
+            }
         }
         ObjectName => {
             let (chart_id, position, type_filter) =
@@ -2975,24 +3011,37 @@ pub(crate) fn invoke(
                 } else {
                     (interp.host_ref().chart_id(), integer(args, 0, span)?, -1)
                 };
-            if position < 0 {
+            if chart_id != -1 && chart_id != interp.host_ref().chart_id() {
+                interp.set_last_error(4101);
                 return Ok(Value::String(String::new()));
             }
-            let mut current = 0i64;
-            for object in &interp.chart.objects {
-                if (object.chart_id == chart_id || chart_id == -1)
-                    && (type_filter == -1 || object.object_type == type_filter)
-                {
-                    if current == position {
-                        return Ok(Value::String(object.name.clone()));
-                    }
-                    current += 1;
-                }
+            if position < 0 {
+                interp.set_last_error(4202);
+                return Ok(Value::String(String::new()));
             }
+            let mut names: Vec<&str> = interp
+                .chart
+                .objects
+                .iter()
+                .filter(|object| {
+                    (object.chart_id == chart_id || chart_id == -1)
+                        && (type_filter == -1 || object.object_type == type_filter)
+                })
+                .map(|object| object.name.as_str())
+                .collect();
+            names.sort_unstable();
+            if let Some(name) = names.get(position as usize) {
+                return Ok(Value::String((*name).to_owned()));
+            }
+            interp.set_last_error(4202);
             Ok(Value::String(String::new()))
         }
         ObjectsTotal => {
             let (chart_id, type_filter) = parse_chart_filter(interp, args, span)?;
+            if chart_id != -1 && chart_id != interp.host_ref().chart_id() {
+                interp.set_last_error(4101);
+                return Ok(Value::Int(0));
+            }
             let count = interp
                 .chart
                 .objects
@@ -3033,6 +3082,10 @@ pub(crate) fn invoke(
             {
                 type_filter = Some(integer(args, idx, span)? as i32);
             }
+            if chart_id != -1 && chart_id != interp.host_ref().chart_id() {
+                interp.set_last_error(4101);
+                return Ok(Value::Int(0));
+            }
             let mut removed_names = Vec::new();
             let mut keep = Vec::new();
             for object in interp.chart.objects.drain(..) {
@@ -3048,6 +3101,7 @@ pub(crate) fn invoke(
                 }
             }
             interp.chart.objects = keep;
+            removed_names.sort_unstable();
             let count = removed_names.len() as i64;
             for name in removed_names {
                 interp.push_output(RuntimeOutput::ChartObjectDeleted(name))?;
@@ -3059,22 +3113,26 @@ pub(crate) fn invoke(
             let point_index = integer(args, idx, span)?;
             let time = integer(args, idx + 1, span)?;
             let price = number(args, idx + 2, span)?;
-            if !(0..=1024).contains(&point_index) {
+            if chart_id != interp.host_ref().chart_id() {
+                interp.set_last_error(4101);
                 return Ok(Value::Bool(false));
             }
             let Some(index) = find_object_index(interp, chart_id, &name) else {
-                return Ok(Value::Bool(false));
+                return Ok(Value::Bool(true));
             };
+            let Some(object) = interp.chart.objects.get(index) else {
+                return Ok(Value::Bool(true));
+            };
+            if point_index < 0
+                || point_index >= i64::from(object_point_capacity(object.object_type))
+            {
+                return Ok(Value::Bool(true));
+            }
+            let modifier = point_index as i32;
             let Some(object) = interp.chart.objects.get_mut(index) else {
-                return Ok(Value::Bool(false));
+                return Ok(Value::Bool(true));
             };
-            let slot = point_index as usize;
-            while object.points.len() <= slot {
-                object.points.push((0, 0.0));
-            }
-            if let Some(point) = object.points.get_mut(slot) {
-                *point = (time, price);
-            }
+            set_object_point(object, modifier, Some(time), Some(price));
             interp.push_output(RuntimeOutput::ChartObjectChanged(name))?;
             Ok(Value::Bool(true))
         }
@@ -3170,6 +3228,15 @@ pub(crate) fn invoke(
         ChartFirst => Ok(Value::Int(interp.host_ref().chart_id())),
         ChartNext => Ok(Value::Int(-1)),
         ChartRedraw => {
+            let chart_id = if args.is_empty() {
+                interp.host_ref().chart_id()
+            } else {
+                normalize_chart_id(interp, integer(args, 0, span)?)
+            };
+            if chart_id != interp.host_ref().chart_id() {
+                interp.set_last_error(4101);
+                return Ok(Value::Void);
+            }
             interp.chart.redraws = interp.chart.redraws.saturating_add(1);
             interp.push_output(RuntimeOutput::ChartRedraw)?;
             Ok(Value::Void)
@@ -3177,44 +3244,75 @@ pub(crate) fn invoke(
         ChartWindowFind => Ok(Value::Int(0)),
         ChartSetInteger => {
             let (chart_id, property) = chart_property_head(interp, args, span)?;
+            if chart_id != interp.host_ref().chart_id() {
+                interp.set_last_error(4101);
+                return Ok(Value::Bool(false));
+            }
             let (modifier, value_index) = if args.len() >= 4 {
                 (integer(args, 2, span)? as i32, 3)
             } else {
                 (0, 2)
             };
             let value = integer(args, value_index, span)?;
-            interp
-                .chart
-                .chart_integers
-                .insert((chart_id, property, modifier), value);
+            if chart_integer_set_error(property) {
+                interp.set_last_error(4109);
+                return Ok(Value::Bool(false));
+            }
+            if chart_integer_property_writable(property) {
+                let stored_modifier = chart_property_storage_modifier(property, modifier);
+                interp
+                    .chart
+                    .chart_integers
+                    .insert((chart_id, property, stored_modifier), value);
+            }
             Ok(Value::Bool(true))
         }
         ChartSetDouble => {
             let (chart_id, property) = chart_property_head(interp, args, span)?;
+            if chart_id != interp.host_ref().chart_id() {
+                interp.set_last_error(4101);
+                return Ok(Value::Bool(false));
+            }
             let (modifier, value_index) = if args.len() >= 4 {
                 (integer(args, 2, span)? as i32, 3)
             } else {
                 (0, 2)
             };
             let value = number(args, value_index, span)?;
-            interp
-                .chart
-                .chart_doubles
-                .insert((chart_id, property, modifier), value);
+            if chart_double_set_error(property) {
+                interp.set_last_error(4109);
+                return Ok(Value::Bool(false));
+            }
+            if chart_double_property_writable(property) {
+                interp
+                    .chart
+                    .chart_doubles
+                    .insert((chart_id, property, modifier), value);
+            }
             Ok(Value::Bool(true))
         }
         ChartSetString => {
             let (chart_id, property) = chart_property_head(interp, args, span)?;
+            if chart_id != interp.host_ref().chart_id() {
+                interp.set_last_error(4101);
+                return Ok(Value::Bool(false));
+            }
             let (modifier, value_index) = if args.len() >= 4 {
                 (integer(args, 2, span)? as i32, 3)
             } else {
                 (0, 2)
             };
             let value = string(args, value_index, span)?;
-            interp
-                .chart
-                .chart_strings
-                .insert((chart_id, property, modifier), value);
+            if chart_string_set_error(property) {
+                interp.set_last_error(4109);
+                return Ok(Value::Bool(false));
+            }
+            if property == 20 {
+                interp
+                    .chart
+                    .chart_strings
+                    .insert((chart_id, property, modifier), value);
+            }
             Ok(Value::Bool(true))
         }
         ChartSetSymbolPeriod => {
@@ -3307,38 +3405,78 @@ pub(crate) fn invoke(
         ChartGetInteger => {
             let (chart_id, property) = chart_property_head(interp, args, span)?;
             let modifier = optional_integer(args, 2, 0, span)? as i32;
-            let value = interp
-                .chart
-                .chart_integers
-                .get(&(chart_id, property, modifier))
-                .copied()
-                .unwrap_or(if property == 46 || property == 101 {
-                    1
-                } else {
-                    0
-                });
+            if chart_id != interp.host_ref().chart_id() {
+                interp.set_last_error(4101);
+                return Ok(Value::Int(0));
+            }
+            if !chart_integer_property_valid(property)
+                || !chart_property_modifier_valid(property, modifier)
+            {
+                interp.set_last_error(4109);
+                return Ok(Value::Int(0));
+            }
+            let stored_modifier = chart_property_storage_modifier(property, modifier);
+            let value = if let Some(value) =
+                interp
+                    .chart
+                    .chart_integers
+                    .get(&(chart_id, property, stored_modifier))
+            {
+                *value
+            } else {
+                let metrics = interp.host_ref().chart_metrics();
+                chart_default_integer(property, modifier, &metrics)
+            };
             Ok(Value::Int(value))
         }
         ChartGetDouble => {
             let (chart_id, property) = chart_property_head(interp, args, span)?;
             let modifier = optional_integer(args, 2, 0, span)? as i32;
-            let value = interp
-                .chart
-                .chart_doubles
-                .get(&(chart_id, property, modifier))
-                .copied()
-                .unwrap_or(0.0);
+            if chart_id != interp.host_ref().chart_id() {
+                interp.set_last_error(4101);
+                return Ok(Value::Float(0.0));
+            }
+            if !chart_double_property_valid(property)
+                || !chart_property_modifier_valid(property, modifier)
+            {
+                interp.set_last_error(4109);
+                return Ok(Value::Float(0.0));
+            }
+            let stored_modifier = chart_property_storage_modifier(property, modifier);
+            let value = if let Some(value) =
+                interp
+                    .chart
+                    .chart_doubles
+                    .get(&(chart_id, property, stored_modifier))
+            {
+                *value
+            } else {
+                let metrics = interp.host_ref().chart_metrics();
+                chart_default_double(property, &metrics)
+            };
             Ok(Value::Float(value))
         }
         ChartGetString => {
             let (chart_id, property) = chart_property_head(interp, args, span)?;
-            let modifier = optional_integer(args, 2, 0, span)? as i32;
-            let value = interp
+            if chart_id != interp.host_ref().chart_id() {
+                interp.set_last_error(4101);
+                return Ok(Value::String(String::new()));
+            }
+            if !chart_string_property_valid(property) {
+                interp.set_last_error(4109);
+                return Ok(Value::String(String::new()));
+            }
+            let value = if let Some(value) = interp
                 .chart
                 .chart_strings
-                .get(&(chart_id, property, modifier))
+                .get(&(chart_id, property, 0))
                 .cloned()
-                .unwrap_or_default();
+            {
+                value
+            } else {
+                let metrics = interp.host_ref().chart_metrics();
+                chart_default_string(property, &metrics).to_owned()
+            };
             Ok(Value::String(value))
         }
 
@@ -7201,6 +7339,14 @@ fn normalize_chart_id(interp: &Interpreter<'_>, chart_id: i64) -> i64 {
     }
 }
 
+fn normalize_object_name(name: String) -> String {
+    if name.chars().count() <= 63 {
+        name
+    } else {
+        name.chars().take(63).collect()
+    }
+}
+
 fn parse_chart_and_name(
     interp: &Interpreter<'_>,
     args: &[CallArg],
@@ -7209,12 +7355,12 @@ fn parse_chart_and_name(
     if args.first().is_some_and(|arg| is_string_value(&arg.value)) {
         Ok((
             normalize_chart_id(interp, interp.host_ref().chart_id()),
-            string(args, 0, span)?,
+            normalize_object_name(string(args, 0, span)?),
             1,
         ))
     } else {
         let chart_id = normalize_chart_id(interp, integer(args, 0, span)?);
-        let name = string(args, 1, span)?;
+        let name = normalize_object_name(string(args, 1, span)?);
         Ok((chart_id, name, 2))
     }
 }
@@ -7262,6 +7408,10 @@ fn set_object_property(
 ) -> Result<bool, Diagnostic> {
     let (chart_id, name, idx) = parse_chart_and_name(interp, args, span)?;
     let property = integer(args, idx, span)? as i32;
+    if chart_id != interp.host_ref().chart_id() {
+        interp.set_last_error(4101);
+        return Ok(false);
+    }
     if !object_property_supported(property) {
         push_chart_warning(
             interp,
@@ -7291,15 +7441,15 @@ fn set_object_property(
         }
         PropertyKind::String => SetValue::String(string(args, value_index, span)?),
     };
-    let Some(object_index) = find_object_index(interp, chart_id, &name) else {
-        return Ok(false);
-    };
     if property == 7 && matches!(kind, PropertyKind::Integer) {
         interp.set_last_error(4003);
         return Ok(false);
     }
+    let Some(object_index) = find_object_index(interp, chart_id, &name) else {
+        return Ok(true);
+    };
     let Some(object) = interp.chart.objects.get(object_index) else {
-        return Ok(false);
+        return Ok(true);
     };
     let level_count = object_level_count(object);
     if !object_property_applicable(object.object_type, property)
@@ -7373,6 +7523,10 @@ fn get_object_property(
 ) -> Result<Value, Diagnostic> {
     let (chart_id, name, idx) = parse_chart_and_name(interp, args, span)?;
     let property = integer(args, idx, span)? as i32;
+    if chart_id != interp.host_ref().chart_id() {
+        interp.set_last_error(4101);
+        return Ok(neutral_property_value(kind));
+    }
     if !object_property_supported(property) {
         push_chart_warning(
             interp,
@@ -7389,89 +7543,79 @@ fn get_object_property(
     } else {
         0
     };
-    let object = find_object_index(interp, chart_id, &name)
-        .and_then(|index| interp.chart.objects.get(index));
-    if let Some(object) = object
-        && object_property_supported(property)
+    let Some(object) = find_object_index(interp, chart_id, &name)
+        .and_then(|index| interp.chart.objects.get(index))
+    else {
+        interp.set_last_error(4203);
+        return Ok(neutral_property_value(kind));
+    };
+    if !object_property_supported(property) {
+        interp.set_last_error(4203);
+        return Ok(neutral_property_value(kind));
+    }
+    let level_count = object_level_count(object);
+    if !object_property_applicable(object.object_type, property)
+        || !object_property_modifier_applicable(object.object_type, property, modifier, level_count)
     {
-        let level_count = object_level_count(object);
-        if !object_property_applicable(object.object_type, property)
-            || !object_property_modifier_applicable(
-                object.object_type,
-                property,
-                modifier,
-                level_count,
-            )
-        {
-            interp.set_last_error(4203);
-            return Ok(match kind {
-                PropertyKind::Integer => Value::Int(0),
-                PropertyKind::Double => Value::Float(0.0),
-                PropertyKind::String => Value::String(String::new()),
-            });
-        }
+        interp.set_last_error(4203);
+        return Ok(neutral_property_value(kind));
     }
     Ok(match kind {
         PropertyKind::Integer => {
-            let value = if let Some(object) = object {
-                let stored = if property == 8 {
-                    None
-                } else if property == 200 {
-                    object.integer_property(200, 0)
-                } else {
-                    object.integer_property(property, modifier)
-                };
-                stored.unwrap_or_else(|| {
-                    object_default_integer(
-                        object.object_type,
-                        property,
-                        modifier,
-                        &object.points,
-                        interp.host_ref().period(),
-                    )
-                })
+            let stored = if property == 8 {
+                None
+            } else if property == 200 {
+                object.integer_property(200, 0)
             } else {
-                0
+                object.integer_property(property, modifier)
             };
-            Value::Int(value)
+            Value::Int(stored.unwrap_or_else(|| {
+                object_default_integer(
+                    object.object_type,
+                    property,
+                    modifier,
+                    &object.points,
+                    interp.host_ref().period(),
+                )
+            }))
         }
         PropertyKind::Double => {
-            let value = if let Some(object) = object {
-                if property == 9 {
-                    object_point(object.object_type, &object.points, modifier)
-                        .map_or(0.0, |(_, price)| price)
-                } else {
-                    object
-                        .double_property(property, modifier)
-                        .unwrap_or_else(|| {
-                            object_default_double(
-                                object.object_type,
-                                property,
-                                modifier,
-                                &object.points,
-                            )
-                        })
-                }
+            let value = if property == 9 {
+                object_point(object.object_type, &object.points, modifier)
+                    .map_or(0.0, |(_, price)| price)
             } else {
-                0.0
+                object
+                    .double_property(property, modifier)
+                    .unwrap_or_else(|| {
+                        object_default_double(
+                            object.object_type,
+                            property,
+                            modifier,
+                            &object.points,
+                        )
+                    })
             };
             Value::Float(value)
         }
         PropertyKind::String => {
-            let value = if let Some(object) = object {
-                object
-                    .string_property(property, modifier)
-                    .map(str::to_owned)
-                    .unwrap_or_else(|| {
-                        object_default_string(&object.name, object.object_type, property, modifier)
-                            .to_owned()
-                    })
-            } else {
-                String::new()
-            };
+            let value = object
+                .string_property(property, modifier)
+                .map(str::to_owned)
+                .unwrap_or_else(|| {
+                    object_default_string(&object.name, object.object_type, property, modifier)
+                        .to_owned()
+                });
             Value::String(value)
         }
     })
+}
+
+fn neutral_property_value(kind: PropertyKind) -> Value {
+    match kind {
+        PropertyKind::Integer => Value::Int(0),
+        PropertyKind::Double => Value::Float(0.0),
+        PropertyKind::String => Value::String(String::new()),
+    }
 }
 
 struct ObjectLine {

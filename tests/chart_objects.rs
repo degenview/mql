@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use degenview_mql::Diagnostic;
-use degenview_mql::runtime::{Bar, ChartObject, Host, RuntimeOutput};
+use degenview_mql::runtime::{Bar, ChartMetrics, ChartObject, Host, RuntimeOutput};
 use degenview_mql::{Interpreter, Limits, ParseOptions, Value, lower, parse};
 
 static CHART_BARS: [Bar; 3] = [
@@ -63,9 +63,52 @@ impl Host for ChartHost {
     }
 }
 
-fn run(
+struct MeasuredChartHost {
+    program_name: &'static str,
+}
+
+impl Host for MeasuredChartHost {
+    fn now_ms(&self) -> i64 {
+        1_798_000_000_000
+    }
+    fn chart_id(&self) -> i64 {
+        123
+    }
+    fn symbol(&self) -> &str {
+        "EURUSD"
+    }
+    fn period(&self) -> i32 {
+        16385
+    }
+    fn bars(&self, symbol: &str, period: i32) -> Option<&[Bar]> {
+        if symbol == "EURUSD" && (period == 16385 || period == 0) {
+            Some(&CHART_BARS)
+        } else {
+            None
+        }
+    }
+    fn chart_metrics(&self) -> ChartMetrics {
+        ChartMetrics {
+            windows_total: 1,
+            visible_bars: 52,
+            first_visible_bar: 51,
+            width_in_bars: 53,
+            width_in_pixels: 846,
+            height_in_pixels: 499,
+            window_y_distance: 0,
+            window_handle: 5_114_074,
+            price_min: 1.0593,
+            price_max: 1.0694,
+            shift_size: 20.66115702,
+            program_name: self.program_name.to_owned(),
+        }
+    }
+}
+
+fn run_with_host<H: Host>(
     source: &str,
     function: &str,
+    host: &H,
 ) -> (
     Value,
     Vec<RuntimeOutput>,
@@ -81,8 +124,7 @@ fn run(
     let checked = parsed.check();
     assert!(checked.is_ok(), "{:?}", checked.diagnostics);
     let lowered = lower(checked.program);
-    let host = ChartHost;
-    let mut interp = Interpreter::new(lowered, &host, Limits::default());
+    let mut interp = Interpreter::new(lowered, host, Limits::default());
     let value = interp
         .run(function, vec![])
         .unwrap_or_else(|error| panic!("{}: {}", error.code.id(), error.message));
@@ -92,6 +134,18 @@ fn run(
     (value, outputs, objects, state)
 }
 
+fn run(
+    source: &str,
+    function: &str,
+) -> (
+    Value,
+    Vec<RuntimeOutput>,
+    Vec<ChartObject>,
+    degenview_mql::runtime::ChartState,
+) {
+    run_with_host(source, function, &ChartHost)
+}
+
 #[test]
 fn object_lifecycle_properties_and_chart_functions() {
     let source = r#"
@@ -99,7 +153,7 @@ int Objects()
 {
     long chart = ChartID();
     bool ok1 = ObjectCreate(chart, "Trend", OBJ_TREND, 0, 1000, 1.2, 2000, 1.3);
-    bool okdup = ObjectCreate(chart, "Trend", OBJ_TREND, 0, 0, 0);
+    bool okdup = ObjectCreate(chart, "Trend", OBJ_TREND, 0, 1000, 1.2, 2000, 1.3);
     bool ok2 = ObjectCreate("HLine", OBJ_HLINE, 0, 0, 1.5);
     ObjectSetInteger(chart, "Trend", OBJPROP_COLOR, 255);
     ObjectSetInteger(chart, "Trend", OBJPROP_WIDTH, 2);
@@ -116,18 +170,18 @@ int Objects()
     datetime tmid = ObjectGetTimeByValue(chart, "Trend", 1.45);
     double vmid = ObjectGetValueByTime(chart, "Trend", 2000);
     ChartSetInteger(chart, CHART_SHOW, 1);
-    ChartSetDouble(chart, 5, 4.0);
-    ChartSetString(chart, 999, "cfg");
+    ChartSetDouble(chart, CHART_POINTS_PER_BAR, 4.0);
+    ChartSetString(chart, CHART_COMMENT, "cfg");
     int ci = (int)ChartGetInteger(chart, CHART_SHOW);
-    double cd = ChartGetDouble(chart, 5);
-    string cs = ChartGetString(chart, 999);
+    double cd = ChartGetDouble(chart, CHART_POINTS_PER_BAR);
+    string cs = ChartGetString(chart, CHART_COMMENT);
     ChartRedraw(chart);
     int deleted = 0;
     if(ObjectDelete(chart, "HLine")) deleted = 1;
     int total2 = ObjectsTotal(chart, -1);
     int removed = ObjectsDeleteAll(chart, "T");
     int total3 = ObjectsTotal(chart, -1);
-    if(!ok1 || okdup || !ok2 || col != 255 || width != 2 || found != 0 || total != 2 || first != "Trend" || !moved || tmid != 2000 || ci != 1 || cd != 4.0 || cs != "cfg" || deleted != 1 || total2 != 1 || removed != 1 || total3 != 0)
+    if(!ok1 || !okdup || !ok2 || col != 255 || width != 2 || found != 0 || total != 2 || first != "HLine" || !moved || tmid != 2000 || ci != 1 || cd != 4.0 || cs != "cfg" || deleted != 1 || total2 != 1 || removed != 1 || total3 != 0)
         return -1;
     return ((int)(price * 100.0) * 1000 + (int)(vmid * 100.0)) * 100 + (int)StringLen(text);
 }
@@ -139,9 +193,9 @@ int Objects()
     assert_eq!(value, Value::Int(12_514_705));
     assert!(objects.is_empty());
     assert_eq!(state.chart_integers.get(&(123, 46, 0)), Some(&1));
-    assert_eq!(state.chart_doubles.get(&(123, 5, 0)), Some(&4.0));
+    assert_eq!(state.chart_doubles.get(&(123, 11, 0)), Some(&4.0));
     assert_eq!(
-        state.chart_strings.get(&(123, 999, 0)).map(String::as_str),
+        state.chart_strings.get(&(123, 20, 0)).map(String::as_str),
         Some("cfg")
     );
     assert_eq!(state.redraws, 1);
@@ -230,29 +284,52 @@ void Setup()
 }
 
 #[test]
-fn invalid_names_duplicates_and_missing_objects_fail_cleanly() {
+fn invalid_names_duplicates_and_missing_objects_match_measured_codes() {
     let source = r#"
 int Validate()
 {
+    long cid = ChartID();
     string empty = "";
-    bool a = ObjectCreate(123, empty, OBJ_HLINE, 0, 0, 1.0);
-    string tooLong = "1234567890123456789012345678901234567890123456789012345678901234";
-    bool b = ObjectCreate(123, tooLong, OBJ_HLINE, 0, 0, 1.0);
-    bool c = ObjectCreate(123, "Good", OBJ_HLINE, 0, 0, 1.0);
-    bool d = ObjectCreate(123, "Good", OBJ_HLINE, 0, 0, 2.0);
-    bool e = ObjectDelete(123, "Missing");
-    bool f = ObjectMove(123, "Missing", 0, 1, 2.0);
-    bool g = ObjectSetInteger(123, "Missing", OBJPROP_WIDTH, 1);
-    int h = ObjectFind(123, "Missing");
-    if(a || b || !c || d || e || f || g || h != -1)
+    ResetLastError();
+    bool a = ObjectCreate(cid, empty, OBJ_HLINE, 0, 0, 1.0);
+    int e1 = GetLastError();
+    string longName = "1234567890123456789012345678901234567890123456789012345678901234";
+    ResetLastError();
+    bool b = ObjectCreate(cid, longName, OBJ_HLINE, 0, 0, 1.0);
+    int e2 = GetLastError();
+    ResetLastError();
+    bool c = ObjectCreate(cid, "Good", OBJ_HLINE, 0, 0, 1.0);
+    int e3 = GetLastError();
+    ResetLastError();
+    bool d = ObjectCreate(cid, "Good", OBJ_HLINE, 0, 0, 2.0);
+    int e4 = GetLastError();
+    ResetLastError();
+    bool e = ObjectDelete(cid, "Missing");
+    int e5 = GetLastError();
+    ResetLastError();
+    bool f = ObjectMove(cid, "Missing", 0, 1, 2.0);
+    int e6 = GetLastError();
+    ResetLastError();
+    bool g = ObjectSetInteger(cid, "Missing", OBJPROP_WIDTH, 1);
+    int e7 = GetLastError();
+    ResetLastError();
+    int h = ObjectFind(cid, "Missing");
+    int e8 = GetLastError();
+    ResetLastError();
+    bool del = ObjectDelete(cid, "Good");
+    int total = ObjectsTotal(cid, -1);
+    if(a || e1 != 5040 || !b || e2 != 0 || !c || e3 != 0 || !d || e4 != 0 || !e || e5 != 0 || !f || e6 != 0 || !g || e7 != 0 || h != -1 || e8 != 4202 || !del || total != 1)
         return -1;
-    return ObjectsTotal(123, -1) * 10 + ObjectFind(123, "Good");
+    return 1;
 }
 "#;
     let (value, _, objects, _) = run(source, "Validate");
-    assert_eq!(value, Value::Int(10));
+    assert_eq!(value, Value::Int(1));
     assert_eq!(objects.len(), 1);
-    assert_eq!(objects[0].name, "Good");
+    assert_eq!(
+        objects[0].name,
+        "123456789012345678901234567890123456789012345678901234567890123"
+    );
 }
 
 #[test]
@@ -317,13 +394,20 @@ fn probe_harness(probe: &str, marker: &str) -> String {
     source
 }
 
-fn run_probe(probe: &str, marker: &str) -> String {
-    let source = probe_harness(probe, marker);
-    let (value, _, _, _) = run(&source, "Run");
+fn run_probe_with_host<H: Host>(probe: &str, marker: &str, host: &H) -> String {
+    let mut source = probe_harness(probe, marker);
+    // The fixture source spells this cast directly; parenthesize the negative operand so the
+    // compact test harness parses it unambiguously.
+    source = source.replace("(ENUM_OBJECT)-1", "(ENUM_OBJECT)(-1)");
+    let (value, _, _, _) = run_with_host(&source, "Run", host);
     match value {
         Value::String(text) => text,
         other => panic!("expected probe text, got {other:?}"),
     }
+}
+
+fn run_probe(probe: &str, marker: &str) -> String {
+    run_probe_with_host(probe, marker, &ChartHost)
 }
 
 fn probe_lines(text: &str) -> BTreeMap<String, String> {
@@ -466,6 +550,105 @@ fn level_count_and_invalid_modifier_behavior_match_metaeditor() {
     assert_probe_fields_match(
         &actual,
         include_str!("../oracle/measurements/chart_object_levels_probe.txt"),
+        &[],
+        |_| false,
+    );
+}
+
+#[test]
+fn object_lifecycle_errors_match_metaeditor() {
+    let actual = run_probe(
+        include_str!("../oracle/probes/ObjectLifecycleErrorsProbe.mq5"),
+        "OBJECT_LIFECYCLE_PROBE_DONE",
+    );
+    assert_probe_fields_match(
+        &actual,
+        include_str!("../oracle/measurements/object_lifecycle_probe.txt"),
+        &[],
+        |_| false,
+    );
+
+    let followup = run_probe(
+        include_str!("../oracle/probes/ObjectLifecycleFollowupProbe.mq5"),
+        "OBJECT_LIFECYCLE_FOLLOWUP_DONE",
+    );
+    assert_probe_fields_match(
+        &followup,
+        include_str!("../oracle/measurements/object_lifecycle_followup_probe.txt"),
+        &[],
+        |_| false,
+    );
+
+    let names = run_probe(
+        include_str!("../oracle/probes/ObjectNameOrderProbe.mq5"),
+        "OBJECT_NAME_ORDER_PROBE_DONE",
+    );
+    assert_probe_fields_match(
+        &names,
+        include_str!("../oracle/measurements/object_name_order_probe.txt"),
+        &[],
+        |_| false,
+    );
+}
+
+#[test]
+fn chart_property_defaults_match_metaeditor() {
+    let host = MeasuredChartHost {
+        program_name: "ChartPropertyDefaultsProbe",
+    };
+    let actual = run_probe_with_host(
+        include_str!("../oracle/probes/ChartPropertyDefaultsProbe.mq5"),
+        "CHART_PROPERTY_DEFAULTS_PROBE_DONE",
+        &host,
+    );
+    assert_probe_fields_match(
+        &actual,
+        include_str!("../oracle/measurements/chart_property_defaults_probe.txt"),
+        &[],
+        |key| key == "GI1.110",
+    );
+}
+
+#[test]
+fn chart_property_setters_and_boundaries_match_metaeditor() {
+    let host = MeasuredChartHost {
+        program_name: "ChartPropertyTargetedProbe",
+    };
+    let actual = run_probe_with_host(
+        include_str!("../oracle/probes/ChartPropertyTargetedProbe.mq5"),
+        "CHART_PROPERTY_TARGETED_PROBE_DONE",
+        &host,
+    );
+    assert_probe_fields_match(
+        &actual,
+        include_str!("../oracle/measurements/chart_property_targeted_probe.txt"),
+        &[],
+        |key| {
+            matches!(
+                key,
+                "SI.5"
+                    | "SD.3"
+                    | "SDI.3"
+                    | "SDI.8"
+                    | "SDI.9"
+                    | "RO.57.after"
+                    | "B.118.before"
+                    | "B.118.set"
+                    | "B.118.after"
+            )
+        },
+    );
+}
+
+#[test]
+fn extra_chart_constants_and_comment_scale_match_metaeditor() {
+    let actual = run_probe(
+        include_str!("../oracle/probes/ChartExtraConstantsProbe.mq5"),
+        "CHART_EXTRA_CONSTANTS_PROBE_DONE",
+    );
+    assert_probe_fields_match(
+        &actual,
+        include_str!("../oracle/measurements/chart_extra_constants_probe.txt"),
         &[],
         |_| false,
     );

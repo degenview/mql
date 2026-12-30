@@ -1,0 +1,12 @@
+const.CHART_COMMENT=20
+const.CHART_COLOR_ASK=31
+const.CHART_COLOR_BID=30
+comment.before=,0
+comment.set=1,0
+comment.after=hello,0
+scale.before=4,0
+scale.set3=1,0
+scale.after3=2,0
+scale.set4=1,0
+scale.after4=2,0
+done=1

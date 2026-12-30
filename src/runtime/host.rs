@@ -18,6 +18,45 @@ pub struct TimeZoneOffsets {
     pub server_offset_secs: i64,
 }
 
+/// Host-supplied geometry and state for `ChartGet*`/`ChartSet*` properties that depend on the
+/// chart window, visible bars or price range. Hosts without window geometry keep deterministic
+/// defaults (one window, zero metrics); the measured MetaTrader 5 defaults are documented in
+/// `docs/known-differences.md`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ChartMetrics {
+    pub windows_total: i32,
+    pub visible_bars: i64,
+    pub first_visible_bar: i64,
+    pub width_in_bars: i64,
+    pub width_in_pixels: i64,
+    pub height_in_pixels: i64,
+    pub window_y_distance: i64,
+    pub window_handle: i64,
+    pub price_min: f64,
+    pub price_max: f64,
+    pub shift_size: f64,
+    pub program_name: String,
+}
+
+impl Default for ChartMetrics {
+    fn default() -> Self {
+        Self {
+            windows_total: 1,
+            visible_bars: 0,
+            first_visible_bar: 0,
+            width_in_bars: 0,
+            width_in_pixels: 0,
+            height_in_pixels: 0,
+            window_y_distance: 0,
+            window_handle: 0,
+            price_min: 0.0,
+            price_max: 0.0,
+            shift_size: 0.0,
+            program_name: String::new(),
+        }
+    }
+}
+
 /// One chart bar (OHLCV) supplied by the host.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Bar {
@@ -107,6 +146,12 @@ pub trait Host {
     /// Whether the chart has a subwindow with this index (0 is the main price window).
     fn chart_has_window(&self, _chart_id: i64, window: i32) -> bool {
         window == 0
+    }
+
+    /// Chart window geometry/state exposed through `ChartGet*` properties. Defaults to one
+    /// window and neutral zero metrics so hosts without chart rendering remain deterministic.
+    fn chart_metrics(&self) -> ChartMetrics {
+        ChartMetrics::default()
     }
 
     /// Apply `ChartSetSymbolPeriod`. MT5 accepts a valid chart request synchronously and reports
