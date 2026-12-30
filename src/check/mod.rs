@@ -6,7 +6,7 @@ pub mod const_eval;
 pub mod table;
 pub mod types;
 
-use crate::diagnostic::Diagnostic;
+use crate::diagnostic::{Code, Diagnostic};
 use crate::intern::Interner;
 use crate::scope::{self, Bindings};
 use crate::syntax::ast::SyntaxTree;
@@ -54,14 +54,27 @@ pub fn check(tree: &SyntaxTree, interner: &Interner) -> CheckResult {
     let mut table = SymbolTable::collect(tree, interner, &mut diagnostics);
     let mut bindings = scope::resolve(tree, interner, &table, &mut diagnostics);
     let info = checker::check_types(tree, interner, &mut table, &mut bindings, &mut diagnostics);
+    let program = CheckedProgram {
+        table,
+        bindings,
+        info,
+        tree: tree.clone(),
+        interner: interner.clone(),
+    };
+    let metadata = crate::indicator::IndicatorMetadata::extract(&program);
+    let required = metadata.required_buffer_count();
+    if required > metadata.buffer_count {
+        diagnostics.push(Diagnostic::warning(
+            Code::IndicatorBuffersInsufficient,
+            crate::span::Span::dummy(),
+            format!(
+                "indicator buffers amount is less than needed: declared {}, plots need {required}",
+                metadata.buffer_count
+            ),
+        ));
+    }
     CheckResult {
-        program: CheckedProgram {
-            table,
-            bindings,
-            info,
-            tree: tree.clone(),
-            interner: interner.clone(),
-        },
+        program,
         diagnostics,
     }
 }

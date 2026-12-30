@@ -361,9 +361,13 @@ buffer(s).
 | `DRAW_COLOR_HISTOGRAM2`, `DRAW_COLOR_ZIGZAG` | 2 | 1 |
 | `DRAW_COLOR_BARS`, `DRAW_COLOR_CANDLES` | 4 | 1 |
 
-**To measure:** the semantic order of the buffers for multi-buffer styles (`BARS`, `CANDLES`,
-`FILLING`, `ZIGZAG`) and the exact geometry each style draws. Stage 4 measures them on MT5
-before implementing the renderer mapping.
+Measured on MetaTrader 5 build 6416 (`PlotPropertiesProbe*.mq5` and
+`PlotBufferCountProbe1..6.mq5`, 2026-12-30): MetaEditor warning 48 ("indicator buffers amount is
+less than needed") fires at `(0,0)` when `#property indicator_buffers` is less than the sum of
+the data buffers plus colour-index buffers required by the declared plot draw types (for
+example colour line needs 2, bars/candles 4, colour histogram2/zigzag 3, colour bars/candles 5,
+and each default line plot 1). Multi-buffer draw-order geometry remains the documented renderer
+convention; the crate exposes the plot draw type and buffers to the host.
 
 ### 9.3 Plot and indicator properties **[documented]**
 
@@ -391,9 +395,19 @@ indices (whereas `#property indicator_typeN/colorN/…` use 1-based N):
   sets accuracy (`INDICATOR_DIGITS`), level count/values/colours/styles/widths and short name.
 - `EMPTY_VALUE` marks a bar with no value; `PLOT_EMPTY_VALUE` can override the sentinel.
 
-**To measure:** numeric `EMPTY_VALUE`, per-style default `PLOT_EMPTY_VALUE`, interaction of
-`PLOT_SHIFT`/`PLOT_DRAW_BEGIN`/`PLOT_SHOW_DATA`, `indicator_levels` and `PLOT_SHOW_LABELS`
-existence, buffer-count mismatch warnings and what happens when a colour buffer is missing.
+Measured on build 6416 (2026-12-30): `EMPTY_VALUE` is greater than `1e308` (`DBL_MAX`, used as
+the default `PLOT_EMPTY_VALUE`); `PlotIndexGetDouble` and `PlotIndexGetString` do not exist in
+the compiler, but `PlotIndexSetDouble`/`PlotIndexSetString` exist and accept `PLOT_EMPTY_VALUE`
+and `PLOT_LABEL`. Property defaults are `draw_type` from `indicator_typeN`, `width=1`, `style=0`,
+`shift=0`, `draw_begin=0`, `show_data=1`, `arrow_shift=0`, `color_indexes=0` and no colour list
+until set; `DRAW_ARROW`/`DRAW_COLOR_ARROW` default `arrow=159` and switching `PLOT_DRAW_TYPE` to
+an arrow style resets `arrow` to 159 while switching away leaves it. `indicator_colorN` sets
+`PLOT_COLOR_INDEXES` to the colour-list length; setting `PLOT_COLOR_INDEXES` resizes the colour
+list with zeroes; setting `PLOT_LINE_COLOR` with 3 arguments initializes a 1-colour list and
+index 0, while the 4-argument modifier must be below `PLOT_COLOR_INDEXES`; invalid plot indices or
+property ids return false/`0` with last error `4603`. All of these are pinned by
+`tests/plot_properties.rs` and `oracle/measurements/plot_properties_probe{,2,3}.txt`,
+`plot_buffer_count_probe.txt`.
 
 ## 10. Output model
 

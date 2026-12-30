@@ -1704,24 +1704,51 @@ pub(crate) fn invoke(
             } else {
                 (None, integer(args, 2, span)?)
             };
-            if plot_index < 0 {
-                return Ok(Value::Bool(false));
-            }
-            let Some(plot) = interp.indicator.metadata.plots.get_mut(plot_index as usize) else {
+            let Some(plot) = usize::try_from(plot_index)
+                .ok()
+                .and_then(|index| interp.indicator.metadata.plots.get_mut(index))
+            else {
+                interp.set_last_error(4603);
                 return Ok(Value::Bool(false));
             };
             match property {
                 0 => plot.arrow = value as i32,
                 1 => plot.arrow_shift = value as i32,
                 2 => plot.draw_begin = value as i32,
-                3 => plot.draw_type = value as i32,
+                3 => {
+                    plot.draw_type = value as i32;
+                    if matches!(plot.draw_type, 3 | 12) {
+                        plot.arrow = 159;
+                    }
+                }
                 5 => plot.show_data = value != 0,
                 7 => plot.shift = value as i32,
                 8 => plot.style = value as i32,
                 9 => plot.width = value as i32,
-                10 => plot.color_indexes = value.max(0) as usize,
+                10 => {
+                    let count = value.max(0) as usize;
+                    plot.color_indexes = count;
+                    plot.colors.resize(count, 0);
+                }
                 11 => {
-                    let color_index = modifier.unwrap_or(0).max(0) as usize;
+                    let Some(color_index) = modifier else {
+                        if plot.color_indexes == 0 {
+                            plot.color_indexes = 1;
+                            plot.colors.resize(1, 0);
+                        }
+                        if let Some(slot) = plot.colors.first_mut() {
+                            *slot = value as u32;
+                        }
+                        return Ok(Value::Bool(true));
+                    };
+                    let Some(color_index) = usize::try_from(color_index).ok() else {
+                        interp.set_last_error(4603);
+                        return Ok(Value::Bool(false));
+                    };
+                    if color_index >= plot.color_indexes {
+                        interp.set_last_error(4603);
+                        return Ok(Value::Bool(false));
+                    }
                     if plot.colors.len() <= color_index {
                         plot.colors.resize(color_index + 1, 0);
                     }
@@ -1729,7 +1756,10 @@ pub(crate) fn invoke(
                         *slot = value as u32;
                     }
                 }
-                _ => return Ok(Value::Bool(false)),
+                _ => {
+                    interp.set_last_error(4603);
+                    return Ok(Value::Bool(false));
+                }
             }
             Ok(Value::Bool(true))
         }
@@ -1737,15 +1767,19 @@ pub(crate) fn invoke(
             let plot_index = integer(args, 0, span)?;
             let property = integer(args, 1, span)?;
             let value = number(args, 2, span)?;
-            if plot_index < 0 {
-                return Ok(Value::Bool(false));
-            }
-            let Some(plot) = interp.indicator.metadata.plots.get_mut(plot_index as usize) else {
+            let Some(plot) = usize::try_from(plot_index)
+                .ok()
+                .and_then(|index| interp.indicator.metadata.plots.get_mut(index))
+            else {
+                interp.set_last_error(4603);
                 return Ok(Value::Bool(false));
             };
             match property {
                 4 => plot.empty_value = value,
-                _ => return Ok(Value::Bool(false)),
+                _ => {
+                    interp.set_last_error(4603);
+                    return Ok(Value::Bool(false));
+                }
             }
             Ok(Value::Bool(true))
         }
@@ -1753,15 +1787,19 @@ pub(crate) fn invoke(
             let plot_index = integer(args, 0, span)?;
             let property = integer(args, 1, span)?;
             let value = string(args, 2, span)?;
-            if plot_index < 0 {
-                return Ok(Value::Bool(false));
-            }
-            let Some(plot) = interp.indicator.metadata.plots.get_mut(plot_index as usize) else {
+            let Some(plot) = usize::try_from(plot_index)
+                .ok()
+                .and_then(|index| interp.indicator.metadata.plots.get_mut(index))
+            else {
+                interp.set_last_error(4603);
                 return Ok(Value::Bool(false));
             };
             match property {
                 6 => plot.labels = value.split(';').map(str::to_owned).collect(),
-                _ => return Ok(Value::Bool(false)),
+                _ => {
+                    interp.set_last_error(4603);
+                    return Ok(Value::Bool(false));
+                }
             }
             Ok(Value::Bool(true))
         }
@@ -1773,11 +1811,12 @@ pub(crate) fn invoke(
             } else {
                 None
             };
-            if plot_index < 0 {
-                return Ok(Value::Int(-1));
-            }
-            let Some(plot) = interp.indicator.metadata.plots.get(plot_index as usize) else {
-                return Ok(Value::Int(-1));
+            let Some(plot) = usize::try_from(plot_index)
+                .ok()
+                .and_then(|index| interp.indicator.metadata.plots.get(index))
+            else {
+                interp.set_last_error(4603);
+                return Ok(Value::Int(0));
             };
             let value = match property {
                 0 => i64::from(plot.arrow),
@@ -1789,12 +1828,22 @@ pub(crate) fn invoke(
                 8 => i64::from(plot.style),
                 9 => i64::from(plot.width),
                 10 => plot.color_indexes as i64,
-                11 => plot
-                    .colors
-                    .get(modifier.unwrap_or(0).max(0) as usize)
-                    .copied()
-                    .map_or(-1, i64::from),
-                _ => -1,
+                11 => {
+                    let index = modifier.unwrap_or(0);
+                    let Some(index) = usize::try_from(index).ok() else {
+                        interp.set_last_error(4603);
+                        return Ok(Value::Int(0));
+                    };
+                    let Some(color) = plot.colors.get(index) else {
+                        interp.set_last_error(4603);
+                        return Ok(Value::Int(0));
+                    };
+                    i64::from(*color)
+                }
+                _ => {
+                    interp.set_last_error(4603);
+                    return Ok(Value::Int(0));
+                }
             };
             Ok(Value::Int(value))
         }
