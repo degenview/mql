@@ -1,0 +1,15 @@
+ChartSymbol.zero=EURUSD
+ChartSymbol.none=EURUSD
+ChartSymbol.current=EURUSD
+ChartSymbol.bad=
+ChartSymbol.bad.err=4101
+ChartPeriod.zero=16385
+ChartPeriod.none=16385
+ChartPeriod.current=16385
+ChartPeriod.bad=0
+ChartPeriod.bad.err=4101
+ChartWindowOnDropped=0
+ChartXOnDropped=0
+ChartYOnDropped=0
+ChartPriceOnDropped=0.00000000
+ChartTimeOnDropped=0

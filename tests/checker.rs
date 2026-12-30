@@ -829,3 +829,107 @@ void Types()
     );
     assert!(types.is_ok(), "{}", render(&types));
 }
+
+#[test]
+fn const_array_bounds_and_diagnostic_columns_match_metaeditor() {
+    for (probe, probe_name) in [
+        (
+            include_str!("../oracle/probes/ConstArrayBoundsProbe.mq5"),
+            "ConstArrayBoundsProbe.mq5",
+        ),
+        (
+            include_str!("../oracle/probes/ConstArrayBoundsProbe2.mq5"),
+            "ConstArrayBoundsProbe2.mq5",
+        ),
+    ] {
+        let parsed = parse(probe, &ParseOptions::default());
+        assert!(
+            parsed.diagnostics.is_empty(),
+            "parse diagnostics:\n{}",
+            parsed.render_diagnostics()
+        );
+        let checked = parsed.check();
+        let mut actual: Vec<(u32, u32)> = checked
+            .diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.code == Code::InvalidArraySize)
+            .filter_map(|diagnostic| parsed.source_map.line_col(diagnostic.span))
+            .collect();
+        let mut expected: Vec<(u32, u32)> =
+            include_str!("../oracle/measurements/const_array_bounds_probe.txt")
+                .lines()
+                .filter_map(|line| {
+                    let rest = line.strip_prefix(probe_name)?.strip_prefix('(')?;
+                    let (line, rest) = rest.split_once(',')?;
+                    let (column, _) = rest.split_once(')')?;
+                    Some((line.parse().ok()?, column.parse().ok()?))
+                })
+                .collect();
+        actual.sort_unstable();
+        expected.sort_unstable();
+        assert_eq!(actual, expected, "{probe_name} InvalidArraySize locations");
+        assert_eq!(
+            checked
+                .diagnostics
+                .iter()
+                .filter(|diagnostic| diagnostic.is_error())
+                .count(),
+            expected.len(),
+            "{probe_name}: only InvalidArraySize errors expected"
+        );
+    }
+
+    // Compile-time forms that MetaEditor accepts: literals, arithmetic, enum members, macros,
+    // sizeof, casts and ternary constants. User `const` variables and non-positive bounds are
+    // the error-203 cases verified by the probes above.
+    let accepted = check_source(
+        r#"
+enum FixedSize { FIXED_FOUR = 4, FIXED_EIGHT = 8 };
+#define MACRO_EXPR (2 + 2)
+int a[4];
+int b[2 + 2];
+int c[FIXED_FOUR + 1];
+int d[MACRO_EXPR];
+int e[sizeof(double) * 2];
+int f[(int)4];
+int g[true ? 4 : 2];
+void F()
+{
+    int local_a[4];
+    int local_b[FIXED_EIGHT - 1];
+    int local_c[(int)4];
+    int local_d[true ? 4 : 2];
+}
+"#,
+    );
+    assert!(
+        !has_error(&accepted, Code::InvalidArraySize),
+        "{}",
+        render(&accepted)
+    );
+
+    let rejected = check_source(
+        r#"
+const int G = 4;
+int g[G];
+void F()
+{
+    const int L = 4;
+    int l[L];
+    int z[0];
+    int n[-2];
+    int f[4.5];
+}
+"#,
+    );
+    assert_eq!(
+        rejected
+            .diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.code == Code::InvalidArraySize)
+            .count(),
+        5,
+        "{}",
+        render(&rejected)
+    );
+}

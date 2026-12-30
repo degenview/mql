@@ -1,12 +1,13 @@
-//! Extra `StringToTime` edge forms pinned from the MT5 build 6416 oracle probe
-//! (`oracle/probes/StringTimeProbe.mq5`, `oracle/measurements/string_time_probe.txt`).
+//! `StringToTime` forms pinned from the MT5 build 6416 oracle probes
+//! (`oracle/probes/StringTimeProbe{,2,3,4,5}.mq5` and matching measurement files).
 
 use degenview_mql::{FixedHost, Interpreter, Limits, ParseOptions, Value, lower, parse};
 
-fn parse_probe_fixture(text: &str) -> (i64, Vec<(usize, String, i64)>) {
+fn parse_probe_fixture(text: &str) -> (i64, Vec<(String, i64)>) {
     let mut local_now = 0i64;
     let mut inputs = std::collections::BTreeMap::new();
     let mut outputs = std::collections::BTreeMap::new();
+    let mut direct = Vec::new();
     for line in text.lines() {
         if let Some(rest) = line.strip_prefix("local=") {
             local_now = rest
@@ -22,16 +23,17 @@ fn parse_probe_fixture(text: &str) -> (i64, Vec<(usize, String, i64)>) {
                     index.parse::<usize>().unwrap(),
                     value.parse::<i64>().unwrap(),
                 );
+            } else if let Some(input) = key.strip_prefix("p.") {
+                direct.push((input.to_owned(), value.parse::<i64>().unwrap()));
             }
         }
     }
-    let cases = inputs
-        .into_iter()
-        .map(|(index, input)| {
-            let expected = *outputs.get(&index).expect("missing output");
-            (index, input, expected)
-        })
-        .collect();
+    let mut cases = Vec::new();
+    for (index, input) in inputs {
+        let expected = *outputs.get(&index).expect("missing output");
+        cases.push((input, expected));
+    }
+    cases.extend(direct);
     (local_now, cases)
 }
 
@@ -45,12 +47,11 @@ fn mql_string(input: &str) -> String {
     format!("\"{escaped}\"")
 }
 
-#[test]
-fn string_to_time_probe_matches_mt5() {
-    let fixture = include_str!("../oracle/measurements/string_time_probe.txt");
+fn run_probe(name: &str, fixture: &str) {
     let (local_now, cases) = parse_probe_fixture(fixture);
+    assert!(!cases.is_empty(), "{name}: no cases");
     let mut source = String::from("string cases[] = {");
-    for (index, (_, input, _)) in cases.iter().enumerate() {
+    for (index, (input, _)) in cases.iter().enumerate() {
         if index > 0 {
             source.push(',');
         }
@@ -62,40 +63,59 @@ fn string_to_time_probe_matches_mt5() {
     let parsed = parse(&source, &ParseOptions::default());
     assert!(
         parsed.diagnostics.is_empty(),
-        "{}",
+        "{name}: {}",
         parsed.render_diagnostics()
     );
     let checked = parsed.check();
-    assert!(checked.is_ok(), "{:?}", checked.diagnostics);
+    assert!(checked.is_ok(), "{name}: {:?}", checked.diagnostics);
     let lowered = lower(checked.program);
     let host = FixedHost::new(local_now * 1000);
     let mut interpreter = Interpreter::new(lowered, &host, Limits::default());
     let value = interpreter
         .run("Run", Vec::new())
-        .unwrap_or_else(|error| panic!("{}: {}", error.code.id(), error.message));
+        .unwrap_or_else(|error| panic!("{name}: {}: {}", error.code.id(), error.message));
     let Value::String(text) = value else {
-        panic!("expected string result");
+        panic!("{name}: expected string result");
     };
     let actual: Vec<i64> = text
         .split('|')
         .filter(|part| !part.is_empty())
         .map(|part| part.parse::<i64>().unwrap())
         .collect();
-    assert_eq!(actual.len(), cases.len());
-    // Measured MT5 parser quirks that remain documented approximations in
-    // docs/known-differences.md: dot-separated time after a date, a bare three-number
-    // whitespace tuple, compact numeric strings longer than eight digits, pre-1970/1601
-    // calendar-corner years, seven-digit time-only text, and colon-less all-zero times.
-    const DOCUMENTED_RESIDUALS: [usize; 11] = [17, 37, 40, 41, 57, 58, 64, 109, 110, 111, 112];
+    assert_eq!(actual.len(), cases.len(), "{name}: result count");
     let mut mismatches = Vec::new();
-    for ((index, input, expected), got) in cases.iter().zip(actual.iter()) {
-        if got != expected && !DOCUMENTED_RESIDUALS.contains(index) {
-            mismatches.push(format!("{index}: {input:?} ours {got} mt5 {expected}"));
+    for ((input, expected), got) in cases.iter().zip(actual.iter()) {
+        if got != expected {
+            mismatches.push(format!("{input:?} ours {got} mt5 {expected}"));
         }
     }
     assert!(
         mismatches.is_empty(),
-        "StringToTime mismatches:\n{}",
+        "{name}: StringToTime mismatches:\n{}",
         mismatches.join("\n")
+    );
+}
+
+#[test]
+fn string_to_time_probes_match_mt5() {
+    run_probe(
+        "StringTimeProbe",
+        include_str!("../oracle/measurements/string_time_probe.txt"),
+    );
+    run_probe(
+        "StringTimeProbe2",
+        include_str!("../oracle/measurements/string_time_probe2.txt"),
+    );
+    run_probe(
+        "StringTimeProbe3",
+        include_str!("../oracle/measurements/string_time_probe3.txt"),
+    );
+    run_probe(
+        "StringTimeProbe4",
+        include_str!("../oracle/measurements/string_time_probe4.txt"),
+    );
+    run_probe(
+        "StringTimeProbe5",
+        include_str!("../oracle/measurements/string_time_probe5.txt"),
     );
 }

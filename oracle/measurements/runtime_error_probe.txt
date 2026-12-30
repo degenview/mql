@@ -1,0 +1,18 @@
+# MetaTrader 5 build 6416 terminal/compile measurements (2026-12-30), Romance Standard Time.
+# RuntimeErrorArrayWrite.mq5: fatal out-of-range write stops the script and logs:
+RERR_CASE RuntimeErrorArrayWrite START
+array out of range in 'RuntimeErrorArrayWrite.mq5' (5,41)
+# RuntimeErrorModZero.mq5: 10 % 0 did not stop the script in this run:
+RERR_CASE RuntimeErrorModZero START
+RERR_MOD_AFTER 657653760
+RERR_CASE RuntimeErrorModZero END
+# Error constant names rejected by MetaEditor with error 256 (undeclared identifier):
+#   ERR_NO_ERROR ERR_WRONG_FUNCTION_POINTER ERR_ARRAY_INDEX_OUT_OF_RANGE ERR_ARRAY_OUT_OF_RANGE
+#   ERR_ZERO_DIVIDE ERR_NOT_ENOUGH_MATURE ERR_NULL_OBJECT ERR_DIVIDE_BY_ZERO ERR_ARRAY_RESIZE
+#   ERR_INVALID_ARRAY_INDEX ERR_FILE_NOT_FOUND ERR_WRONG_FUNCTION_PARAMETER
+#   ERR_INVALID_FUNCTION_PARAMETER
+# Measured accepted error constants are in builtins_constants_probe.txt:
+#   ERR_INTERNAL_ERROR=4001 ERR_INVALID_PARAMETER=4003 ERR_NOT_ENOUGH_MEMORY=4004
+#   ERR_ARRAY_RESIZE_ERROR=4007 ERR_INVALID_POINTER=4012 ERR_INVALID_HANDLE=4024
+#   ERR_OBJECT_NOT_FOUND=4202 ERR_HISTORY_NOT_FOUND=4401
+#   ERR_INDICATOR_CANNOT_CREATE=4802 ERR_WRONG_STRING_PARAMETER=5040

@@ -199,9 +199,9 @@ What the probes measured (MT5 build 6416):
   `PlotIndexGetDouble` and `PlotIndexGetString` as undeclared identifiers; they were removed
   from the catalogue.
 
-Not measured by these probes (still in `docs/known-differences.md`): runtime diagnostics for
-dynamic integer division by zero, allocator-dependent `StringBufferLen`, and extreme
-`NormalizeDouble` digits beyond the common 0-8 range.
+Not measured by these probes (still in `docs/known-differences.md`): allocator-dependent
+`StringBufferLen`, extreme `NormalizeDouble` digits beyond the common 0-8 range, and some
+terminal-specific fatal runtime cases (see the 2026-12-30 runtime notes).
 
 ### UTF-16 strings and chart property applicability (MetaTrader 5 build 6416, 2026-12-30)
 
@@ -254,6 +254,35 @@ Original helpers:
   screenshots; draws Fast/Slow/Trend EMA lines (12/26/50) in Aqua/Orange/Yellow.
 - `oracle/scripts/PairedShot.mq5` — attaches `PairedEmas` to the active chart, removes other
   indicators, sets the view to the chart end and writes `MQL5/Files/paired_mt5.png` (1200×700).
+
+### Remaining StringToTime, array-bound, constants and runtime probes (2026-12-30)
+
+All on MetaTrader 5 / MetaEditor build 6416 on the same VM (2026-12-30, Romance Standard Time):
+
+- `StringTimeProbe2.mq5`, `StringTimeProbe3.mq5`, `StringTimeProbe4.mq5` and
+  `StringTimeProbe5.mq5` measured 478 additional `StringToTime` forms (79 + 34 + 228 + 137)
+  across dot-separated times, whitespace tuples, low-year day-first decoding, two-digit years,
+  compact digit lengths/leading zeroes, 32-bit saturation (`INT_MAX` -> 2160-11-24), time-only
+  layouts and zero times. Outputs: `oracle/measurements/string_time_probe{2,3,4,5}.txt`;
+  `tests/string_time.rs` pins all 627 forms from probes 1–5. The parser matches every case.
+- `ConstArrayBoundsProbe.mq5` and `ConstArrayBoundsProbe2.mq5` compiled with MetaEditor:
+  global/local/static `const` bounds, zero, negative, float and string bounds report error 203
+  at the `[` column, while literals, expressions, enum members/expressions, macros, `sizeof`,
+  casts and ternary constants compile. Diagnostics are in
+  `oracle/measurements/const_array_bounds_probe.txt`; `tests/checker.rs` checks the locations and
+  accepted forms.
+- `BuiltinsConstantsProbe.mq5` measured 209 candidate constants (111 newly added to the
+  engine, including chart/object/symbol/terminal/MQL/error properties); the 47 rejected
+  candidate names were removed before the measured run.
+  Output: `oracle/measurements/builtins_constants_probe.txt`; `tests/builtin_constants.rs`
+  pins every value.
+- `MoreBuiltinsProbe.mq5` measured `ChartSymbol`, `ChartPeriod` (unknown chart id gives `""`/`0`
+  with last error 4101) and neutral dropped-object helpers; output:
+  `oracle/measurements/more_builtins_probe.txt`, pinned by `tests/more_builtins.rs`.
+- `RuntimeErrorArrayWrite.mq5` and `RuntimeErrorModZero.mq5` measured fatal/journalled runtime
+  behavior and `BuiltinsConstantsProbe.mq5` measured accepted `ERR_*` constants; the
+  non-existent `ERR_ARRAY_INDEX_OUT_OF_RANGE`/`ERR_DIVIDE_BY_ZERO`/`ERR_NO_ERROR` names and the
+  observed `10 % 0` continuation are recorded in `oracle/measurements/runtime_error_probe.txt`.
 
 ### Paired screenshot: EURUSD H1 (2026-12-24)
 
