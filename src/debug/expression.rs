@@ -334,6 +334,13 @@ pub(crate) fn allowed_builtin(id: BuiltinId) -> bool {
             | ObjectGetTimeByValue
             | ObjectGetValueByTime
             | ChartID
+            | ChartSymbol
+            | ChartPeriod
+            | ChartWindowOnDropped
+            | ChartXOnDropped
+            | ChartYOnDropped
+            | ChartPriceOnDropped
+            | ChartTimeOnDropped
             | ChartFirst
             | ChartNext
             | ChartWindowFind

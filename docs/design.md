@@ -441,9 +441,13 @@ are refused with `MQL7xxx` (the app owns windows and screenshots).
   buffer size), 4601–4603 (indicator property/buffer), 4801–4812 (indicator handles/parameters),
   5001–5063 (files — refused here), 5200–5275 (network — refused here). Common values include
   `ERR_NOT_ENOUGH_MEMORY` 4004, `ERR_INVALID_HANDLE` 4024, `ERR_HISTORY_NOT_FOUND` 4401,
-  `ERR_INDICATOR_CANNOT_CREATE` 4802. `ERR_ARRAY_INDEX_OUT_OF_RANGE`,
-  `ERR_DIVIDE_BY_ZERO`/`ERR_SERIES_NOT_AVAILABLE` do not appear in the official table; their
-  actual codes are measured.
+  `ERR_INDICATOR_CANNOT_CREATE` 4802. Measured error constants (2026-12-30) also include
+  `ERR_INTERNAL_ERROR` 4001, `ERR_INVALID_PARAMETER` 4003, `ERR_ARRAY_RESIZE_ERROR` 4007,
+  `ERR_INVALID_POINTER` 4012 and `ERR_OBJECT_NOT_FOUND` 4202; `ERR_ARRAY_INDEX_OUT_OF_RANGE`,
+  `ERR_DIVIDE_BY_ZERO`, `ERR_ZERO_DIVIDE` and `ERR_NO_ERROR` do not exist in MetaEditor
+  (`error 256`, undeclared identifier). Fatal out-of-range writes log `array out of range in
+  '<file>' (line,col)` and stop the script. See `builtins_constants_probe.txt` and
+  `runtime_error_probe.txt`.
 - A script that ignores a failure must behave as in MT5: failed calls return their documented
   failure value (`false`, `-1`, `INVALID_HANDLE`, `0`, `EMPTY_VALUE`, …) and execution
   continues, never aborting with a host panic.
@@ -615,9 +619,14 @@ against MetaEditor:
   `oracle/measurements/string_conversion_probe.txt`, pinned in `tests/diagnostic_columns.rs`).
   Our numeric code scheme (`MQL3xxx`) is deliberately not MetaEditor's error numbers;
   syntax-recovery columns outside the measured corpus keep approximate spans.
-- `const int Count = 4;` as a local fixed-array size (`int arr[Count];`) was rejected by
-  MetaEditor 5.0.0.6416 with error 203 "invalid index value", while our constant folder accepts
-  it; recorded in `known-differences.md`. Enum-sized arrays (`int Table[SIZE_LARGE];`) compile.
+- Array bounds: MetaEditor 5.0.0.6416 rejects `const` variables as array dimensions (global,
+  local and static `const int Count = 4; int arr[Count];`) with error 203 "invalid index value"
+  at the `[` column, and also rejects zero, negative, float and string bounds; literal arithmetic,
+  enum members/expressions, macro expansions, `sizeof` expressions, casts and ternary constants
+  compile. Our checker evaluates bounds with a resolver that excludes user `const` variables
+  while keeping builtins/enums/casts/`sizeof`/literals, matching all measured error locations
+  (`ConstArrayBoundsProbe{,2}.mq5` + `oracle/measurements/const_array_bounds_probe.txt`,
+  `tests/checker.rs`).
 - Stage 2 implementation scope: `scope::resolve` is the separate binding pass (uses keyed by
   spans, local slots, lexical scopes, class members/`this`, namespaces, enum constants,
   warnings), and resolves concrete class-template method bodies lazily on instantiation;
@@ -725,14 +734,19 @@ on the Windows VM and wrote their results to `oracle/measurements/` (`probe*.txt
   `ArrayBsearch` takes exactly two arguments, rejects string arrays in the checker, returns the
   first duplicate on a hit and the nearest element on a miss.
 - `TIME_DATE=1`, `TIME_MINUTES=2`, `TIME_SECONDS=4`; `TimeToString` flags/defaults (flags 3,
-  flags 0 returns epoch seconds) and `StringToTime` forms (dot/slash/dash/compact dates,
-  optional time, wall-clock calendar fields, month/day normalization with minimum 1, year
-  clamp 1970–3000, independent `23:59:59` time clamping, `DD.MM` keeping local time-of-day,
-  leading date prefix and immediate-time token rules) are measured by `StringTimeProbe.mq5`
-  (2026-12-28, 149 forms) and pinned in `tests/string_time.rs`; documented parser-bug residuals
-  (bare numeric whitespace tuples, >8-digit compact numerics, pre-1970 calendar corners,
-  dot-separated time, seven-digit time-only and all-zero colonless times) stay deterministic
-  fallbacks.
+  flags 0 returns epoch seconds) and all measured `StringToTime` forms are pinned in
+  `tests/string_time.rs` from `StringTimeProbe.mq5` plus `StringTimeProbe2..5.mq5`
+  (`oracle/measurements/string_time_probe{,2,3,4,5}.txt`, 627 forms measured 2026-12-28/30,
+  build 6416, Romance Standard Time). The parser reproduces: wall-clock calendar fields;
+  date-order threshold `first > 1900` (year-first) vs day/month/year with 00–69/70–99 two-digit
+  years; year clamp 1970–3000 and field clamp to >=1 for dotted dates; compact all-digit inputs
+  narrowed through saturating 32-bit integer (`INT_MAX` -> compact `2147.48.3647` -> 2160-11-24),
+  compact zero month/day fallback to the local date, normalized compact year >3000 -> 0 and
+  seven-digit `<=1900` quartet -> `TimeLocal()`; short digit strings as time layouts and
+  six-digit `HHMMSS` keeping leading zeroes while shorter after-date times strip them; long
+  after-date digit times use the trailing six digits; separated dot/space time tokens use their
+  last numeric group as hour; leading-zero all-zero colonless time-only input gives 01:00;
+  whitespace-token tuples split the final numeric token as time. All 627 measured cases match.
   Timezone probes (`TimezoneProbe.mq5`, 2026-12-27) established the host contract:
   `datetime` calendar conversions stay wall-clock epoch fields; `Host::time_zone()` supplies
   `TimeZoneOffsets` (local offset with DST, DST part, trade-server offset) and
@@ -758,8 +772,9 @@ on the Windows VM and wrote their results to `oracle/measurements/` (`probe*.txt
 
 Remaining approximations are recorded in `docs/known-differences.md`: MT5's 16th-decimal CRT
 rounding artifacts on some values, `NormalizeDouble` digits above the common 0-8 range,
-allocator-dependent `StringBufferLen`, the documented pathological `StringToTime` parser quirks,
-and unmeasured terminal runtime error codes. `TerminalInfo*`/`MQLInfo*` return neutral zero/empty
+allocator-dependent `StringBufferLen`, and terminal-specific fatal runtime diagnostics (our
+interpreter reports deterministic named `MQL400x` errors; measured error constants and fatal
+journal wording are recorded in `oracle/measurements/runtime_error_probe.txt`). `TerminalInfo*`/`MQLInfo*` return neutral zero/empty
 values until the app host supplies properties.
 
 **Stage 4 core implementation (in progress, 2026-12-23).** `src/indicator.rs` extracts
@@ -956,10 +971,18 @@ returns and `_LastError` effects are tested per function when implemented.
   `ObjectsDeleteAll`, `ObjectMove`, `ObjectSetInteger`, `ObjectSetDouble`,
   `ObjectSetString`, `ObjectGetInteger`, `ObjectGetDouble`, `ObjectGetString`,
   `ObjectGetTimeByValue`, `ObjectGetValueByTime`.
-- **Chart:** `ChartRedraw`, `ChartID`, `ChartFirst`, `ChartNext`, `ChartWindowFind`,
-  `ChartGetInteger`/`Double`/`String` and `ChartSet*` for allow-listed properties (including
-  measured `CHART_WINDOWS_TOTAL`, chart color and bid/ask constants); the host exposes one chart,
-  so `ChartFirst` is the current chart id and `ChartNext` returns `-1`; everything else `MQL7xxx`.
+- **Measured constants (2026-12-30):** `BuiltinsConstantsProbe.mq5` added 111 measured
+  constants covering chart modes/flags/window properties, object offsets/scales/periods/symbol
+  trade/swap/volume properties, terminal/MQL info properties, `STO_LOWHIGH`, arrow codes and
+  `ERR_*` values (pinned by `tests/builtin_constants.rs`).
+- **Chart:** `ChartRedraw`, `ChartID`, `ChartSymbol`, `ChartPeriod`, `ChartWindowOnDropped`/
+  `ChartXOnDropped`/`ChartYOnDropped`/`ChartPriceOnDropped`/`ChartTimeOnDropped`,
+  `ChartFirst`, `ChartNext`, `ChartWindowFind`, `ChartGetInteger`/`Double`/`String` and
+  `ChartSet*` for allow-listed properties (including measured `CHART_WINDOWS_TOTAL`, chart color
+  and bid/ask constants); the host exposes one chart, so `ChartFirst` is the current chart id,
+  `ChartNext` returns `-1`, unknown chart ids give `""`/`0` with last error 4101 in
+  `ChartSymbol`/`ChartPeriod`, and dropped helpers return neutral `0`/`0.0`; everything else
+  `MQL7xxx`.
 - **Mapped `ENUM_OBJECT`:** `OBJ_HLINE`, `OBJ_VLINE`, `OBJ_TREND`, `OBJ_TRENDBYANGLE`,
   `OBJ_ARROWED_LINE`, `OBJ_REGRESSION`, `OBJ_STDDEVCHANNEL`, `OBJ_RECTANGLE`,
   `OBJ_TEXT`, `OBJ_LABEL`, `OBJ_ARROW_UP`, `OBJ_ARROW_DOWN`,

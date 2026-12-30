@@ -1,0 +1,24 @@
+# MetaEditor 5.0.0.6416 compile diagnostics (2026-12-30) for the const array-bound probes.
+## ConstArrayBoundsProbe.mq5
+ConstArrayBoundsProbe.mq5(11,12) : error 203: invalid index value
+ConstArrayBoundsProbe.mq5(12,12) : error 203: invalid index value
+ConstArrayBoundsProbe.mq5(13,10) : error 203: invalid index value
+ConstArrayBoundsProbe.mq5(14,9) : error 203: invalid index value
+ConstArrayBoundsProbe.mq5(15,13) : error 203: invalid index value
+ConstArrayBoundsProbe.mq5(28,20) : error 203: invalid index value
+ConstArrayBoundsProbe.mq5(29,20) : error 203: invalid index value
+ConstArrayBoundsProbe.mq5(30,20) : error 203: invalid index value
+ConstArrayBoundsProbe.mq5(31,18) : error 203: invalid index value
+ConstArrayBoundsProbe.mq5(32,17) : error 203: invalid index value
+ConstArrayBoundsProbe.mq5(33,21) : error 203: invalid index value
+Result: 11 errors, 0 warnings
+## ConstArrayBoundsProbe2.mq5
+ConstArrayBoundsProbe2.mq5(12,13) : error 203: invalid index value
+ConstArrayBoundsProbe2.mq5(13,17) : error 203: invalid index value
+ConstArrayBoundsProbe2.mq5(14,14) : error 203: invalid index value
+ConstArrayBoundsProbe2.mq5(15,14) : error 203: invalid index value
+ConstArrayBoundsProbe2.mq5(17,15) : error 203: invalid index value
+ConstArrayBoundsProbe2.mq5(26,18) : error 203: invalid index value
+ConstArrayBoundsProbe2.mq5(27,22) : error 203: invalid index value
+ConstArrayBoundsProbe2.mq5(28,19) : error 203: invalid index value
+Result: 8 errors, 0 warnings

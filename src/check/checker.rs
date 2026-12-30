@@ -48,14 +48,22 @@ struct ExprConstants<'a> {
     local_constants: &'a HashMap<LocalId, ConstValue>,
     global_constants: &'a HashMap<GlobalId, ConstValue>,
     layouts: &'a HashMap<TypeDefId, StructLayout>,
+    /// MetaEditor rejects `const` variables as array dimensions (error 203) even though it
+    /// folds them in expressions; enum members, builtin constants, casts and `sizeof` stay
+    /// valid there.
+    include_user_constants: bool,
 }
 
 impl ConstResolver for ExprConstants<'_> {
     fn ident(&self, name: Symbol, span: Span) -> Option<ConstValue> {
         let binding = self.bindings.uses.get(&span)?;
         match binding {
-            Binding::Local(id) => self.local_constants.get(id).cloned(),
-            Binding::Global(id) => self.global_constants.get(id).cloned(),
+            Binding::Local(id) if self.include_user_constants => {
+                self.local_constants.get(id).cloned()
+            }
+            Binding::Global(id) if self.include_user_constants => {
+                self.global_constants.get(id).cloned()
+            }
             Binding::EnumMember { type_def, name } => self.table.enum_value(*type_def, *name),
             Binding::BuiltinConstant(symbol) | Binding::BuiltinVariable(symbol) => {
                 let _ = name;
@@ -73,7 +81,9 @@ impl ConstResolver for ExprConstants<'_> {
         let binding = self.bindings.uses.get(&span)?;
         match binding {
             Binding::EnumMember { type_def, name } => self.table.enum_value(*type_def, *name),
-            Binding::Global(id) => self.global_constants.get(id).cloned(),
+            Binding::Global(id) if self.include_user_constants => {
+                self.global_constants.get(id).cloned()
+            }
             Binding::BuiltinConstant(symbol) | Binding::BuiltinVariable(symbol) => self
                 .table
                 .builtin_values
@@ -518,6 +528,7 @@ impl Checker<'_> {
                 local_constants: &self.local_constants,
                 global_constants: &self.global_constants,
                 layouts: &self.layouts,
+                include_user_constants: true,
             };
             const_eval::evaluate(self.tree, id, &resolver)
         };
@@ -554,6 +565,19 @@ impl Checker<'_> {
 
     fn const_of(&self, id: ExprId) -> Option<ConstValue> {
         self.const_values.get(&id).cloned()
+    }
+
+    fn array_bound_value(&self, id: ExprId) -> Result<ConstValue, ConstError> {
+        let resolver = ExprConstants {
+            table: self.table,
+            bindings: self.bindings,
+            interner: self.interner,
+            local_constants: &self.local_constants,
+            global_constants: &self.global_constants,
+            layouts: &self.layouts,
+            include_user_constants: false,
+        };
+        const_eval::evaluate(self.tree, id, &resolver)
     }
 
     fn resolve_type(
@@ -913,14 +937,10 @@ impl Checker<'_> {
                             dim.span,
                             "array size must be an integer constant",
                         );
-                    } else if !self.const_values.contains_key(&size) {
-                        self.report(
-                            Code::InvalidArraySize,
-                            dim.span,
-                            "array size must be a constant expression",
-                        );
-                    } else if let Some(value) =
-                        self.const_values.get(&size).and_then(ConstValue::as_int)
+                    } else if let Some(value) = self
+                        .array_bound_value(size)
+                        .ok()
+                        .and_then(|value| value.as_int())
                     {
                         if value <= 0 {
                             self.report(
@@ -931,6 +951,12 @@ impl Checker<'_> {
                         } else if dim_index == 0 {
                             first_dim_size = Some(value);
                         }
+                    } else if !size_ty.is_error() && !size_ty.is_template() {
+                        self.report(
+                            Code::InvalidArraySize,
+                            dim.span,
+                            "array size must be a constant expression",
+                        );
                     }
                 }
                 target = Type::Array(Box::new(target));
