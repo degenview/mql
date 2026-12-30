@@ -1,0 +1,9 @@
+# MetaTrader 5 build 6416 MetaEditor compile, 2026-12-30.
+# Each case records whether warning 48 ("indicator buffers amount is less than needed")
+# was emitted at (0,0). Case files: oracle/probes/PlotBufferCountProbe1..6.mq5.
+case.1=1
+case.2=0
+case.3=1
+case.4=0
+case.5=1
+case.6=0

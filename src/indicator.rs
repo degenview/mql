@@ -33,7 +33,7 @@ impl Default for PlotSpec {
     fn default() -> Self {
         Self {
             draw_type: 1, // DRAW_LINE
-            colors: vec![0x0000FF],
+            colors: Vec::new(),
             color_indexes: 0,
             width: 1,
             style: 0,
@@ -265,6 +265,17 @@ fn input_option_title(
     })
 }
 
+/// Buffers required by one plot draw style (data buffers plus colour-index buffer).
+pub fn plot_required_buffers(draw_type: i32) -> usize {
+    match draw_type {
+        5 | 6 | 7 | 10..=13 => 2,
+        14 | 15 => 3,
+        8 | 9 => 4,
+        16 | 17 => 5,
+        _ => 1,
+    }
+}
+
 impl IndicatorMetadata {
     /// Extracts indicator metadata from checked properties and entry functions.
     #[must_use]
@@ -429,6 +440,9 @@ impl IndicatorMetadata {
                             && let Some(value) = first.and_then(|t| token_int(t, program))
                         {
                             plot.draw_type = i32::try_from(value).unwrap_or(1);
+                            if matches!(plot.draw_type, 3 | 12) {
+                                plot.arrow = 159;
+                            }
                         }
                     } else if let Some(one_based) = property_suffix(name, "indicator_color") {
                         let colors: Vec<u32> = tokens
@@ -438,6 +452,7 @@ impl IndicatorMetadata {
                         if !colors.is_empty() {
                             let index = metadata.ensure_plot_len(one_based);
                             if let Some(plot) = metadata.plots.get_mut(index) {
+                                plot.color_indexes = colors.len();
                                 plot.colors = colors;
                             }
                         }
@@ -505,6 +520,16 @@ impl IndicatorMetadata {
             metadata.plots.push(PlotSpec::default());
         }
         metadata
+    }
+
+    /// Number of indicator buffers needed by the declared plot draw styles (data buffers plus
+    /// colour-index buffers), as measured on MetaTrader 5 build 6416.
+    #[must_use]
+    pub fn required_buffer_count(&self) -> usize {
+        self.plots
+            .iter()
+            .map(|plot| plot_required_buffers(plot.draw_type))
+            .sum()
     }
 
     fn ensure_plot_len(&mut self, one_based_index: usize) -> usize {

@@ -286,6 +286,25 @@ Original runtime probes measured series/copy/symbol and indicator handle failure
 
 All three fixtures are pinned by `tests/series_errors.rs`.
 
+### Plot properties and buffer-count warnings (MetaTrader 5 build 6416, 2026-12-30)
+
+Original oracle indicators and compile probes measured plot metadata and property behavior:
+
+- `oracle/indicators/PlotPropertiesProbe.mq5` + `oracle/probes/PlotPropertiesProbeRunner.mq5`
+  — defaults for all 18 draw types, `PlotIndexGetInteger` errors, property setters and
+  `EMPTY_VALUE`; output `oracle/measurements/plot_properties_probe.txt`.
+- `PlotPropertiesProbe2.mq5` + `PlotPropertiesProbe2Runner.mq5` — explicit colour lists,
+  `PLOT_COLOR_INDEXES`, label/empty setters, draw-type switching and modifier rules; output
+  `oracle/measurements/plot_properties_probe2.txt`.
+- `PlotPropertiesProbe3.mq5` + `PlotPropertiesProbe3Runner.mq5` — default empty colour list,
+  colour-index resizing and arrow-default resets; output
+  `oracle/measurements/plot_properties_probe3.txt`.
+- `PlotBufferCountProbe1.mq5` .. `PlotBufferCountProbe6.mq5` — MetaEditor warning 48 around
+  declared buffer count versus draw-style buffer requirements; output
+  `oracle/measurements/plot_buffer_count_probe.txt`.
+
+Pinned by `tests/plot_properties.rs`.
+
 ## Buffers, objects and screenshots (stages 4-5)
 
 Original helpers:

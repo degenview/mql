@@ -1,0 +1,15 @@
+def.color2=0,4603
+def.color0=0,4603
+def.indexes=0,0
+set.color3=1,0,1122867,0,1122867,0
+set.color4=0,4603,1122867,0,0,4603
+color.indexes.after=1,0
+set.indexes4=1,0
+indexes.color.0=1122867,0
+indexes.color.1=0,0
+indexes.color.2=0,0
+indexes.color.3=0,0
+arrow.preset=159,0,159,0
+switch.colors=4,0
+switch.colorline.indexes=4,0
+done=1
