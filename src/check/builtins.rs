@@ -865,7 +865,7 @@ pub fn builtin_values() -> Vec<(&'static str, Type, ConstValue)> {
         ("OBJPROP_TIME", 8),
         ("OBJPROP_PRICE", 9),
         ("OBJPROP_TIMEFRAMES", 12),
-        ("OBJPROP_ARROWCODE", 14),
+        ("OBJPROP_ARROWCODE", 1008),
         ("OBJ_ALL_PERIODS", 2097151),
         ("OBJ_NO_PERIODS", 0),
         ("OBJPROP_COLOR", 0),

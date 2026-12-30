@@ -302,6 +302,7 @@ impl<'a> Parser<'a> {
                 condition,
                 then_value,
                 else_value,
+                ..
             } => of(condition).max(of(then_value)).max(of(else_value)),
             ExprKind::Call { callee, args } => of(callee).max(all(args)),
             ExprKind::Index { target, index, .. } => of(target).max(of(index)),
@@ -983,7 +984,20 @@ impl<'a> Parser<'a> {
             self.skip();
         }
         let dims = self.parse_dims();
-        let init = if self.eat_punct(Punct::Eq) {
+        let ctor_args = if self.at_punct(Punct::LParen) {
+            self.skip();
+            Some(self.parse_call_args_after_open())
+        } else {
+            None
+        };
+        let eq_span = if self.at_punct(Punct::Eq) {
+            let span = self.peek().map_or(start, |token| token.span);
+            self.skip();
+            Some(span)
+        } else {
+            None
+        };
+        let init = if eq_span.is_some() {
             Some(self.parse_assignment())
         } else {
             None
@@ -994,6 +1008,8 @@ impl<'a> Parser<'a> {
             is_pointer,
             dims,
             init,
+            eq_span,
+            ctor_args,
             span: self.finish_span(start),
         }
     }
@@ -1808,6 +1824,7 @@ impl<'a> Parser<'a> {
             }
         }
         let kind = if self.at_punct(Punct::Lt) {
+            let angle_span = self.peek().map_or(start, |token| token.span);
             self.skip();
             let mut args = Vec::new();
             if !self.at_punct(Punct::Gt) {
@@ -1839,7 +1856,11 @@ impl<'a> Parser<'a> {
                     "expected '>' to close the template arguments",
                 );
             }
-            TypeKind::Template { path, args }
+            TypeKind::Template {
+                path,
+                args,
+                angle_span,
+            }
         } else {
             TypeKind::Named(path)
         };
@@ -2361,6 +2382,7 @@ impl<'a> Parser<'a> {
             && let TokenKind::Punct(punct) = token.kind
             && let Some(op) = AssignOp::from_punct(punct)
         {
+            let op_span = token.span;
             self.skip();
             let value = self.parse_assignment();
             let mut span = self.finish_span(start);
@@ -2370,6 +2392,7 @@ impl<'a> Parser<'a> {
                     op,
                     target: lhs,
                     value,
+                    op_span,
                 },
                 span,
             });
@@ -2380,7 +2403,9 @@ impl<'a> Parser<'a> {
     fn parse_ternary(&mut self) -> ExprId {
         let start = self.peek().map_or(self.eof_span(), |token| token.span);
         let condition = self.parse_binary(1);
-        if self.eat_punct(Punct::Question) {
+        if self.at_punct(Punct::Question) {
+            let question_span = self.peek().map_or(start, |token| token.span);
+            self.skip();
             let then_value = self.parse_expr();
             let _ = self.expect_punct(Punct::Colon);
             let else_value = self.parse_assignment();
@@ -2389,6 +2414,7 @@ impl<'a> Parser<'a> {
                     condition,
                     then_value,
                     else_value,
+                    question_span,
                 },
                 start,
             );
@@ -2496,9 +2522,17 @@ impl<'a> Parser<'a> {
             _ => None,
         };
         if let Some(op) = prefix {
+            let op_span = token.span;
             self.skip();
             let operand = self.parse_unary();
-            return self.expr_node(ExprKind::Unary { op, operand }, start);
+            return self.expr_node(
+                ExprKind::Unary {
+                    op,
+                    operand,
+                    op_span,
+                },
+                start,
+            );
         }
         if self.at_keyword(Keyword::New) {
             return self.parse_new(start);
@@ -2844,23 +2878,27 @@ impl<'a> Parser<'a> {
                     }
                 }
                 TokenKind::Punct(Punct::PlusPlus) => {
+                    let op_span = token.span;
                     self.skip();
                     let span = self.finish_span(start);
                     expr = self.push_expr(Expr {
                         kind: ExprKind::Unary {
                             op: UnaryOp::PostIncrement,
                             operand: expr,
+                            op_span,
                         },
                         span,
                     });
                 }
                 TokenKind::Punct(Punct::MinusMinus) => {
+                    let op_span = token.span;
                     self.skip();
                     let span = self.finish_span(start);
                     expr = self.push_expr(Expr {
                         kind: ExprKind::Unary {
                             op: UnaryOp::PostDecrement,
                             operand: expr,
+                            op_span,
                         },
                         span,
                     });
@@ -3018,9 +3056,14 @@ impl<'a> Parser<'a> {
                 }
                 let span = self.finish_span(start);
                 if self.looks_like_template_call() {
+                    let angle_span = self.peek().map_or(span, |token| token.span);
                     let args = self.parse_template_args_here();
                     return self.push_expr(Expr {
-                        kind: ExprKind::Template { path, args },
+                        kind: ExprKind::Template {
+                            path,
+                            args,
+                            angle_span,
+                        },
                         span: self.finish_span(start),
                     });
                 }

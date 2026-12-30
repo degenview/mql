@@ -130,6 +130,8 @@ pub struct Declarator {
     pub is_pointer: bool,
     pub dims: Vec<ArrayDim>,
     pub init: Option<ExprId>,
+    pub eq_span: Option<Span>,
+    pub ctor_args: Option<Vec<ExprId>>,
     pub span: Span,
 }
 
@@ -277,6 +279,7 @@ pub enum TypeKind {
     Template {
         path: Vec<Symbol>,
         args: Vec<TypeId>,
+        angle_span: Span,
     },
     FunctionPointer {
         ret: TypeId,
@@ -474,11 +477,13 @@ pub enum ExprKind {
     Template {
         path: Vec<Symbol>,
         args: Vec<TypeId>,
+        angle_span: Span,
     },
     This,
     Unary {
         op: UnaryOp,
         operand: ExprId,
+        op_span: Span,
     },
     Binary {
         op: BinaryOp,
@@ -490,11 +495,13 @@ pub enum ExprKind {
         op: AssignOp,
         target: ExprId,
         value: ExprId,
+        op_span: Span,
     },
     Ternary {
         condition: ExprId,
         then_value: ExprId,
         else_value: ExprId,
+        question_span: Span,
     },
     Call {
         callee: ExprId,

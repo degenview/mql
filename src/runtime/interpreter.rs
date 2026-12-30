@@ -1733,7 +1733,7 @@ impl<'a> Interpreter<'a> {
                 span,
                 "template used as value",
             )),
-            ExprKind::Unary { op, operand } => match op {
+            ExprKind::Unary { op, operand, .. } => match op {
                 UnaryOp::PreIncrement
                 | UnaryOp::PreDecrement
                 | UnaryOp::PostIncrement
@@ -1855,7 +1855,9 @@ impl<'a> Interpreter<'a> {
                 }
                 self.eval_binary(op, left, right, &result_type, span)
             }
-            ExprKind::Assign { op, target, value } => {
+            ExprKind::Assign {
+                op, target, value, ..
+            } => {
                 let target_type = self
                     .lowered
                     .program
@@ -1894,6 +1896,7 @@ impl<'a> Interpreter<'a> {
                 condition,
                 then_value,
                 else_value,
+                ..
             } => {
                 let condition_value = self.eval_expr(condition)?;
                 if condition_value.truthy() {
@@ -2179,12 +2182,18 @@ impl<'a> Interpreter<'a> {
         span: Span,
     ) -> Result<Value, Diagnostic> {
         let value = match op {
-            BinaryOp::Add
-                if matches!(left, Value::String(_)) || matches!(right, Value::String(_)) =>
-            {
-                let left_text = self.value_to_string(&left)?;
-                let right_text = self.value_to_string(&right)?;
-                Value::String(format!("{left_text}{right_text}"))
+            BinaryOp::Add if is_string_value(&left) || is_string_value(&right) => {
+                let left_units = match value_string_units(&left) {
+                    Some(units) => units,
+                    None => encode_units(&self.value_to_string(&left)?),
+                };
+                let right_units = match value_string_units(&right) {
+                    Some(units) => units,
+                    None => encode_units(&self.value_to_string(&right)?),
+                };
+                let mut units = left_units;
+                units.extend_from_slice(&right_units);
+                string_from_units(units)
             }
             BinaryOp::Eq
             | BinaryOp::Ne
@@ -2211,6 +2220,7 @@ impl<'a> Interpreter<'a> {
     pub(crate) fn value_to_string(&self, value: &Value) -> Result<String, Diagnostic> {
         Ok(match value {
             Value::String(text) => text.clone(),
+            Value::StringUtf16(units) => units_to_lossy_string(units),
             Value::Bool(flag) => if *flag { "true" } else { "false" }.to_owned(),
             Value::Int(number) => number.to_string(),
             Value::Uint(number) => number.to_string(),
@@ -2235,68 +2245,72 @@ impl<'a> Interpreter<'a> {
         right: &Value,
         span: Span,
     ) -> Result<bool, Diagnostic> {
-        let ordering = match (left, right) {
-            (Value::String(a), Value::String(b)) => match op {
-                BinaryOp::Eq => Some(a == b),
-                BinaryOp::Ne => Some(a != b),
-                BinaryOp::Lt => Some(a < b),
-                BinaryOp::Le => Some(a <= b),
-                BinaryOp::Gt => Some(a > b),
-                BinaryOp::Ge => Some(a >= b),
-                _ => None,
-            },
-            (Value::Null, Value::Null) => {
-                Some(matches!(op, BinaryOp::Eq | BinaryOp::Le | BinaryOp::Ge))
-            }
-            (Value::Null, _) | (_, Value::Null) => match op {
-                BinaryOp::Eq => Some(false),
-                BinaryOp::Ne => Some(true),
-                _ => Some(false),
-            },
-            (Value::Function(a), Value::Function(b)) => match op {
-                BinaryOp::Eq => Some(a == b),
-                BinaryOp::Ne => Some(a != b),
-                _ => Some(false),
-            },
-            (Value::Object(a), Value::Object(b)) => match op {
-                BinaryOp::Eq => Some(Rc::ptr_eq(a, b)),
-                BinaryOp::Ne => Some(!Rc::ptr_eq(a, b)),
-                _ => Some(false),
-            },
-            _ => {
-                if let (Some(a), Some(b)) = (left.as_f64(), right.as_f64()) {
-                    let both_integer = left.as_i128().is_some()
-                        && right.as_i128().is_some()
-                        && !matches!(left, Value::Float(_))
-                        && !matches!(right, Value::Float(_));
-                    if both_integer {
-                        let a = left.as_i128().unwrap_or(0);
-                        let b = right.as_i128().unwrap_or(0);
-                        match op {
-                            BinaryOp::Eq => Some(a == b),
-                            BinaryOp::Ne => Some(a != b),
-                            BinaryOp::Lt => Some(a < b),
-                            BinaryOp::Le => Some(a <= b),
-                            BinaryOp::Gt => Some(a > b),
-                            BinaryOp::Ge => Some(a >= b),
-                            _ => None,
-                        }
-                    } else {
-                        match op {
-                            BinaryOp::Eq => Some(a == b),
-                            BinaryOp::Ne => Some(a != b),
-                            BinaryOp::Lt => Some(a < b),
-                            BinaryOp::Le => Some(a <= b),
-                            BinaryOp::Gt => Some(a > b),
-                            BinaryOp::Ge => Some(a >= b),
-                            _ => None,
+        let ordering =
+            if let (Some(a), Some(b)) = (value_string_units(left), value_string_units(right)) {
+                match op {
+                    BinaryOp::Eq => Some(a == b),
+                    BinaryOp::Ne => Some(a != b),
+                    BinaryOp::Lt => Some(a < b),
+                    BinaryOp::Le => Some(a <= b),
+                    BinaryOp::Gt => Some(a > b),
+                    BinaryOp::Ge => Some(a >= b),
+                    _ => None,
+                }
+            } else {
+                match (left, right) {
+                    (Value::Null, Value::Null) => {
+                        Some(matches!(op, BinaryOp::Eq | BinaryOp::Le | BinaryOp::Ge))
+                    }
+                    (Value::Null, _) | (_, Value::Null) => match op {
+                        BinaryOp::Eq => Some(false),
+                        BinaryOp::Ne => Some(true),
+                        _ => Some(false),
+                    },
+                    (Value::Function(a), Value::Function(b)) => match op {
+                        BinaryOp::Eq => Some(a == b),
+                        BinaryOp::Ne => Some(a != b),
+                        _ => Some(false),
+                    },
+                    (Value::Object(a), Value::Object(b)) => match op {
+                        BinaryOp::Eq => Some(Rc::ptr_eq(a, b)),
+                        BinaryOp::Ne => Some(!Rc::ptr_eq(a, b)),
+                        _ => Some(false),
+                    },
+                    _ => {
+                        if let (Some(a), Some(b)) = (left.as_f64(), right.as_f64()) {
+                            let both_integer = left.as_i128().is_some()
+                                && right.as_i128().is_some()
+                                && !matches!(left, Value::Float(_))
+                                && !matches!(right, Value::Float(_));
+                            if both_integer {
+                                let a = left.as_i128().unwrap_or(0);
+                                let b = right.as_i128().unwrap_or(0);
+                                match op {
+                                    BinaryOp::Eq => Some(a == b),
+                                    BinaryOp::Ne => Some(a != b),
+                                    BinaryOp::Lt => Some(a < b),
+                                    BinaryOp::Le => Some(a <= b),
+                                    BinaryOp::Gt => Some(a > b),
+                                    BinaryOp::Ge => Some(a >= b),
+                                    _ => None,
+                                }
+                            } else {
+                                match op {
+                                    BinaryOp::Eq => Some(a == b),
+                                    BinaryOp::Ne => Some(a != b),
+                                    BinaryOp::Lt => Some(a < b),
+                                    BinaryOp::Le => Some(a <= b),
+                                    BinaryOp::Gt => Some(a > b),
+                                    BinaryOp::Ge => Some(a >= b),
+                                    _ => None,
+                                }
+                            }
+                        } else {
+                            None
                         }
                     }
-                } else {
-                    None
                 }
-            }
-        };
+            };
         ordering.ok_or_else(|| runtime_error(Code::RuntimeError, span, "values are not comparable"))
     }
 
@@ -2614,7 +2628,8 @@ impl<'a> Interpreter<'a> {
                     self.eval_expr(target)?
                 };
                 let mut text = match receiver {
-                    Value::String(text) => text,
+                    Value::String(text) => encode_units(&text),
+                    Value::StringUtf16(units) => units,
                     other => {
                         return Err(runtime_error(
                             Code::RuntimeInvalidArguments,
@@ -2650,7 +2665,7 @@ impl<'a> Interpreter<'a> {
                 if builtins::string_method_mutates_receiver(method)
                     && let Some(lvalue) = &receiver_lvalue
                 {
-                    self.write_lvalue(lvalue, Value::String(text), span)?;
+                    self.write_lvalue(lvalue, string_from_units(text), span)?;
                 }
                 Ok(result)
             }
@@ -3038,7 +3053,7 @@ impl<'a> Interpreter<'a> {
                 | Value::Datetime(_),
                 ty,
             ) if ty.is_numeric() => true,
-            (Value::String(_), Type::String) => true,
+            (Value::String(_) | Value::StringUtf16(_), Type::String) => true,
             (Value::Object(_) | Value::Null, Type::Struct(_)) => true,
             (Value::Array(_), Type::Array(_)) => true,
             _ => false,
@@ -3339,7 +3354,31 @@ impl<'a> Interpreter<'a> {
                 }
                 continue;
             }
-            let value = if let Some(init) = decl.init {
+            let value = if let Some(args) = &decl.ctor_args {
+                let initial = self.initial_type_value(&target, false, decl.span, 0)?;
+                if let Some(fid) = self
+                    .lowered
+                    .program
+                    .info
+                    .resolutions
+                    .get(&decl.span)
+                    .copied()
+                {
+                    let call_args = self.eval_user_args(fid, args, decl.span)?;
+                    let temp = LValue::TempSlot(Rc::new(RefCell::new(initial)));
+                    self.invoke_user(fid, call_args, Some(temp.clone()), decl.span)?;
+                    self.read_lvalue(&temp, decl.span)?
+                } else {
+                    if !args.is_empty() {
+                        return Err(runtime_error(
+                            Code::RuntimeInvalidArguments,
+                            decl.span,
+                            "no constructor matches arguments",
+                        ));
+                    }
+                    initial
+                }
+            } else if let Some(init) = decl.init {
                 self.eval_initializer(init, &target, &dims_exprs)?
             } else {
                 self.initial_decl_value(&base, &dims_exprs, decl.is_pointer, decl.span)?
@@ -3847,8 +3886,10 @@ fn unreachable_op() -> BinaryOp {
 }
 
 fn values_equal(a: &Value, b: &Value) -> bool {
+    if let (Some(x), Some(y)) = (value_string_units(a), value_string_units(b)) {
+        return x == y;
+    }
     match (a, b) {
-        (Value::String(x), Value::String(y)) => x == y,
         (Value::Bool(x), Value::Bool(y)) => x == y,
         (Value::Null, Value::Null) => true,
         _ => match (a.as_i128(), b.as_i128()) {

@@ -102,6 +102,7 @@ pub fn object_property_supported(property: i32) -> bool {
             | 1003
             | 1004
             | 1007
+            | 1008
             | 1011
             | 1012
             | 1013
@@ -111,9 +112,40 @@ pub fn object_property_supported(property: i32) -> bool {
             | 1026
             | 1028
             | 1029
+            | 1031
             | 1032
             | 1035
     )
+}
+
+/// Property ids applicable to each measured object type (MetaTrader 5 build 6416,
+/// `ChartPropertyApplicabilityProbe2.mq5` / `ChartPropertyApplicabilityProbe3.mq5`).
+pub fn object_property_applicable(object_type: i32, property: i32) -> bool {
+    match property {
+        0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 12 | 200 | 206 | 207 | 208 => true,
+        201..=205 => matches!(object_type, 8 | 12 | 13 | 14 | 15 | 16 | 17),
+        1001 | 1002 => matches!(object_type, 101 | 102 | 103 | 107),
+        1003 | 1004 => matches!(
+            object_type,
+            2 | 3 | 5 | 6 | 7 | 8 | 9 | 12 | 13 | 14 | 16 | 17
+        ),
+        1007 => matches!(object_type, 3 | 9 | 101 | 102),
+        1008 => matches!(object_type, 23 | 24 | 25 | 26 | 31 | 32 | 100),
+        1011 => matches!(
+            object_type,
+            23 | 24 | 25 | 26 | 31 | 32 | 100 | 101 | 102 | 105 | 106
+        ),
+        1012 | 1013 => matches!(object_type, 102 | 103 | 104 | 106 | 107 | 110),
+        1019 | 1020 => matches!(object_type, 102 | 103 | 104 | 105 | 106 | 107 | 110),
+        1025 => matches!(object_type, 103 | 107 | 110),
+        1026 => matches!(object_type, 102 | 103 | 104 | 106 | 107 | 110),
+        1028 => object_type == 107,
+        1029 => object_type == 110,
+        1031 => matches!(object_type, 5 | 6 | 7 | 16 | 20 | 21 | 22),
+        1032 => object_type == 0,
+        1035 => matches!(object_type, 103 | 107),
+        _ => true,
+    }
 }
 
 pub fn object_property_name(property: i32) -> &'static str {
@@ -128,6 +160,7 @@ pub fn object_property_name(property: i32) -> &'static str {
         8 => "OBJPROP_TIME",
         9 => "OBJPROP_PRICE",
         10 => "OBJPROP_SELECTABLE",
+        12 => "OBJPROP_TIMEFRAMES",
         200 => "OBJPROP_LEVELS",
         201 => "OBJPROP_LEVELCOLOR",
         202 => "OBJPROP_LEVELSTYLE",
@@ -142,6 +175,7 @@ pub fn object_property_name(property: i32) -> &'static str {
         1003 => "OBJPROP_RAY_LEFT",
         1004 => "OBJPROP_RAY_RIGHT",
         1007 => "OBJPROP_ANGLE",
+        1008 => "OBJPROP_ARROWCODE",
         1011 => "OBJPROP_ANCHOR",
         1012 => "OBJPROP_XDISTANCE",
         1013 => "OBJPROP_YDISTANCE",
@@ -151,6 +185,7 @@ pub fn object_property_name(property: i32) -> &'static str {
         1026 => "OBJPROP_CORNER",
         1028 => "OBJPROP_READONLY",
         1029 => "OBJPROP_BORDER_TYPE",
+        1031 => "OBJPROP_FILL",
         1032 => "OBJPROP_RAY",
         1035 => "OBJPROP_BORDER_COLOR",
         _ => "OBJPROP_OTHER",

@@ -134,7 +134,7 @@ Reason is shown for every `R`/`W` and for deferred items.
 | --- | --- | --- |
 | `bool`, `char`, `uchar`, `short`, `ushort`, `int`, `uint`, `long`, `ulong` | S1–S3 | Widths and conversions in §6. |
 | `float`, `double` | S1–S3 | IEEE 754; formatting measured. |
-| `string` | S1–S3 | Unicode; indexing/`StringLen` width measured (UTF-16 code units or code points). |
+| `string` | S1–S3 | Measured UTF-16 code-unit sequence (length/indexing/slicing/find/replace/split/format/arrays); lone surrogates and embedded NULs are preserved where MT5 preserves them. |
 | `datetime`, `color` | S1–S3 | 64-bit seconds since 1970-01-01; colour as integer RGB bytes. |
 | `enum` (including built-in enums) | S1–S3 | Integer-backed; member names and values. |
 | `struct`, `class` | S1–S3 | Value structs; automatic class objects (default/implicit constructors) and pointer objects with `new`/`delete`. |
@@ -144,7 +144,7 @@ Reason is shown for every `R`/`W` and for deferred items.
 | Static members, `const` methods, `const`/`&` parameters | S1–S3 | `const` object cannot call non-const methods. |
 | Function overloading, default parameters (trailing), references `&` | S1–S2 | Resolution order documented in §7. |
 | Function templates (≤8 template parameters, explicit overloads) | S1–S2 | Templates cannot be `virtual`. |
-| Class templates | S1–S2 | Measured on MetaEditor 5.0.0.6416 (2026-12-23): a template class compiles cleanly despite reference error 359. Accepted; template parameters are permissive placeholders in stage 2 (no per-instantiation validation yet). |
+| Class templates | S1–S2 | Measured on MetaEditor 5.0.0.6416 (2026-12-23): a template class compiles cleanly despite reference error 359. Each concrete `Type<Args>` instantiation validates its fields and all method bodies against the substituted types; never-used template classes stay unvalidated, as measured. |
 | Typedef function pointers | S1–S3 | Exact declaration syntax measured; pointers to methods are unsupported (documented error 386). |
 | Namespaces, nested namespaces, `::` | S1–S3 | Global `::` qualification. |
 | `static`, `const`, `input`, `input group`, `sinput`, `extern` | S1–S3 | Inputs are read-only and set before `OnInit`; complex/array inputs are compile errors. |
@@ -248,7 +248,7 @@ Reason is shown for every `R`/`W` and for deferred items.
   `int`/`uint` 32-bit, `long`/`ulong` 64-bit. `bool` is true/false. `float` is 32-bit IEEE 754,
   `double` 64-bit. `datetime` is 64-bit unsigned seconds since 1970-01-01 (documented range
   1970–3000). `color` is 4 bytes with an ignored byte and B/G/R components; integer form is
-  `0x00BBGGRR` (red in the low byte). `string` is Unicode.
+  `0x00BBGGRR` (red in the low byte). `string` is a UTF-16 code-unit sequence.
 - Integer literals: decimal, `0x` hex, `B'…'` binary. Float literals: decimal point/exponent.
   Character literals: single quotes, escapes, values 0…65535, type `ushort`. String literals:
   double quotes, escapes, adjacent-literal concatenation, `NULL` becomes an empty string. Date
@@ -274,8 +274,8 @@ Reason is shown for every `R`/`W` and for deferred items.
 **[to measure]** signed overflow behaviour (wrap vs other), integer division by zero at run
 time (diagnostic vs value), shift counts ≥ width, `uint` promotion corners, exact
 `DoubleToString`/`Print`/`NormalizeDouble` output and rounding, datetime string formats,
-string UTF-16 vs code-point semantics and the 65534/65535 length limits, float precision in
-mixed expressions. Stage 3 measures each on MT5 and records the result.
+extreme string length limits beyond the measured 65536, float precision in mixed expressions.
+Stage 3 measures each on MT5 and records the result.
 
 ## 7. Scoping and names
 
@@ -573,7 +573,7 @@ against MetaEditor:
 | Duplicate local in one scope | error 125 | `MQL3009` |
 | Assign to `const` | error 189 | `MQL3010` |
 | Value returned from `void` | error 167 | `MQL3011` |
-| `string * int` | error 150 at the operator (plus conversion warnings 93/94) | `MQL3013` at the operator (conversion warnings not emitted; see `known-differences.md`) |
+| `string * int` | error 150 at the operator (plus warning 94 at the numeric operand and warning 93 at the operator) | `MQL3013` at the operator plus `MQL3104` warnings at the measured columns |
 | Index a non-array | error 241 at `[` | `MQL3014` at `[` |
 | Member not found | error 256 | `MQL3015` |
 | Private member access | error 211 | `MQL3016` |
@@ -583,16 +583,30 @@ against MetaEditor:
 | Array size 0 / invalid size | error 203 | `MQL3020` |
 | Const variable without initializer | error 389 | `MQL3022` |
 | Array returned from `int` function | error 120 | `MQL3005` |
-| Implicit string/number conversion | warnings 93 (to number) / 94 (to string) at the value expression, or at the first character inside a string literal | `MQL3104` warning at the value expression (string literal content start) |
+| Implicit string/number conversion | warnings 93 (to number) / 94 (to string) at the value expression, string literal content, member/method name or operator; string/numeric comparisons warn 94 at the numeric operand | `MQL3104` warning at the measured source position |
+| Non-boolean condition (`if`/`while`/`for`/`do`/ternary/logical operands) | warning 39 at the binary/unary/assignment/cast/ternary-token inside the condition; bare identifiers, literals, calls, `+i`, logical negation and constant-folded expressions do not warn | `MQL3107` (`ExpressionNotBoolean`) at the measured token |
+| Numeric narrowing conversion (non-constant) | warning 43 at the declaration `=`, assignment/compound operator, `return` keyword, argument expression or initializer element, using the measured source→target matrix | `MQL3108` (`NarrowingConversion`) at the measured token |
+| Constant truncation/precision loss | warning 44 at the constant (literal, unary minus, binary operator, or cast/Cast start); exact constants and negative→unsigned constants do not warn | `MQL3109` (`ConstantTruncation`) at the measured constant token |
+| Expression has no effect / result unused | warning 95 for pure expression statements (at literal/identifier start, unary/binary/ternary operator, cast start, string content or member name); warning 89 at the binary operator when a discarded expression contains a call with side effects; calls, assignments, `++`/`--` and empty blocks do not warn | `MQL3110` (`ExpressionNoEffect`) and `MQL3111` (`UnusedExpressionResult`) at the measured tokens |
+| Shift count outside `[0,31]` | warning 75 at the constant right operand | `MQL3112` (`ShiftCountOutOfRange`) at the right operand |
+| Class template instantiation | only concrete instantiations are validated; fields/methods substitute the concrete arguments, method bodies and field initializers are checked per instance, arity errors point at `<`, an unparameterized class-template name reports template mismatch, object by-value parameters report error 293, and missing members report error 256 | Synthetic concrete `TypeDef`/`FuncDef` copies in `check::table`; `MQL3035` (`ObjectByValue`), `MQL3036` (`ObjectReturn`), `MQL3026` (`InvalidTemplate`) and existing member/operator diagnostics at the measured definition spans |
 | Type named like a built-in (`struct Point`) | error 282 "identifier already used" | `MQL3009` duplicate declaration at the type name |
 | Hides global variable (local or parameter) | warning 62 at the declared name | `MQL3102` warning at the declared name |
 | Hides predefined variable (`_Digits`) | warning 64 at the declared name | `MQL3103` warning at the declared name |
 | Syntax warning: operator precedence | warning 80 | `MQL3105` at the earlier logical operator or each mixed shift operator |
 | Syntax warning: empty controlled statement after a bad condition | warning 69 | `MQL3106` at the empty `;` or recovered statement semicolon |
 
-- Class templates compile cleanly in build 6416 (contrary to the reference's error 359 note);
-  our checker accepts them and treats template parameters permissively (no instantiation
-  validation yet).
+- Class templates compile cleanly in build 6416 (contrary to the reference's error 359 note).
+  MetaEditor validates template member bodies only when a concrete `Type<Args>` is used
+  (`oracle/probes/TemplateInstantiationProbe{,2,3,4}.mq5`): never-used invalid templates emit no
+  errors, each used instantiation substitutes its arguments and checks all fields and methods,
+  and direct-initialization (`Box<int> c(2);`) resolves concrete constructors. Our table creates
+  synthetic concrete `TypeDef`/`FuncDef` definitions per `(origin, arguments)`, runs scope
+  resolution and type checking for each instantiation and reports object-by-value parameters,
+  invalid operators and missing members at the template definition spans. Residual differences
+  are only diagnostic cascades/counts on the same line (e.g. MetaEditor additionally emits
+  error 232 at `.` and error 152 after an undeclared member, and reports unknown template
+  arguments only until earlier errors stop compilation).
 - Semantic diagnostic locations match MetaEditor's line and column across the corpus: the AST
   retains operator, member-name, index-bracket, array-dimension and declaration-name spans, and
   the checker uses the offending argument, member, operator or dimension in its report.
@@ -606,13 +620,16 @@ against MetaEditor:
   it; recorded in `known-differences.md`. Enum-sized arrays (`int Table[SIZE_LARGE];`) compile.
 - Stage 2 implementation scope: `scope::resolve` is the separate binding pass (uses keyed by
   spans, local slots, lexical scopes, class members/`this`, namespaces, enum constants,
-  warnings); `check::table` collects types/functions/globals/builtins and class/namespace
-  lookup; `check::checker` type-checks all statements/expressions, overloads (including
-  templates with explicit or deduced type arguments), references/`const`, class access and
-  operator overloads, function pointers, arrays/initializers, enum constants, constant folding
-  (Map by `ExprId`, plus global/local constants), `sizeof`, and computes approximate struct
-  layout offsets/sizes for the primitive layout model (layout in bytes is inferred; exact
-  packing is still to be measured on MT5 in stage 3).
+  warnings), and resolves concrete class-template method bodies lazily on instantiation;
+  `check::table` collects types/functions/globals/builtins and class/namespace lookup and
+  builds synthetic concrete `TypeDef`/`FuncDef` copies for each class-template instantiation;
+  `check::checker` type-checks all statements/expressions, overloads (including templates with
+  explicit or deduced type arguments), references/`const`, class access and operator overloads,
+  function pointers, arrays/initializers, enum constants, constant folding (Map by `ExprId`,
+  plus global/local constants), semantic warnings (non-boolean conditions, narrowing and
+  constant truncation, implicit string/number conversions, unused expressions, shift counts),
+  `sizeof`, and computes approximate struct layout offsets/sizes for the primitive layout
+  model (layout in bytes is inferred; exact packing is still to be measured on MT5 in stage 3).
 
 **Stage 3 runtime implementation (2026-12-23).** `lower::lower` binds every call site to a
 `CallTarget` (concrete `FunctionId`, method, `BuiltinId` or string method), flattens struct
@@ -663,6 +680,21 @@ on the Windows VM and wrote their results to `oracle/measurements/` (`probe*.txt
   tie. Non-existent guessed methods and built-ins (`String` `.Len`/`.ToLower`/`.ToUpper`/`.Trim`/
   `.Double`/`.Integer`/`.Time`, `TimeDay`/`TimeHour`/... part functions and
   `PlotIndexGetDouble`/`PlotIndexGetString`) were removed from the catalogue.
+- UTF-16 string semantics are measured by `Utf16StringProbe.mq5`/`Utf16StringProbe2.mq5`
+  (build 6416, 2026-12-30, pinned in `tests/utf16_strings.rs`): strings are explicit-length UTF-16
+  code-unit sequences; `StringLen`/`.Length`, `Substr`, `Find`, `Replace`, `Split`, `Format` width/precision and `Compare` operate on 16-bit code units, with surrogate pairs kept as
+  two units and lone surrogates preserved by `StringSubstr`/`StringSetCharacter`;
+  `StringGetCharacter`/`StringSetCharacter` use UTF-16 units (code truncated to 16 bits, negative
+  index returns 0, setting 0 truncates at that unit); negative `StringSubstr` start counts from
+  the end; empty needles return -1 and empty/NUL separators do not split. `StringToShortArray` and
+  `StringToCharArray` take a destination start offset and copy count including the terminator when
+  requested, returning the copied count; `ShortArrayToString` stops at NUL and copies UTF-16 units,
+  while `CharArrayToString` interprets bytes through the measured Windows-1252/ANSI mapping
+  (unrepresentable UTF-16 units become `?`; surrogate pairs become two `?`). `StringTrimLeft/Right`
+  remove only tab/LF/CR/space (not VT/FF or non-ASCII spaces); `StringToLower/Upper` use one-unit
+  simple case mapping (`ß` and `İ` stay unchanged), and comparisons order decoded scalar values
+  after simple case folding. Internal strings outside valid Unicode scalar sequences are stored as
+  a wide-code-unit variant, keeping ordinary strings as Rust `String` for host/API compatibility.
 - Colours now carry all 140 measured `clr*` names/values (canonical names `clrAqua`/`clrFuchsia`
   for aliases), `ColorToString(..., true)`/implicit colour-to-string/`Print` return the canonical
   name or `R,G,B`. `StringToColor` matches the measured parser (`ColorStringProbe.mq5` through
@@ -782,7 +814,16 @@ chart's whole bar positions rather than clock seconds (weekend gaps preserve bar
 trend rays extrapolate one side at a time, channels expose lines 0 and 1 (line 1 starts at the
 third anchor with the first line's span), Fibo/Gann line 0 behave as lines, raw anchor prices
 return anchor times, and missing/unsupported/invalid cases return 0 with measured last-error
-codes 4101/4204/4205. `tests/chart_lines.rs` pins the 2026-12-28 `ChartLinesProbe.mq5` results:
+codes 4101/4204/4205. `ChartPropertyApplicabilityProbe2.mq5`/`ChartPropertyApplicabilityProbe3.mq5` (2026-12-30,
+build 6416) measured every `OBJPROP_*` applicability set across all 40 declared object types and
+the `OBJPROP_ARROWCODE=1008` constant; `tests/chart_objects.rs` pins the full matrix:
+`ObjectGet*` on a mapped-but-inapplicable property returns the neutral `0`/`0.0`/`""` value and
+sets `_LastError=4203` (for example `OBJPROP_ANGLE` on `OBJ_ARROWED_LINE`), while `ObjectSet*`
+keeps MT5's true return and `ObjectSetInteger(..., OBJPROP_TYPE, ...)` returns `false` with
+`_LastError=4003`; level properties apply to Gann/Fibo types, font/size to text/button/edit,
+rays/angle/anchor/geometry/fill/border/read-only properties follow the measured type sets.
+`OBJPROP_FILL`, `OBJPROP_TIMEFRAMES` and `OBJPROP_ARROWCODE` are mapped properties now.
+`tests/chart_lines.rs` pins the 2026-12-28 `ChartLinesProbe.mq5` results:
 `OBJ_REGRESSION` and `OBJ_STDDEVCHANNEL` fit closes by least squares on bars containing the
 anchor range, expose the fitted line as id 0 and upper/lower lines as ids 1/2 at the largest
 close residual or the population standard deviation of closes respectively, treat reversed
@@ -963,8 +1004,9 @@ stage shown and the answer recorded here / in `known-differences.md`.
    `Print`/`PrintFormat`/`DoubleToString`/`NormalizeDouble` exact outputs and rounding; `float`
    precision in mixed expressions; colour/datetime arithmetic and formatting. (Incomplete hex
    `0x` measured as warning 36 with value 0; see §12.)
-4. **Strings (stage 3):** UTF-16 code units vs Unicode code points for `StringLen`, indexing,
-   `StringSetCharacter` on surrogate pairs, max length and truncation behaviour.
+4. **Strings (stage 3):** UTF-16 code-unit length/indexing/slicing/arrays/format/compare and
+   surrogate-pair behaviour are measured (`Utf16StringProbe{,2}.mq5`); extreme string lengths
+   beyond the measured 65536 remain unprobed.
    (Incomplete hex `0x` measured accepted with warning 36; see §12.)
 5. **Error state (stages 3/4):** codes for array out-of-range, divide-by-zero and series-not-
    available (absent from the official error table); which builtins set/clear `_LastError` on

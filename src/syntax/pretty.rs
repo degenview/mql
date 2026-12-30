@@ -181,7 +181,7 @@ impl Printer<'_> {
         match &type_expr.kind {
             TypeKind::Primitive(primitive) => self.out.push_str(primitive.as_str()),
             TypeKind::Named(path) => self.path(path),
-            TypeKind::Template { path, args } => {
+            TypeKind::Template { path, args, .. } => {
                 self.path(path);
                 self.out.push('<');
                 for (index, arg) in args.iter().enumerate() {
@@ -455,6 +455,16 @@ impl Printer<'_> {
                 self.expr(size, 1);
             }
             self.out.push(']');
+        }
+        if let Some(args) = &decl.ctor_args {
+            self.out.push('(');
+            for (index, arg) in args.iter().enumerate() {
+                if index > 0 {
+                    self.out.push_str(", ");
+                }
+                self.expr(*arg, 1);
+            }
+            self.out.push(')');
         }
         if let Some(init) = decl.init {
             self.out.push_str(" = ");
@@ -744,7 +754,7 @@ impl Printer<'_> {
             ExprKind::Null => self.out.push_str("NULL"),
             ExprKind::Ident(symbol) => self.push_symbol(*symbol),
             ExprKind::Qualified(path) => self.path(path),
-            ExprKind::Template { path, args } => {
+            ExprKind::Template { path, args, .. } => {
                 self.path(path);
                 self.out.push('<');
                 for (index, arg) in args.iter().enumerate() {
@@ -756,7 +766,7 @@ impl Printer<'_> {
                 self.out.push('>');
             }
             ExprKind::This => self.out.push_str("this"),
-            ExprKind::Unary { op, operand } => {
+            ExprKind::Unary { op, operand, .. } => {
                 let shadowed = match self.tree.expr(*operand) {
                     Some(Expr {
                         kind: ExprKind::Unary { op: inner, .. },
@@ -786,7 +796,9 @@ impl Printer<'_> {
                 self.out.push(' ');
                 self.expr(*rhs, precedence.saturating_add(1));
             }
-            ExprKind::Assign { op, target, value } => {
+            ExprKind::Assign {
+                op, target, value, ..
+            } => {
                 self.expr(*target, 16);
                 self.out.push(' ');
                 self.out.push_str(op.as_str());
@@ -797,6 +809,7 @@ impl Printer<'_> {
                 condition,
                 then_value,
                 else_value,
+                ..
             } => {
                 self.expr(*condition, 3);
                 self.out.push_str(" ? ");

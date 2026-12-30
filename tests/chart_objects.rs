@@ -1,5 +1,7 @@
 //! Stage 5 chart-object and chart-property neutral state tests.
 
+use std::collections::BTreeMap;
+
 use degenview_mql::Diagnostic;
 use degenview_mql::runtime::{Bar, ChartObject, Host, RuntimeOutput};
 use degenview_mql::{Interpreter, Limits, ParseOptions, Value, lower, parse};
@@ -290,4 +292,123 @@ void Build()
             .iter()
             .any(|output| matches!(output, RuntimeOutput::Warning(_)))
     );
+}
+
+fn probe_harness(probe: &str, marker: &str) -> String {
+    let source = probe.replace("int g_file = INVALID_HANDLE;", "string g_out = \"\";");
+    let source = source.replace(
+        "void W(const string key, const string value) { FileWriteString(g_file, key + \"=\" + value + \"\\r\\n\"); }",
+        "void W(const string key, const string value) { g_out += key + \"=\" + value + \"\\n\"; }",
+    );
+    let mut source = source
+        .lines()
+        .filter(|line| {
+            !line.contains("FileOpen(")
+                && !line.contains("FileClose(")
+                && !line.contains("INVALID_HANDLE")
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    source = source.replace("void OnStart()\n{", "string Run()\n{");
+    source = source.replace(&format!("Print(\"{marker}\");"), "return g_out;");
+    source.push('\n');
+    source
+}
+
+fn run_probe(probe: &str, marker: &str) -> String {
+    let source = probe_harness(probe, marker);
+    let (value, _, _, _) = run(&source, "Run");
+    match value {
+        Value::String(text) => text,
+        other => panic!("expected probe text, got {other:?}"),
+    }
+}
+
+fn probe_lines(text: &str) -> BTreeMap<String, String> {
+    text.lines()
+        .filter_map(|line| line.split_once('='))
+        .map(|(key, value)| (key.to_owned(), value.to_owned()))
+        .collect()
+}
+
+fn probe_field(value: &str, key: &str) -> Option<String> {
+    value.split(',').find_map(|part| {
+        let (name, field) = part.split_once('=')?;
+        (name == key).then(|| field.to_owned())
+    })
+}
+
+#[test]
+fn property_applicability_matrix_matches_metaeditor() {
+    let actual = probe_lines(&run_probe(
+        include_str!("../oracle/probes/ChartPropertyApplicabilityProbe2.mq5"),
+        "CHART_PROPERTY_PROBE2_DONE",
+    ));
+    let expected = probe_lines(include_str!(
+        "../oracle/measurements/chart_property_probe2.txt"
+    ));
+    for (key, value) in &expected {
+        if key.starts_with("const.") || key.starts_with("create.") || key.starts_with("settype.") {
+            assert_eq!(actual.get(key), Some(value), "{key}");
+        } else if key.starts_with("A.") {
+            if key.ends_with(".14") {
+                // 14 was only a candidate id in the probe; OBJPROP_ARROWCODE is 1008
+                // and is exercised by ChartPropertyApplicabilityProbe3.
+                continue;
+            }
+            let got = actual.get(key).unwrap_or_else(|| panic!("missing {key}"));
+            assert_eq!(
+                probe_field(got, "e").as_deref(),
+                probe_field(value, "e").as_deref(),
+                "{key}: {got} vs {value}"
+            );
+        }
+    }
+
+    let arrows = probe_lines(&run_probe(
+        include_str!("../oracle/probes/ChartPropertyApplicabilityProbe3.mq5"),
+        "CHART_PROPERTY_PROBE3_DONE",
+    ));
+    let expected_arrows = probe_lines(include_str!(
+        "../oracle/measurements/chart_property_probe3.txt"
+    ));
+    for (key, value) in &expected_arrows {
+        let got = arrows.get(key).unwrap_or_else(|| panic!("missing {key}"));
+        for field in ["e", "s", "se", "e2"] {
+            assert_eq!(
+                probe_field(got, field).as_deref(),
+                probe_field(value, field).as_deref(),
+                "{key}.{field}: {got} vs {value}"
+            );
+        }
+    }
+}
+
+#[test]
+fn inapplicable_property_getters_and_readonly_type_set_use_measured_errors() {
+    let source = r#"
+int Check()
+{
+    ObjectCreate(0, "AL", OBJ_ARROWED_LINE, 0, 1000, 1.0, 2000, 1.1);
+    ResetLastError();
+    double d = ObjectGetDouble(0, "AL", OBJPROP_ANGLE);
+    int e1 = GetLastError();
+    ResetLastError();
+    string s = ObjectGetString(0, "AL", OBJPROP_ANGLE);
+    int e2 = GetLastError();
+    ResetLastError();
+    long i = ObjectGetInteger(0, "AL", OBJPROP_ANGLE);
+    int e3 = GetLastError();
+    ResetLastError();
+    bool set = ObjectSetInteger(0, "AL", OBJPROP_TYPE, 0, OBJ_TREND);
+    int e4 = GetLastError();
+    if(d == 0.0 && s == "" && i == 0 && e1 == 4203 && e2 == 4203 && e3 == 4203 && !set && e4 == 4003)
+        return 1;
+    return 0;
+}
+"#;
+    let (value, _, objects, _) = run(source, "Check");
+    assert_eq!(value, Value::Int(1));
+    assert_eq!(objects.len(), 1);
+    assert_eq!(objects[0].integer_property(7, 0), None);
 }

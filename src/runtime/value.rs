@@ -11,6 +11,35 @@ use crate::intern::Symbol;
 /// User type definitions are indexed from 0, so this cannot collide with the first user struct.
 pub const BUILTIN_STRUCT_ID: TypeDefId = u32::MAX;
 
+pub(crate) fn encode_units(text: &str) -> Vec<u16> {
+    text.encode_utf16().collect()
+}
+
+pub(crate) fn value_string_units(value: &Value) -> Option<Vec<u16>> {
+    match value {
+        Value::String(text) => Some(encode_units(text)),
+        Value::StringUtf16(units) => Some(units.clone()),
+        _ => None,
+    }
+}
+
+pub(crate) fn is_string_value(value: &Value) -> bool {
+    matches!(value, Value::String(_) | Value::StringUtf16(_))
+}
+
+pub(crate) fn units_to_lossy_string(units: &[u16]) -> String {
+    char::decode_utf16(units.iter().copied())
+        .map(|item| item.unwrap_or('\u{FFFD}'))
+        .collect()
+}
+
+pub(crate) fn string_from_units(units: Vec<u16>) -> Value {
+    match String::from_utf16(&units) {
+        Ok(text) => Value::String(text),
+        Err(_) => Value::StringUtf16(units),
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct ArrayValue {
     pub elements: Vec<Value>,
@@ -78,6 +107,9 @@ pub enum Value {
     Uint(u64),
     Float(f64),
     String(String),
+    /// A string retaining UTF-16 code units that are not valid Unicode scalar values
+    /// (unpaired surrogates from indexing/slicing an MQL string).
+    StringUtf16(Vec<u16>),
     Color(u32),
     Datetime(i64),
     Array(ArrayValue),
@@ -128,6 +160,10 @@ impl Value {
             Self::Color(value) => Some(*value != 0),
             Self::Datetime(value) => Some(*value != 0),
             Self::String(text) => Some(parse_number_prefix(text).is_some_and(|v| v != 0.0)),
+            Self::StringUtf16(units) => {
+                let text = units_to_lossy_string(units);
+                Some(parse_number_prefix(&text).is_some_and(|v| v != 0.0))
+            }
             Self::Function(_) | Self::Object(_) => Some(true),
             Self::Null | Self::Void => Some(false),
             _ => None,
@@ -147,6 +183,10 @@ impl Value {
             Self::Datetime(value) => Some(i128::from(*value)),
             Self::Float(value) if value.is_finite() => Some(*value as i128),
             Self::String(text) => parse_i128_prefix(text),
+            Self::StringUtf16(units) => {
+                let text = units_to_lossy_string(units);
+                parse_i128_prefix(&text)
+            }
             _ => None,
         }
     }
@@ -166,6 +206,10 @@ impl Value {
             Self::Color(value) => Some(f64::from(*value)),
             Self::Datetime(value) => Some(*value as f64),
             Self::String(text) => parse_number_prefix(text),
+            Self::StringUtf16(units) => {
+                let text = units_to_lossy_string(units);
+                parse_number_prefix(&text)
+            }
             _ => None,
         }
     }
@@ -173,6 +217,14 @@ impl Value {
     pub fn as_text(&self) -> Option<&str> {
         match self {
             Self::String(text) => Some(text),
+            _ => None,
+        }
+    }
+
+    pub fn text_lossy(&self) -> Option<String> {
+        match self {
+            Self::String(text) => Some(text.clone()),
+            Self::StringUtf16(units) => Some(units_to_lossy_string(units)),
             _ => None,
         }
     }
@@ -189,7 +241,7 @@ impl Value {
             Self::Int(_) => "integer",
             Self::Uint(_) => "unsigned",
             Self::Float(_) => "double",
-            Self::String(_) => "string",
+            Self::String(_) | Self::StringUtf16(_) => "string",
             Self::Color(_) => "color",
             Self::Datetime(_) => "datetime",
             Self::Array(_) => "array",
@@ -338,23 +390,25 @@ pub fn coerce(value: Value, target: &Type) -> Result<Value, String> {
                 .ok_or_else(|| format!("cannot convert {} to double", value.type_name()))?;
             Ok(Value::Float(float))
         }
-        Type::String => Ok(Value::String(match value {
-            Value::String(text) => text,
-            Value::Void | Value::Null => String::new(),
-            Value::Bool(flag) => {
-                if flag {
-                    "true".to_owned()
-                } else {
-                    "false".to_owned()
+        Type::String => match value {
+            Value::String(_) | Value::StringUtf16(_) => Ok(value),
+            other => Ok(Value::String(match other {
+                Value::Void | Value::Null => String::new(),
+                Value::Bool(flag) => {
+                    if flag {
+                        "true".to_owned()
+                    } else {
+                        "false".to_owned()
+                    }
                 }
-            }
-            Value::Int(number) => number.to_string(),
-            Value::Uint(number) => number.to_string(),
-            Value::Float(number) => format_double_default(number),
-            Value::Color(color) => crate::colors::color_to_string(color, true),
-            Value::Datetime(time) => time.to_string(),
-            other => return Err(format!("cannot convert {} to string", other.type_name())),
-        })),
+                Value::Int(number) => number.to_string(),
+                Value::Uint(number) => number.to_string(),
+                Value::Float(number) => format_double_default(number),
+                Value::Color(color) => crate::colors::color_to_string(color, true),
+                Value::Datetime(time) => time.to_string(),
+                other => return Err(format!("cannot convert {} to string", other.type_name())),
+            })),
+        },
         Type::Color => {
             let number = value
                 .as_i128()
@@ -839,6 +893,7 @@ fn value_bytes_inner(value: &Value, depth: usize) -> usize {
         |bytes: usize, value: &Value| bytes.saturating_add(value_bytes_inner(value, depth + 1));
     match value {
         Value::String(text) => text.len(),
+        Value::StringUtf16(units) => units.len(),
         Value::Array(array) => {
             let inline = array
                 .elements

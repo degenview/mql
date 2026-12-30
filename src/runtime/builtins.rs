@@ -1,8 +1,8 @@
 //! Built-in functions implemented by the stage 3 runtime.
 
 use super::chart::{
-    ChartObject, object_property_name, object_property_supported, object_type_name,
-    object_type_supported,
+    ChartObject, object_property_applicable, object_property_name, object_property_supported,
+    object_type_name, object_type_supported,
 };
 use super::host::{Bar, Host};
 use super::indicator::{
@@ -125,9 +125,386 @@ fn optional_integer(
 fn string(args: &[CallArg], index: usize, span: Span) -> Result<String, Diagnostic> {
     match value_at(args, index, span)? {
         Value::String(text) => Ok(text.clone()),
+        Value::StringUtf16(units) => Ok(units_to_lossy_string(units)),
         Value::Null | Value::Void => Ok(String::new()),
-        other => Ok(other.as_text().unwrap_or("").to_owned()),
+        other => Ok(other.text_lossy().unwrap_or_default()),
     }
+}
+
+fn string_units(args: &[CallArg], index: usize, span: Span) -> Result<Vec<u16>, Diagnostic> {
+    let value = value_at(args, index, span)?;
+    if let Some(units) = value_string_units(value) {
+        return Ok(units);
+    }
+    match value {
+        Value::Null | Value::Void => Ok(Vec::new()),
+        other => Ok(other
+            .text_lossy()
+            .map_or_else(Vec::new, |text| encode_units(&text))),
+    }
+}
+
+fn value_units(value: &Value) -> Vec<u16> {
+    value_string_units(value).unwrap_or_else(|| {
+        value
+            .text_lossy()
+            .map_or_else(Vec::new, |text| encode_units(&text))
+    })
+}
+
+fn units_of_text(text: &str) -> Vec<u16> {
+    text.encode_utf16().collect()
+}
+
+fn set_units(target: &mut Value, units: Vec<u16>) {
+    *target = string_from_units(units);
+}
+
+fn utf16_substr(text: &[u16], start: i64, length: i64) -> Vec<u16> {
+    let len = i64::try_from(text.len()).unwrap_or(i64::MAX);
+    let start_index = if start < 0 {
+        len.saturating_add(start)
+    } else {
+        start
+    };
+    if start_index < 0 || start_index >= len {
+        return Vec::new();
+    }
+    let end = if length < 0 {
+        len
+    } else {
+        start_index.saturating_add(length).min(len)
+    };
+    if end <= start_index {
+        return Vec::new();
+    }
+    let range = usize::try_from(start_index).unwrap_or(0)..usize::try_from(end).unwrap_or(0);
+    text.get(range).unwrap_or(&[]).to_vec()
+}
+
+fn utf16_find(text: &[u16], needle: &[u16], start: i64) -> i64 {
+    if needle.is_empty() || start < 0 {
+        return -1;
+    }
+    let Ok(start) = usize::try_from(start) else {
+        return -1;
+    };
+    if start >= text.len() || needle.len() > text.len() {
+        return -1;
+    }
+    for index in start..=text.len().saturating_sub(needle.len()) {
+        if text
+            .get(index..index.saturating_add(needle.len()))
+            .is_some_and(|slice| slice == needle)
+        {
+            return i64::try_from(index).unwrap_or(i64::MAX);
+        }
+    }
+    -1
+}
+
+fn utf16_replace(text: &mut Vec<u16>, find: &[u16], replacement: &[u16]) -> usize {
+    if find.is_empty() {
+        return 0;
+    }
+    let mut out = Vec::with_capacity(text.len());
+    let mut index = 0usize;
+    let mut count = 0usize;
+    while index < text.len() {
+        if index + find.len() <= text.len()
+            && text
+                .get(index..index + find.len())
+                .is_some_and(|slice| slice == find)
+        {
+            out.extend_from_slice(replacement);
+            index += find.len();
+            count += 1;
+        } else if let Some(unit) = text.get(index) {
+            out.push(*unit);
+            index += 1;
+        } else {
+            break;
+        }
+    }
+    *text = out;
+    count
+}
+
+fn utf16_count(text: &[u16], find: &[u16]) -> usize {
+    if find.is_empty() {
+        return 0;
+    }
+    let mut count = 0usize;
+    let mut index = 0usize;
+    while index + find.len() <= text.len() {
+        if text
+            .get(index..index + find.len())
+            .is_some_and(|slice| slice == find)
+        {
+            count += 1;
+            index += find.len();
+        } else {
+            index += 1;
+        }
+    }
+    count
+}
+
+fn utf16_split(text: &[u16], separator: &[u16]) -> Vec<Vec<u16>> {
+    if separator.is_empty() {
+        return vec![text.to_vec()];
+    }
+    let mut parts = Vec::new();
+    let mut start = 0usize;
+    let mut index = 0usize;
+    while index + separator.len() <= text.len() {
+        if text
+            .get(index..index + separator.len())
+            .is_some_and(|slice| slice == separator)
+        {
+            parts.push(text.get(start..index).unwrap_or(&[]).to_vec());
+            index += separator.len();
+            start = index;
+        } else {
+            index += 1;
+        }
+    }
+    parts.push(text.get(start..).unwrap_or(&[]).to_vec());
+    parts
+}
+
+fn trim_left_units(units: &[u16]) -> usize {
+    units
+        .iter()
+        .take_while(|unit| matches!(**unit, 9 | 10 | 13 | 32))
+        .count()
+}
+
+fn trim_right_units(units: &[u16]) -> usize {
+    units
+        .iter()
+        .rev()
+        .take_while(|unit| matches!(**unit, 9 | 10 | 13 | 32))
+        .count()
+}
+
+fn simple_case_unit(unit: u16, upper: bool) -> u16 {
+    if (0xD800..=0xDFFF).contains(&unit) {
+        return unit;
+    }
+    let Some(ch) = char::from_u32(u32::from(unit)) else {
+        return unit;
+    };
+    let mapped: Vec<char> = if upper {
+        ch.to_uppercase().collect()
+    } else {
+        ch.to_lowercase().collect()
+    };
+    match mapped.as_slice() {
+        [mapped] => u16::try_from(u32::from(*mapped)).unwrap_or(unit),
+        _ => unit,
+    }
+}
+
+fn decoded_scalars(units: &[u16]) -> Vec<u32> {
+    let mut out = Vec::with_capacity(units.len());
+    let mut index = 0usize;
+    while index < units.len() {
+        let unit = units.get(index).copied().unwrap_or(0);
+        if (0xD800..=0xDBFF).contains(&unit)
+            && let Some(low) = units.get(index + 1).copied()
+            && (0xDC00..=0xDFFF).contains(&low)
+        {
+            let scalar = 0x10000 + (((u32::from(unit) - 0xD800) << 10) | (u32::from(low) - 0xDC00));
+            out.push(scalar);
+            index += 2;
+            continue;
+        }
+        out.push(u32::from(unit));
+        index += 1;
+    }
+    out
+}
+
+fn scalar_simple_case(scalar: u32, upper: bool) -> u32 {
+    if (0xD800..=0xDFFF).contains(&scalar) {
+        return scalar;
+    }
+    let Some(ch) = char::from_u32(scalar) else {
+        return scalar;
+    };
+    let mapped: Vec<char> = if upper {
+        ch.to_uppercase().collect()
+    } else {
+        ch.to_lowercase().collect()
+    };
+    match mapped.as_slice() {
+        [mapped] => u32::from(*mapped),
+        _ => scalar,
+    }
+}
+
+fn compare_mql_strings(a: &[u16], b: &[u16], case_sensitive: bool) -> std::cmp::Ordering {
+    let left = decoded_scalars(a);
+    let right = decoded_scalars(b);
+    let left_folded: Vec<u32> = left
+        .iter()
+        .map(|value| scalar_simple_case(*value, false))
+        .collect();
+    let right_folded: Vec<u32> = right
+        .iter()
+        .map(|value| scalar_simple_case(*value, false))
+        .collect();
+    let primary = left_folded.cmp(&right_folded);
+    if !case_sensitive || primary != std::cmp::Ordering::Equal {
+        return primary;
+    }
+    for (x, y) in left.iter().zip(right.iter()) {
+        if x != y {
+            let rank = |scalar: u32| -> (u32, u32) {
+                let upper = char::from_u32(scalar).is_some_and(|ch| ch.is_uppercase());
+                (u32::from(upper), scalar)
+            };
+            return rank(*x).cmp(&rank(*y));
+        }
+    }
+    left.len().cmp(&right.len())
+}
+
+fn cp1252_to_unit(byte: u8) -> u16 {
+    match byte {
+        0x80 => 0x20AC,
+        0x82 => 0x201A,
+        0x83 => 0x0192,
+        0x84 => 0x201E,
+        0x85 => 0x2026,
+        0x86 => 0x2020,
+        0x87 => 0x2021,
+        0x88 => 0x02C6,
+        0x89 => 0x2030,
+        0x8A => 0x0160,
+        0x8B => 0x2039,
+        0x8C => 0x0152,
+        0x8E => 0x017D,
+        0x91 => 0x2018,
+        0x92 => 0x2019,
+        0x93 => 0x201C,
+        0x94 => 0x201D,
+        0x95 => 0x2022,
+        0x96 => 0x2013,
+        0x97 => 0x2014,
+        0x98 => 0x02DC,
+        0x99 => 0x2122,
+        0x9A => 0x0161,
+        0x9B => 0x203A,
+        0x9C => 0x0153,
+        0x9E => 0x017E,
+        0x9F => 0x0178,
+        other => u16::from(other),
+    }
+}
+
+fn unit_to_byte(unit: u16) -> u8 {
+    match unit {
+        0x20AC => 0x80,
+        0x201A => 0x82,
+        0x0192 => 0x83,
+        0x201E => 0x84,
+        0x2026 => 0x85,
+        0x2020 => 0x86,
+        0x2021 => 0x87,
+        0x02C6 => 0x88,
+        0x2030 => 0x89,
+        0x0160 => 0x8A,
+        0x2039 => 0x8B,
+        0x0152 => 0x8C,
+        0x017D => 0x8E,
+        0x2018 => 0x91,
+        0x2019 => 0x92,
+        0x201C => 0x93,
+        0x201D => 0x94,
+        0x2022 => 0x95,
+        0x2013 => 0x96,
+        0x2014 => 0x97,
+        0x02DC => 0x98,
+        0x2122 => 0x99,
+        0x0161 => 0x9A,
+        0x203A => 0x9B,
+        0x0153 => 0x9C,
+        0x017E => 0x9E,
+        0x0178 => 0x9F,
+        0x0000..=0x007F | 0x00A0..=0x00FF => u8::try_from(unit).unwrap_or(b'?'),
+        0x0100 => b'A',
+        0x0101 => b'a',
+        0x0102 => b'A',
+        0x0103 => b'a',
+        0x0104 => b'A',
+        0x0105 => b'a',
+        0x0106 => b'C',
+        0x0107 => b'c',
+        0x010C => b'C',
+        0x010D => b'c',
+        0x010E => b'D',
+        0x010F => b'd',
+        0x0110 => b'D',
+        0x0111 => b'd',
+        0x0112 => b'E',
+        0x0113 => b'e',
+        0x0118 => b'E',
+        0x0119 => b'e',
+        0x011A => b'E',
+        0x011B => b'e',
+        0x0122 => b'G',
+        0x0123 => b'g',
+        0x0130 => b'I',
+        0x0131 => b'i',
+        0x0136 => b'K',
+        0x0137 => b'k',
+        0x0139 => b'L',
+        0x013A => b'l',
+        0x013B => b'L',
+        0x013C => b'l',
+        0x0141 => b'L',
+        0x0142 => b'l',
+        0x0143 => b'N',
+        0x0144 => b'n',
+        0x0147 => b'N',
+        0x0148 => b'n',
+        0x0150 => b'O',
+        0x0151 => b'o',
+        0x0154 => b'R',
+        0x0155 => b'r',
+        0x0158 => b'R',
+        0x0159 => b'r',
+        0x015A => b'S',
+        0x015B => b's',
+        0x015E => b'S',
+        0x015F => b's',
+        0x0162 => b'T',
+        0x0163 => b't',
+        0x0164 => b'T',
+        0x0165 => b't',
+        0x016E => b'U',
+        0x016F => b'u',
+        0x0170 => b'U',
+        0x0171 => b'u',
+        0x0172 => b'U',
+        0x0173 => b'u',
+        0x0179 => b'Z',
+        0x017A => b'z',
+        0x017B => b'Z',
+        0x017C => b'z',
+        _ => b'?',
+    }
+}
+
+fn separator_units(value: &Value) -> Vec<u16> {
+    if let Some(units) = value_string_units(value) {
+        return units;
+    }
+    value
+        .as_i64()
+        .map_or_else(Vec::new, |code| vec![(code & 0xFFFF) as u16])
 }
 
 fn array_mut(
@@ -193,10 +570,6 @@ fn set_series_array(target: &mut Value, elements: Vec<Value>, default: Value) {
         is_buffer,
         default_element: Box::new(default),
     });
-}
-
-fn set_text(target: &mut Value, text: String) {
-    *target = Value::String(text);
 }
 
 fn hex_color_byte(digits: &str) -> i64 {
@@ -297,78 +670,49 @@ pub(crate) fn invoke(
         MathIsValidNumber => Ok(Value::Bool(number(args, 0, span)?.is_finite())),
 
         // ------------------------------------------------------------------ strings
-        StringLen => Ok(Value::Int(string(args, 0, span)?.chars().count() as i64)),
+        StringLen => Ok(Value::Int(string_units(args, 0, span)?.len() as i64)),
         StringSubstr => {
-            let text = string(args, 0, span)?;
+            let text = string_units(args, 0, span)?;
             let start = integer(args, 1, span)?;
             let length = optional_integer(args, 2, -1, span)?;
-            let chars: Vec<char> = text.chars().collect();
-            if start < 0 || start as usize >= chars.len() {
-                return Ok(Value::String(String::new()));
-            }
-            let start_index = start as usize;
-            let end = if length < 0 {
-                chars.len()
-            } else {
-                start_index.saturating_add(length as usize).min(chars.len())
-            };
-            let result: String = chars.get(start_index..end).unwrap_or(&[]).iter().collect();
-            Ok(Value::String(result))
+            Ok(string_from_units(utf16_substr(&text, start, length)))
         }
         StringFind => {
-            let text = string(args, 0, span)?;
-            let needle = string(args, 1, span)?;
-            let start = optional_integer(args, 2, 0, span)?.max(0) as usize;
-            let text_chars: Vec<char> = text.chars().collect();
-            let needle_chars: Vec<char> = needle.chars().collect();
-            interp.charge_work(text_chars.len().max(needle_chars.len()).max(1) as u64, span)?;
-            if needle_chars.is_empty() {
-                return Ok(Value::Int(start.min(text_chars.len()) as i64));
-            }
-            let mut found = -1i64;
-            if start < text_chars.len() && needle_chars.len() <= text_chars.len() {
-                for index in start..=text_chars.len().saturating_sub(needle_chars.len()) {
-                    if text_chars
-                        .get(index..index.saturating_add(needle_chars.len()))
-                        .is_some_and(|slice| slice == needle_chars.as_slice())
-                    {
-                        found = index as i64;
-                        break;
-                    }
-                }
-            }
-            Ok(Value::Int(found))
+            let text = string_units(args, 0, span)?;
+            let needle = string_units(args, 1, span)?;
+            let start = optional_integer(args, 2, 0, span)?;
+            interp.charge_work(text.len().max(needle.len()).max(1) as u64, span)?;
+            Ok(Value::Int(utf16_find(&text, &needle, start)))
         }
         StringReplace => {
-            let text = string(args, 0, span)?;
-            let find = string(args, 1, span)?;
-            let replacement = string(args, 2, span)?;
+            let mut text = string_units(args, 0, span)?;
+            let find = string_units(args, 1, span)?;
+            let replacement = string_units(args, 2, span)?;
             if find.is_empty() {
                 return Ok(Value::Int(0));
             }
-            let matches = text.matches(&find).count();
-            let removed = matches.saturating_mul(find.len());
-            let added = matches.saturating_mul(replacement.len());
-            let new_len = text.len().saturating_sub(removed).saturating_add(added);
-            if !interp.memory_fits_replacement(text.len(), new_len) {
+            let count = utf16_count(&text, &find);
+            let new_len = text
+                .len()
+                .saturating_sub(count.saturating_mul(find.len()))
+                .saturating_add(count.saturating_mul(replacement.len()));
+            let old_bytes = text.len();
+            let new_bytes = new_len;
+            if !interp.memory_fits_replacement(old_bytes, new_bytes) {
                 interp.set_last_error(4004);
                 return Ok(Value::Int(-1));
             }
-            interp.charge_work(text.len().saturating_add(new_len).max(1) as u64, span)?;
-            let count = matches as i64;
-            let replaced = text.replace(&find, &replacement);
-            *value_mut(args, 0, span)? = Value::String(replaced);
-            Ok(Value::Int(count))
+            interp.charge_work(old_bytes.saturating_add(new_bytes).max(1) as u64, span)?;
+            utf16_replace(&mut text, &find, &replacement);
+            set_units(value_mut(args, 0, span)?, text);
+            Ok(Value::Int(count as i64))
         }
         StringSplit => {
-            let text = string(args, 0, span)?;
-            let separator = separator_text(value_at(args, 1, span)?);
+            let text = string_units(args, 0, span)?;
+            let separator = separator_units(value_at(args, 1, span)?);
             interp.charge_work(text.len().max(1) as u64, span)?;
-            let part_count = if separator.is_empty() {
-                text.chars().count()
-            } else {
-                text.split(&separator).count()
-            };
+            let parts = utf16_split(&text, &separator);
+            let part_count = parts.len();
             let new_bytes = part_count
                 .saturating_mul(std::mem::size_of::<Value>())
                 .saturating_add(text.len());
@@ -381,40 +725,37 @@ pub(crate) fn invoke(
                 interp.set_last_error(4004);
                 return Ok(Value::Int(0));
             }
-            let parts: Vec<Value> = if separator.is_empty() {
-                text.chars()
-                    .map(|ch| Value::String(ch.to_string()))
-                    .collect()
-            } else {
-                text.split(&separator)
-                    .map(|part| Value::String(part.to_owned()))
-                    .collect()
-            };
-            let count = parts.len() as i64;
+            let values: Vec<Value> = parts.into_iter().map(string_from_units).collect();
             if args.len() > 2 {
-                set_array_value(value_mut(args, 2, span)?, parts);
+                set_array_value(value_mut(args, 2, span)?, values);
             }
-            Ok(Value::Int(count))
+            Ok(Value::Int(part_count as i64))
         }
         StringFormat => {
-            let format = string(args, 0, span)?;
+            let format = string_units(args, 0, span)?;
             let values: Vec<Value> = args.iter().skip(1).map(|arg| arg.value.clone()).collect();
             let allowance = interp
                 .limits
                 .max_memory_bytes
                 .saturating_sub(interp.budget.borrow().used());
-            let formatted = format_mql(&format, &values, span, allowance)?;
+            let formatted = format_mql_units(&format, &values, span, allowance)?;
             interp.charge_work(
                 format.len().saturating_add(formatted.len()).max(1) as u64,
                 span,
             )?;
-            Ok(Value::String(formatted))
+            Ok(string_from_units(formatted))
         }
         StringConcatenate => {
-            let mut out = String::new();
+            let mut out = Vec::<u16>::new();
             for arg in args.iter() {
-                let piece = interp.value_to_string(&arg.value)?;
-                if !interp.allocation_fits_new(out.len().saturating_add(piece.len())) {
+                let piece = if let Some(units) = value_string_units(&arg.value) {
+                    units
+                } else {
+                    units_of_text(&interp.value_to_string(&arg.value)?)
+                };
+                let old_bytes = out.len();
+                let new_bytes = out.len().saturating_add(piece.len());
+                if !interp.memory_fits_replacement(old_bytes, new_bytes) {
                     return Err(runtime_error(
                         Code::RuntimeLimitExceeded,
                         span,
@@ -425,111 +766,130 @@ pub(crate) fn invoke(
                     ));
                 }
                 interp.charge_work(piece.len().max(1) as u64, span)?;
-                out.push_str(&piece);
+                out.extend_from_slice(&piece);
             }
-            Ok(Value::String(out))
+            Ok(string_from_units(out))
         }
         StringTrimLeft => {
-            let text = string(args, 0, span)?;
-            let trimmed = text.trim_start();
-            let removed = text.chars().count().saturating_sub(trimmed.chars().count()) as i64;
-            set_text(value_mut(args, 0, span)?, trimmed.to_owned());
-            Ok(Value::Int(removed))
+            let units = string_units(args, 0, span)?;
+            let removed = trim_left_units(&units);
+            let trimmed = units.get(removed..).unwrap_or(&[]).to_vec();
+            set_units(value_mut(args, 0, span)?, trimmed);
+            Ok(Value::Int(removed as i64))
         }
         StringTrimRight => {
-            let text = string(args, 0, span)?;
-            let trimmed = text.trim_end();
-            let removed = text.chars().count().saturating_sub(trimmed.chars().count()) as i64;
-            set_text(value_mut(args, 0, span)?, trimmed.to_owned());
-            Ok(Value::Int(removed))
+            let units = string_units(args, 0, span)?;
+            let removed = trim_right_units(&units);
+            let keep = units.len().saturating_sub(removed);
+            let trimmed = units.get(..keep).unwrap_or(&[]).to_vec();
+            set_units(value_mut(args, 0, span)?, trimmed);
+            Ok(Value::Int(removed as i64))
         }
-        StringToLower => {
-            let text = string(args, 0, span)?;
-            let lowered = text.to_lowercase();
-            if !interp.memory_fits_replacement(text.len(), lowered.len()) {
+        StringToLower | StringToUpper => {
+            let upper = matches!(id, StringToUpper);
+            let units = string_units(args, 0, span)?;
+            let mapped: Vec<u16> = units
+                .iter()
+                .map(|unit| simple_case_unit(*unit, upper))
+                .collect();
+            let old_bytes = value_bytes(value_at(args, 0, span)?);
+            let new_bytes = mapped.len();
+            if !interp.memory_fits_replacement(old_bytes, new_bytes) {
                 interp.set_last_error(4004);
                 return Ok(Value::Bool(false));
             }
-            interp.charge_work(text.len().max(1) as u64, span)?;
-            set_text(value_mut(args, 0, span)?, lowered);
-            Ok(Value::Bool(true))
-        }
-        StringToUpper => {
-            let text = string(args, 0, span)?;
-            let uppered = text.to_uppercase();
-            if !interp.memory_fits_replacement(text.len(), uppered.len()) {
-                interp.set_last_error(4004);
-                return Ok(Value::Bool(false));
-            }
-            interp.charge_work(text.len().max(1) as u64, span)?;
-            set_text(value_mut(args, 0, span)?, uppered);
+            interp.charge_work(units.len().max(1) as u64, span)?;
+            set_units(value_mut(args, 0, span)?, mapped);
             Ok(Value::Bool(true))
         }
         StringGetCharacter => {
-            let text = string(args, 0, span)?;
-            let index = integer(args, 1, span)?.max(0) as usize;
-            let code = text.chars().nth(index).map_or(0, |ch| ch as u32);
-            Ok(Value::Int(i64::from(code as u16)))
+            let units = string_units(args, 0, span)?;
+            let index = integer(args, 1, span)?;
+            let code = if index < 0 {
+                0
+            } else {
+                usize::try_from(index)
+                    .ok()
+                    .and_then(|index| units.get(index).copied())
+                    .map_or(0, i64::from)
+            };
+            Ok(Value::Int(code))
         }
         StringSetCharacter => {
-            let text = string(args, 0, span)?;
-            let index = integer(args, 1, span)?.max(0) as usize;
-            let code = integer(args, 2, span)?.max(0) as u32;
-            let mut chars: Vec<char> = text.chars().collect();
-            if index < chars.len() {
-                if let Some(slot) = chars.get_mut(index) {
-                    *slot = char::from_u32(code).unwrap_or('\u{FFFD}');
-                }
-                let updated: String = chars.into_iter().collect();
-                set_text(value_mut(args, 0, span)?, updated);
-                Ok(Value::Int(1))
-            } else {
-                Ok(Value::Int(0))
+            let mut units = string_units(args, 0, span)?;
+            let index = integer(args, 1, span)?;
+            let code = (integer(args, 2, span)? & 0xFFFF) as u16;
+            if index < 0 {
+                return Ok(Value::Int(0));
             }
+            let Ok(index) = usize::try_from(index) else {
+                return Ok(Value::Int(0));
+            };
+            if index >= units.len() {
+                return Ok(Value::Int(0));
+            }
+            if code == 0 {
+                units.truncate(index);
+            } else if let Some(slot) = units.get_mut(index) {
+                *slot = code;
+            }
+            set_units(value_mut(args, 0, span)?, units);
+            Ok(Value::Int(1))
         }
-        // MQL's StringBufferLen reports allocator capacity, which is not reproducible in this
-        // engine; return 0 for literal-like strings and byte length is documented as an approximation.
-        StringBufferLen => Ok(Value::Int(string(args, 0, span)?.len() as i64)),
+        StringBufferLen => {
+            let bytes = value_bytes(value_at(args, 0, span)?);
+            Ok(Value::Int(bytes as i64))
+        }
         StringFill => {
-            let text = string(args, 0, span)?;
-            let ch = char::from_u32(integer(args, 1, span)?.max(0) as u32).unwrap_or('\u{FFFD}');
-            let count = text.chars().count();
-            let needed = count.saturating_mul(ch.len_utf8());
-            if needed > interp.limits.max_memory_bytes
-                || !interp.memory_fits_replacement(text.len(), needed)
+            let units = string_units(args, 0, span)?;
+            let code = (integer(args, 1, span)? & 0xFFFF) as u16;
+            let count = units.len();
+            let filled = if code == 0 {
+                Vec::new()
+            } else {
+                vec![code; count]
+            };
+            let old_bytes = value_bytes(value_at(args, 0, span)?);
+            let new_bytes = filled.len();
+            if new_bytes > interp.limits.max_memory_bytes
+                || !interp.memory_fits_replacement(old_bytes, new_bytes)
             {
                 interp.set_last_error(4004);
                 return Ok(Value::Bool(false));
             }
             interp.charge_work(count.max(1) as u64, span)?;
-            let filled: String = std::iter::repeat_n(ch, count.min(10_000_000)).collect();
-            set_text(value_mut(args, 0, span)?, filled);
+            set_units(value_mut(args, 0, span)?, filled);
             Ok(Value::Bool(true))
         }
         StringReserve => Ok(Value::Bool(true)),
         StringInit => {
             let count = integer(args, 1, span)?.max(0) as usize;
-            let ch = if args.len() > 2 {
-                char::from_u32(integer(args, 2, span)?.max(0) as u32).unwrap_or('\u{FFFD}')
+            let code = if args.len() > 2 {
+                (integer(args, 2, span)? & 0xFFFF) as u16
             } else {
-                '\0'
+                0
             };
-            let needed = count.saturating_mul(ch.len_utf8());
+            let text = if code == 0 {
+                Vec::new()
+            } else {
+                vec![code; count.min(10_000_000)]
+            };
             let old_bytes = value_bytes(value_at(args, 0, span)?);
-            if needed > interp.limits.max_memory_bytes
-                || !interp.memory_fits_replacement(old_bytes, needed)
+            let new_bytes = count;
+            if count > 10_000_000
+                || new_bytes > interp.limits.max_memory_bytes
+                || !interp.memory_fits_replacement(old_bytes, new_bytes)
             {
                 interp.set_last_error(4004);
                 return Ok(Value::Bool(false));
             }
             interp.charge_work(count.max(1) as u64, span)?;
-            let text: String = std::iter::repeat_n(ch, count.min(10_000_000)).collect();
-            set_text(value_mut(args, 0, span)?, text);
+            set_units(value_mut(args, 0, span)?, text);
             Ok(Value::Bool(true))
         }
         StringCompare => {
-            let a = string(args, 0, span)?;
-            let b = string(args, 1, span)?;
+            let a = string_units(args, 0, span)?;
+            let b = string_units(args, 1, span)?;
             let case_sensitive = if args.len() > 2 {
                 value_at(args, 2, span)?.truthy()
             } else {
@@ -578,44 +938,88 @@ pub(crate) fn invoke(
         StringToDouble => Ok(Value::Float(
             parse_number_prefix(&string(args, 0, span)?).unwrap_or(0.0),
         )),
-        CharToString | ShortToString => {
-            let code = integer(args, 0, span)?;
-            let ch = char::from_u32((code as u32) & 0xFFFF).unwrap_or('\u{FFFD}');
-            Ok(Value::String(ch.to_string()))
+        CharToString => {
+            let byte = (integer(args, 0, span)? & 0xFF) as u8;
+            if byte == 0 {
+                Ok(Value::String(String::new()))
+            } else {
+                Ok(string_from_units(vec![u16::from(byte)]))
+            }
+        }
+        ShortToString => {
+            let unit = (integer(args, 0, span)? & 0xFFFF) as u16;
+            Ok(string_from_units(vec![unit]))
         }
         StringToCharArray | StringToShortArray => {
-            let text = string(args, 0, span)?;
+            let is_short = matches!(id, StringToShortArray);
+            let units = string_units(args, 0, span)?;
+            let source: Vec<u16> = if is_short {
+                units
+            } else {
+                units
+                    .iter()
+                    .map(|unit| u16::from(unit_to_byte(*unit)))
+                    .collect()
+            };
             let start = optional_integer(args, 2, 0, span)?.max(0) as usize;
-            let count = optional_integer(args, 3, -1, span)?;
-            let mut chars: Vec<Value> = text
-                .chars()
-                .skip(start)
-                .map(|ch| Value::Int(i64::from(ch as u32)))
-                .collect();
-            if count >= 0 {
-                chars.truncate(count as usize);
+            let requested = optional_integer(args, 3, -1, span)?;
+            let available = source.len().saturating_add(1);
+            let copy_len = if requested < 0 {
+                available
+            } else {
+                usize::try_from(requested).unwrap_or(0).min(available)
+            };
+            let mut values: Vec<Value> = vec![Value::Int(0); start];
+            for index in 0..copy_len {
+                let value = if index < source.len() {
+                    source.get(index).copied().unwrap_or(0)
+                } else {
+                    0
+                };
+                values.push(Value::Int(if is_short {
+                    i64::from(value)
+                } else {
+                    i64::from(value & 0xFF)
+                }));
             }
-            let total = chars.len() as i64;
             if args.len() > 1 {
-                set_array_value(value_mut(args, 1, span)?, chars);
+                set_array_value(value_mut(args, 1, span)?, values);
             }
-            Ok(Value::Int(total))
+            Ok(Value::Int(copy_len as i64))
         }
         CharArrayToString | ShortArrayToString => {
+            let is_char = matches!(id, CharArrayToString);
             let array = array_ref(args, 0, span)?;
             let start = optional_integer(args, 1, 0, span)?.max(0) as usize;
             let count = optional_integer(args, 2, -1, span)?;
-            let iter = array.elements.iter().skip(start);
-            let iter: Box<dyn Iterator<Item = &Value>> = if count >= 0 {
-                Box::new(iter.take(count as usize))
+            let mut iter = array.elements.iter().skip(start);
+            let mut units = Vec::new();
+            let limit = if count < 0 {
+                usize::MAX
             } else {
-                Box::new(iter)
+                usize::try_from(count).unwrap_or(0)
             };
-            let text: String = iter
-                .filter_map(|value| value.as_i64())
-                .filter_map(|code| char::from_u32((code as u32) & 0xFFFF))
-                .collect();
-            Ok(Value::String(text))
+            let mut taken = 0usize;
+            while taken < limit
+                && let Some(value) = iter.next()
+            {
+                let raw = value.as_i64().unwrap_or(0);
+                if is_char {
+                    let byte = (raw & 0xFF) as u8;
+                    if byte == 0 {
+                        break;
+                    }
+                    units.push(cp1252_to_unit(byte));
+                } else {
+                    let unit = (raw & 0xFFFF) as u16;
+                    if unit == 0 {
+                        break;
+                    }
+                    units.push(unit);
+                }
+                taken += 1;
+            }
+            Ok(string_from_units(units))
         }
         ColorToString => {
             let color = integer(args, 0, span)? as u32;
@@ -857,11 +1261,7 @@ pub(crate) fn invoke(
         }
         ArraySort => {
             let array = array_ref(args, 0, span)?;
-            if matches!(*array.default_element, Value::String(_))
-                || array
-                    .elements
-                    .iter()
-                    .any(|element| matches!(element, Value::String(_)))
+            if is_string_value(&array.default_element) || array.elements.iter().any(is_string_value)
             {
                 interp.set_last_error(5054);
                 return Ok(Value::Bool(false));
@@ -2291,22 +2691,21 @@ pub(crate) fn invoke(
             ))
         }
         ObjectName => {
-            let (chart_id, position, type_filter) = if args.len() >= 2
-                && !matches!(args.first().map(|a| &a.value), Some(Value::String(_)))
-            {
-                let filter = if args.len() >= 4 {
-                    integer(args, 3, span)? as i32
+            let (chart_id, position, type_filter) =
+                if args.len() >= 2 && !args.first().is_some_and(|a| is_string_value(&a.value)) {
+                    let filter = if args.len() >= 4 {
+                        integer(args, 3, span)? as i32
+                    } else {
+                        -1
+                    };
+                    (
+                        normalize_chart_id(interp, integer(args, 0, span)?),
+                        integer(args, 1, span)?,
+                        filter,
+                    )
                 } else {
-                    -1
+                    (interp.host_ref().chart_id(), integer(args, 0, span)?, -1)
                 };
-                (
-                    normalize_chart_id(interp, integer(args, 0, span)?),
-                    integer(args, 1, span)?,
-                    filter,
-                )
-            } else {
-                (interp.host_ref().chart_id(), integer(args, 0, span)?, -1)
-            };
             if position < 0 {
                 return Ok(Value::String(String::new()));
             }
@@ -2570,15 +2969,15 @@ pub(crate) fn invoke(
             Ok(Value::Void)
         }
         PrintFormat => {
-            let format = string(args, 0, span)?;
+            let format = string_units(args, 0, span)?;
             let values: Vec<Value> = args.iter().skip(1).map(|arg| arg.value.clone()).collect();
             let allowance = interp
                 .limits
                 .max_memory_bytes
                 .saturating_sub(interp.budget.borrow().used())
                 .saturating_sub(std::mem::size_of::<RuntimeOutput>());
-            let line = format_mql(&format, &values, span, allowance)?;
-            interp.push_output(RuntimeOutput::Print(line))?;
+            let line = format_mql_units(&format, &values, span, allowance)?;
+            interp.push_output(RuntimeOutput::Print(units_to_lossy_string(&line)))?;
             Ok(Value::Void)
         }
         Comment => {
@@ -2622,25 +3021,13 @@ pub(crate) fn invoke(
     }
 }
 
-fn separator_text(value: &Value) -> String {
-    match value {
-        Value::String(text) => text.clone(),
-        other => other
-            .as_i64()
-            .and_then(|code| char::from_u32((code as u32) & 0xFFFF))
-            .map_or_else(String::new, |ch| ch.to_string()),
-    }
-}
-
 fn compare_sort(a: &Value, b: &Value) -> std::cmp::Ordering {
-    match (a, b) {
-        (Value::String(x), Value::String(y)) => x.cmp(y),
-        _ => {
-            let x = a.as_f64().unwrap_or(0.0);
-            let y = b.as_f64().unwrap_or(0.0);
-            x.partial_cmp(&y).unwrap_or(std::cmp::Ordering::Equal)
-        }
+    if let (Some(x), Some(y)) = (value_string_units(a), value_string_units(b)) {
+        return x.cmp(&y);
     }
+    let x = a.as_f64().unwrap_or(0.0);
+    let y = b.as_f64().unwrap_or(0.0);
+    x.partial_cmp(&y).unwrap_or(std::cmp::Ordering::Equal)
 }
 
 fn time_result(args: &mut [CallArg], seconds: i64, span: Span) -> Result<Value, Diagnostic> {
@@ -2941,40 +3328,6 @@ pub(crate) fn parse_datetime(text: &str, now_secs: i64) -> i64 {
     days * 86_400 + hour * 3600 + minute * 60 + second
 }
 
-/// Compares strings with the ordering measured from MT5: case-sensitive order ranks lowercase
-/// characters before uppercase ones, case-insensitive order lowercases both sides first.
-fn compare_mql_strings(a: &str, b: &str, case_sensitive: bool) -> std::cmp::Ordering {
-    let lower_a = a.to_lowercase();
-    let lower_b = b.to_lowercase();
-    let primary = lower_a.cmp(&lower_b);
-    if !case_sensitive || primary != std::cmp::Ordering::Equal {
-        return primary;
-    }
-    // Case-insensitively equal: MT5 ranks lowercase before uppercase at the first case
-    // difference (measured: "Abc" > "abc", "AB" > "ab", "aB" < "Ab").
-    let mut left = a.chars();
-    let mut right = b.chars();
-    loop {
-        match (left.next(), right.next()) {
-            (Some(x), Some(y)) => {
-                if x != y {
-                    let rank = |ch: char| -> (u32, u32) {
-                        let high = u32::from(ch.is_uppercase());
-                        (high, u32::from(ch))
-                    };
-                    let ordering = rank(x).cmp(&rank(y));
-                    if ordering != std::cmp::Ordering::Equal {
-                        return ordering;
-                    }
-                }
-            }
-            (None, None) => return std::cmp::Ordering::Equal,
-            (None, Some(_)) => return std::cmp::Ordering::Less,
-            (Some(_), None) => return std::cmp::Ordering::Greater,
-        }
-    }
-}
-
 fn pad_formatted(prefix: &str, body: &str, width: usize, left: bool, zero: bool) -> String {
     let len = prefix.chars().count() + body.chars().count();
     if len >= width {
@@ -3103,19 +3456,6 @@ fn format_limit_error(span: Span, limit: usize) -> Diagnostic {
     )
 }
 
-fn push_format_text(
-    out: &mut String,
-    text: &str,
-    max_bytes: usize,
-    span: Span,
-) -> Result<(), Diagnostic> {
-    if out.len().saturating_add(text.len()) > max_bytes {
-        return Err(format_limit_error(span, max_bytes));
-    }
-    out.push_str(text);
-    Ok(())
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum FormatLength {
     None,
@@ -3159,6 +3499,7 @@ fn argument_bits(value: Option<&Value>) -> u64 {
         Some(Value::Datetime(time)) => *time as u64,
         Some(Value::Function(id)) => u64::from(*id),
         Some(Value::String(text)) => string_pointer_bits(text),
+        Some(Value::StringUtf16(units)) => string_pointer_bits(&units_to_lossy_string(units)),
         _ => 0,
     }
 }
@@ -3179,6 +3520,9 @@ fn float_argument(value: Option<&Value>) -> f64 {
         Some(Value::Color(color)) => f64::from(*color),
         Some(Value::Datetime(time)) => *time as f64,
         Some(Value::String(text)) => f64::from_bits(string_pointer_bits(text)),
+        Some(Value::StringUtf16(units)) => {
+            f64::from_bits(string_pointer_bits(&units_to_lossy_string(units)))
+        }
         Some(Value::Function(id)) => f64::from_bits(u64::from(*id)),
         _ => 0.0,
     }
@@ -3194,35 +3538,71 @@ fn format_integer(bits: u32, raw: i128, signed: bool) -> (i64, u64) {
     (signed, unsigned)
 }
 
-pub(crate) fn format_mql(
-    format: &str,
+fn push_format_units(
+    out: &mut Vec<u16>,
+    units: &[u16],
+    max_bytes: usize,
+    span: Span,
+) -> Result<(), Diagnostic> {
+    if out.len().saturating_add(units.len()) > max_bytes {
+        return Err(format_limit_error(span, max_bytes));
+    }
+    out.extend_from_slice(units);
+    Ok(())
+}
+
+fn pad_units(prefix: &str, body: &[u16], width: usize, left: bool, zero: bool) -> Vec<u16> {
+    let prefix = units_of_text(prefix);
+    let len = prefix.len().saturating_add(body.len());
+    if len >= width {
+        let mut out = prefix;
+        out.extend_from_slice(body);
+        return out;
+    }
+    let pad = width - len;
+    let mut out = Vec::with_capacity(width);
+    if left {
+        out.extend_from_slice(&prefix);
+        out.extend_from_slice(body);
+        out.extend(std::iter::repeat_n(u16::from(b' '), pad));
+    } else if zero {
+        out.extend_from_slice(&prefix);
+        out.extend(std::iter::repeat_n(u16::from(b'0'), pad));
+        out.extend_from_slice(body);
+    } else {
+        out.extend(std::iter::repeat_n(u16::from(b' '), pad));
+        out.extend_from_slice(&prefix);
+        out.extend_from_slice(body);
+    }
+    out
+}
+
+pub(crate) fn format_mql_units(
+    format_units: &[u16],
     args: &[Value],
     span: Span,
     max_bytes: usize,
-) -> Result<String, Diagnostic> {
-    let mut out = String::new();
+) -> Result<Vec<u16>, Diagnostic> {
+    let format = units_to_lossy_string(format_units);
     let chars: Vec<char> = format.chars().collect();
+    let mut out: Vec<u16> = Vec::new();
     let mut index = 0usize;
     let mut arg_index = 0usize;
     while let Some(ch) = chars.get(index).copied() {
         index += 1;
         if ch != '%' {
-            if out.len().saturating_add(ch.len_utf8()) > max_bytes {
-                return Err(format_limit_error(span, max_bytes));
-            }
-            out.push(ch);
+            let mut literal = [0u16; 2];
+            let units = ch.encode_utf16(&mut literal);
+            push_format_units(&mut out, units, max_bytes, span)?;
             continue;
         }
         let body_start = index;
         let Some(spec_start) = chars.get(index).copied() else {
-            push_format_text(&mut out, "%", max_bytes, span)?;
+            push_format_units(&mut out, &units_of_text("%"), max_bytes, span)?;
             break;
         };
         if spec_start == '%' {
-            if out.len() + 1 > max_bytes {
-                return Err(format_limit_error(span, max_bytes));
-            }
-            out.push('%');
+            push_format_units(&mut out, &[u16::from(b'%')], max_bytes, span)?;
             index += 1;
             continue;
         }
@@ -3275,8 +3655,6 @@ pub(crate) fn format_mql(
             }
             precision = Some(digits.parse::<usize>().unwrap_or(0));
         }
-        // Length modifiers measured on MT5: l is 32-bit, ll and I/I64 are 64-bit,
-        // I32 is 32-bit, h is 16-bit; hh and L are unsupported.
         let modifier_start = index;
         let mut length = FormatLength::None;
         match chars.get(index).copied() {
@@ -3312,7 +3690,7 @@ pub(crate) fn format_mql(
             _ => {}
         }
         let Some(kind) = chars.get(index).copied() else {
-            push_format_text(&mut out, " ", max_bytes, span)?;
+            push_format_units(&mut out, &[u16::from(b' ')], max_bytes, span)?;
             index = body_start;
             continue;
         };
@@ -3329,7 +3707,7 @@ pub(crate) fn format_mql(
             _ => false,
         };
         if !valid {
-            push_format_text(&mut out, " ", max_bytes, span)?;
+            push_format_units(&mut out, &[u16::from(b' ')], max_bytes, span)?;
             index = body_start;
             continue;
         }
@@ -3340,13 +3718,12 @@ pub(crate) fn format_mql(
         if width_value > remaining {
             return Err(format_limit_error(span, max_bytes));
         }
-        // Rust's formatter panics past `u16::MAX`.
         if let Some(p) = precision
             && p > remaining.min(usize::from(u16::MAX))
         {
             return Err(format_limit_error(span, max_bytes));
         }
-        let rendered = match kind {
+        let rendered_units: Vec<u16> = match kind {
             'd' | 'i' => {
                 let raw = i128::from(argument_bits(value));
                 let (number, _) = format_integer(length.bits(), raw, true);
@@ -3371,7 +3748,13 @@ pub(crate) fn format_mql(
                 } else {
                     ""
                 };
-                pad_formatted(sign, &digits, width_value, left, zero && !left)
+                units_of_text(&pad_formatted(
+                    sign,
+                    &digits,
+                    width_value,
+                    left,
+                    zero && !left,
+                ))
             }
             'u' | 'x' | 'X' | 'o' => {
                 let raw = i128::from(argument_bits(value));
@@ -3401,44 +3784,38 @@ pub(crate) fn format_mql(
                 } else {
                     ""
                 };
-                pad_formatted(prefix, &digits, width_value, left, zero && !left)
+                units_of_text(&pad_formatted(
+                    prefix,
+                    &digits,
+                    width_value,
+                    left,
+                    zero && !left,
+                ))
             }
             'c' => {
-                let code = (argument_bits(value) & 0xFFFF) as u32;
-                let text = char::from_u32(code).map_or_else(String::new, |ch| ch.to_string());
-                pad_formatted("", &text, width_value, left, false)
+                let unit = (argument_bits(value) & 0xFFFF) as u16;
+                pad_units("", &[unit], width_value, left, false)
             }
             's' => {
-                let text = match value {
-                    Some(Value::String(text)) => {
-                        if precision.is_none() && text.len() > remaining {
-                            return Err(format_limit_error(span, max_bytes));
-                        }
-                        if let Some(p) = precision {
-                            text.chars().take(p).collect()
-                        } else {
-                            text.clone()
-                        }
+                let mut units = match value {
+                    Some(Value::String(_) | Value::StringUtf16(_)) => {
+                        value_string_units(value.unwrap_or(&Value::Void)).unwrap_or_default()
                     }
-                    Some(Value::Null | Value::Void) | None => String::new(),
-                    Some(_) => {
-                        let text = "(non-string passed)";
-                        if let Some(p) = precision {
-                            text.chars().take(p).collect()
-                        } else {
-                            text.to_owned()
-                        }
-                    }
+                    Some(Value::Null | Value::Void) | None => Vec::new(),
+                    Some(_) => units_of_text("(non-string passed)"),
                 };
-                if text.len() > remaining {
+                if precision.is_none() && units.len() > remaining {
                     return Err(format_limit_error(span, max_bytes));
                 }
-                pad_formatted("", &text, width_value, left, false)
+                if let Some(p) = precision {
+                    units.truncate(p);
+                }
+                pad_units("", &units, width_value, left, false)
             }
             'p' => {
                 let bits = argument_bits(value);
                 let text = format!("{bits:016X}");
-                pad_formatted("", &text, width_value, left, zero && !left)
+                units_of_text(&pad_formatted("", &text, width_value, left, zero && !left))
             }
             'f' | 'e' | 'E' | 'g' | 'G' => {
                 let number = float_argument(value);
@@ -3446,7 +3823,7 @@ pub(crate) fn format_mql(
                 let special = number.is_nan() || number.is_infinite();
                 let negative = number.is_sign_negative();
                 let magnitude = number.abs();
-                if special {
+                let rendered = if special {
                     let word =
                         special_float_word(number.is_nan(), uppercase, is_indefinite_nan(number));
                     let sign = if negative {
@@ -3519,12 +3896,13 @@ pub(crate) fn format_mql(
                         ""
                     };
                     pad_formatted(sign, &body, width_value, left, zero && !left)
-                }
+                };
+                units_of_text(&rendered)
             }
-            _ => String::new(),
+            _ => Vec::new(),
         };
         arg_index += 1;
-        push_format_text(&mut out, &rendered, max_bytes, span)?;
+        push_format_units(&mut out, &rendered_units, max_bytes, span)?;
     }
     Ok(out)
 }
@@ -3550,7 +3928,7 @@ pub(crate) fn string_method_mutates_receiver(method: StringMethodId) -> bool {
 pub(crate) fn string_method(
     interp: &mut Interpreter<'_>,
     method: StringMethodId,
-    text: &mut String,
+    text: &mut Vec<u16>,
     args: &mut [CallArg],
     span: Span,
 ) -> Result<Value, Diagnostic> {
@@ -3561,90 +3939,53 @@ pub(crate) fn string_method(
             .unwrap_or(default)
     };
     Ok(match method {
-        Length => Value::Uint(text.chars().count() as u64),
+        Length => Value::Uint(text.len() as u64),
         Substr => {
             let start = int_at(args, 0, 0);
             let length = int_at(args, 1, -1);
-            let chars: Vec<char> = text.chars().collect();
-            if start < 0 || start as usize >= chars.len() {
-                Value::String(String::new())
-            } else {
-                let start_index = start as usize;
-                let end = if length < 0 {
-                    chars.len()
-                } else {
-                    start_index.saturating_add(length as usize).min(chars.len())
-                };
-                Value::String(chars.get(start_index..end).unwrap_or(&[]).iter().collect())
-            }
+            string_from_units(utf16_substr(text, start, length))
         }
         Find => {
             let needle = args
                 .first()
-                .map(|arg| match &arg.value {
-                    Value::String(text) => text.clone(),
-                    other => other.as_text().unwrap_or("").to_owned(),
-                })
-                .unwrap_or_default();
-            let start = int_at(args, 1, 0).max(0) as usize;
-            let chars: Vec<char> = text.chars().collect();
-            let needle_chars: Vec<char> = needle.chars().collect();
-            interp.charge_work(chars.len().max(needle_chars.len()).max(1) as u64, span)?;
-            let found = if needle_chars.is_empty() {
-                Some(start.min(chars.len()))
-            } else if start < chars.len() && needle_chars.len() <= chars.len() {
-                (start..=chars.len().saturating_sub(needle_chars.len())).find(|index| {
-                    chars
-                        .get(*index..index.saturating_add(needle_chars.len()))
-                        .is_some_and(|slice| slice == needle_chars.as_slice())
-                })
-            } else {
-                None
-            };
-            Value::Int(found.map_or(-1, |index| index as i64))
+                .map_or_else(Vec::new, |arg| value_units(&arg.value));
+            let start = int_at(args, 1, 0).max(0);
+            interp.charge_work(text.len().max(needle.len()).max(1) as u64, span)?;
+            Value::Int(utf16_find(text, &needle, start))
         }
         Replace => {
             let find = args
                 .first()
-                .map(|arg| match &arg.value {
-                    Value::String(text) => text.clone(),
-                    other => other.as_text().unwrap_or("").to_owned(),
-                })
-                .unwrap_or_default();
+                .map_or_else(Vec::new, |arg| value_units(&arg.value));
             let replacement = args
                 .get(1)
-                .map(|arg| match &arg.value {
-                    Value::String(text) => text.clone(),
-                    other => other.as_text().unwrap_or("").to_owned(),
-                })
-                .unwrap_or_default();
+                .map_or_else(Vec::new, |arg| value_units(&arg.value));
             if find.is_empty() {
                 Value::Int(0)
             } else {
-                let matches = text.matches(&find).count();
+                let count = utf16_count(text, &find);
                 let new_len = text
                     .len()
-                    .saturating_sub(matches.saturating_mul(find.len()))
-                    .saturating_add(matches.saturating_mul(replacement.len()));
-                if !interp.memory_fits_replacement(text.len(), new_len) {
+                    .saturating_sub(count.saturating_mul(find.len()))
+                    .saturating_add(count.saturating_mul(replacement.len()));
+                let old_bytes = text.len().saturating_mul(2);
+                let new_bytes = new_len.saturating_mul(2);
+                if !interp.memory_fits_replacement(old_bytes, new_bytes) {
                     interp.set_last_error(4004);
                     return Ok(Value::Int(-1));
                 }
-                interp.charge_work(text.len().saturating_add(new_len).max(1) as u64, span)?;
-                let count = matches as i64;
-                *text = text.replace(&find, &replacement);
-                Value::Int(count)
+                interp.charge_work(old_bytes.saturating_add(new_bytes).max(1) as u64, span)?;
+                utf16_replace(text, &find, &replacement);
+                Value::Int(count as i64)
             }
         }
         Split => {
-            let separator_value = args.first().map(|arg| &arg.value);
-            let separator = separator_value.map(separator_text).unwrap_or_default();
+            let separator = args
+                .first()
+                .map_or_else(Vec::new, |arg| separator_units(&arg.value));
             interp.charge_work(text.len().max(1) as u64, span)?;
-            let part_count = if separator.is_empty() {
-                text.chars().count()
-            } else {
-                text.split(&separator).count()
-            };
+            let parts = utf16_split(text, &separator);
+            let part_count = parts.len();
             let new_bytes = part_count
                 .saturating_mul(std::mem::size_of::<Value>())
                 .saturating_add(text.len());
@@ -3653,61 +3994,62 @@ pub(crate) fn string_method(
                 interp.set_last_error(4004);
                 return Ok(Value::Int(0));
             }
-            let parts: Vec<Value> = if separator.is_empty() {
-                text.chars()
-                    .map(|ch| Value::String(ch.to_string()))
-                    .collect()
-            } else {
-                text.split(&separator)
-                    .map(|part| Value::String(part.to_owned()))
-                    .collect()
-            };
-            let count = parts.len() as i64;
+            let values: Vec<Value> = parts.into_iter().map(string_from_units).collect();
+            let count = values.len() as i64;
             if let Some(target) = args.get_mut(1) {
-                set_array_value(&mut target.value, parts);
+                set_array_value(&mut target.value, values);
             }
             Value::Int(count)
         }
         TrimLeft => {
-            let trimmed = text.trim_start();
-            let removed = text.chars().count().saturating_sub(trimmed.chars().count()) as u64;
-            *text = trimmed.to_owned();
-            Value::Uint(removed)
+            let removed = trim_left_units(text);
+            let trimmed = text.get(removed..).unwrap_or(&[]).to_vec();
+            *text = trimmed;
+            Value::Uint(removed as u64)
         }
         TrimRight => {
-            let trimmed = text.trim_end();
-            let removed = text.chars().count().saturating_sub(trimmed.chars().count()) as u64;
-            *text = trimmed.to_owned();
-            Value::Uint(removed)
+            let removed = trim_right_units(text);
+            let keep = text.len().saturating_sub(removed);
+            let trimmed = text.get(..keep).unwrap_or(&[]).to_vec();
+            *text = trimmed;
+            Value::Uint(removed as u64)
         }
         Init => {
             let count = int_at(args, 0, 0).max(0) as usize;
-            let code = int_at(args, 1, 0).max(0) as u32;
-            let ch = char::from_u32(code).unwrap_or('\u{FFFD}');
-            let needed = count.saturating_mul(ch.len_utf8());
-            if needed > interp.limits.max_memory_bytes
+            let code = (int_at(args, 1, 0) & 0xFFFF) as u16;
+            let needed = count;
+            if count > 10_000_000
+                || needed > interp.limits.max_memory_bytes
                 || !interp.memory_fits_replacement(text.len(), needed)
             {
                 interp.set_last_error(4004);
                 return Ok(Value::Bool(false));
             }
             interp.charge_work(count.max(1) as u64, span)?;
-            *text = std::iter::repeat_n(ch, count.min(10_000_000)).collect();
+            *text = if code == 0 {
+                Vec::new()
+            } else {
+                vec![code; count]
+            };
             Value::Bool(true)
         }
         Fill => {
-            let code = int_at(args, 0, 0).max(0) as u32;
-            let ch = char::from_u32(code).unwrap_or('\u{FFFD}');
-            let count = text.chars().count();
-            let needed = count.saturating_mul(ch.len_utf8());
-            if needed > interp.limits.max_memory_bytes
-                || !interp.memory_fits_replacement(text.len(), needed)
+            let code = (int_at(args, 0, 0) & 0xFFFF) as u16;
+            let count = text.len();
+            let old_bytes = text.len();
+            let new_bytes = if code == 0 { 0 } else { count };
+            if new_bytes > interp.limits.max_memory_bytes
+                || !interp.memory_fits_replacement(old_bytes, new_bytes)
             {
                 interp.set_last_error(4004);
                 return Ok(Value::Bool(false));
             }
             interp.charge_work(count.max(1) as u64, span)?;
-            *text = std::iter::repeat_n(ch, count.min(10_000_000)).collect();
+            *text = if code == 0 {
+                Vec::new()
+            } else {
+                vec![code; count]
+            };
             Value::Bool(true)
         }
         Reserve => {
@@ -3717,11 +4059,7 @@ pub(crate) fn string_method(
         Compare => {
             let other = args
                 .first()
-                .map(|arg| match &arg.value {
-                    Value::String(text) => text.clone(),
-                    value => value.as_text().unwrap_or("").to_owned(),
-                })
-                .unwrap_or_default();
+                .map_or_else(Vec::new, |arg| value_units(&arg.value));
             let case_sensitive = args.get(1).map(|arg| arg.value.truthy()).unwrap_or(true);
             Value::Int(match compare_mql_strings(text, &other, case_sensitive) {
                 std::cmp::Ordering::Less => -1,
@@ -5455,7 +5793,7 @@ fn parse_chart_and_name(
     args: &[CallArg],
     span: Span,
 ) -> Result<(i64, String, usize), Diagnostic> {
-    if matches!(args.first().map(|arg| &arg.value), Some(Value::String(_))) {
+    if args.first().is_some_and(|arg| is_string_value(&arg.value)) {
         Ok((
             normalize_chart_id(interp, interp.host_ref().chart_id()),
             string(args, 0, span)?,
@@ -5531,6 +5869,10 @@ fn set_object_property(
     let Some(object_index) = find_object_index(interp, chart_id, &name) else {
         return Ok(false);
     };
+    if property == 7 && matches!(kind, PropertyKind::Integer) {
+        interp.set_last_error(4003);
+        return Ok(false);
+    }
     let Some(object) = interp.chart.objects.get_mut(object_index) else {
         return Ok(false);
     };
@@ -5580,6 +5922,17 @@ fn get_object_property(
     };
     let object = find_object_index(interp, chart_id, &name)
         .and_then(|index| interp.chart.objects.get(index));
+    if let Some(object) = object
+        && object_property_supported(property)
+        && !object_property_applicable(object.object_type, property)
+    {
+        interp.set_last_error(4203);
+        return Ok(match kind {
+            PropertyKind::Integer => Value::Int(0),
+            PropertyKind::Double => Value::Float(0.0),
+            PropertyKind::String => Value::String(String::new()),
+        });
+    }
     Ok(match kind {
         PropertyKind::Integer => Value::Int(
             object

@@ -1,0 +1,9 @@
+probe=TemplateInstantiationProbe4.mq5
+result=7 errors, 0 warnings
+error.0=11,7,364
+error.1=11,7,364
+error.2=11,7,364
+error.3=12,4,379
+error.4=12,4,379
+error.5=12,4,379
+error.6=12,8,302

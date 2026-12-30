@@ -132,6 +132,9 @@ impl Resolver<'_> {
                     self.namespace = saved_ns;
                 }
                 ItemKind::Class(class_decl) => {
+                    if !class_decl.template_params.is_empty() {
+                        continue;
+                    }
                     if let Some(id) = self.table.type_by_span.get(&item.span).copied() {
                         let saved_ns = std::mem::replace(&mut self.namespace, namespace.to_vec());
                         let saved_class = self.current_class;
@@ -162,7 +165,8 @@ impl Resolver<'_> {
                 }
                 ItemKind::Function(decl) => {
                     if let Some(id) = self.table.function_by_span.get(&item.span).copied() {
-                        self.resolve_function(id, decl);
+                        let _ = decl;
+                        self.resolve_function(id);
                     }
                 }
             }
@@ -172,9 +176,9 @@ impl Resolver<'_> {
     fn visit_class_members(&mut self, class: &ClassDecl) {
         for member in &class.members {
             match &member.kind {
-                ItemKind::Function(decl) => {
+                ItemKind::Function(_) => {
                     if let Some(fid) = self.table.function_by_span.get(&member.span).copied() {
-                        self.resolve_function(fid, decl);
+                        self.resolve_function(fid);
                     }
                 }
                 ItemKind::Variables(var) => {
@@ -186,6 +190,9 @@ impl Resolver<'_> {
                     self.scopes = saved_scopes;
                 }
                 ItemKind::Class(nested) => {
+                    if !nested.template_params.is_empty() {
+                        continue;
+                    }
                     if let Some(nested_id) = self.table.type_by_span.get(&member.span).copied() {
                         let saved_class = self.current_class;
                         self.current_class = Some(nested_id);
@@ -202,7 +209,7 @@ impl Resolver<'_> {
         }
     }
 
-    fn resolve_function(&mut self, id: FunctionId, decl: &FunctionDecl) {
+    fn resolve_function(&mut self, id: FunctionId) {
         let Some(func) = self.table.functions.get(id as usize).cloned() else {
             return;
         };
@@ -212,7 +219,7 @@ impl Resolver<'_> {
         let saved_scopes = std::mem::take(&mut self.scopes);
 
         self.scopes.push(HashMap::new());
-        for (index, param) in func.params.iter().enumerate() {
+        for param in &func.params {
             if let Some(name) = param.name {
                 let local = self.create_local(
                     name,
@@ -225,7 +232,6 @@ impl Resolver<'_> {
                     true,
                 );
                 self.bindings.declarations.insert(param.span, local);
-                let _ = index;
             }
         }
         // Default parameter expressions see the class/global scope (and earlier parameters).
@@ -234,7 +240,7 @@ impl Resolver<'_> {
                 self.resolve_expr(default);
             }
         }
-        for initializer in &decl.initializers {
+        for initializer in &func.initializers {
             for arg in &initializer.args {
                 self.resolve_expr(*arg);
             }
@@ -243,10 +249,6 @@ impl Resolver<'_> {
             }
         }
         if let Some(body) = &func.body {
-            for stmt in body {
-                self.resolve_stmt(*stmt);
-            }
-        } else if let Some(body) = &decl.body {
             for stmt in body {
                 self.resolve_stmt(*stmt);
             }
@@ -365,6 +367,11 @@ impl Resolver<'_> {
                 None
             };
             let _ = local_id;
+            if let Some(args) = &decl.ctor_args {
+                for arg in args {
+                    self.resolve_expr(*arg);
+                }
+            }
             if let Some(init) = decl.init {
                 self.resolve_expr(init);
             }
@@ -506,7 +513,7 @@ impl Resolver<'_> {
                 });
                 self.bindings.uses.insert(expr.span, binding);
             }
-            ExprKind::Template { path, args } => {
+            ExprKind::Template { path, args, .. } => {
                 let _ = args;
                 if let Some(binding) = self.resolve_overload_path(&path) {
                     self.bindings.uses.insert(expr.span, binding);
@@ -525,6 +532,7 @@ impl Resolver<'_> {
                 condition,
                 then_value,
                 else_value,
+                ..
             } => {
                 self.resolve_expr(condition);
                 self.resolve_expr(then_value);
@@ -695,4 +703,57 @@ impl Resolver<'_> {
         }
         None
     }
+}
+
+/// Resolve one concrete class-template method body with the existing bindings map.
+pub fn resolve_template_function(
+    tree: &SyntaxTree,
+    interner: &Interner,
+    table: &SymbolTable,
+    bindings: &mut Bindings,
+    diagnostics: &mut Vec<Diagnostic>,
+    id: FunctionId,
+) {
+    let mut resolver = Resolver {
+        tree,
+        interner,
+        table,
+        diagnostics,
+        bindings: std::mem::take(bindings),
+        scopes: Vec::new(),
+        namespace: Vec::new(),
+        current_class: None,
+        current_function: None,
+    };
+    resolver.resolve_function(id);
+    *bindings = resolver.bindings;
+}
+
+/// Resolve a field declaration's initializers under a concrete class instance.
+pub fn resolve_template_var(
+    tree: &SyntaxTree,
+    interner: &Interner,
+    table: &SymbolTable,
+    bindings: &mut Bindings,
+    diagnostics: &mut Vec<Diagnostic>,
+    class_id: TypeDefId,
+    var: &VarDecl,
+) {
+    let namespace = table
+        .type_defs
+        .get(class_id as usize)
+        .map_or_else(Vec::new, |def| def.namespace.clone());
+    let mut resolver = Resolver {
+        tree,
+        interner,
+        table,
+        diagnostics,
+        bindings: std::mem::take(bindings),
+        scopes: Vec::new(),
+        namespace,
+        current_class: Some(class_id),
+        current_function: None,
+    };
+    resolver.resolve_var_decl(var, false);
+    *bindings = resolver.bindings;
 }

@@ -116,7 +116,7 @@ fn evaluate_expr(
         ExprKind::Qualified(path) => resolver
             .qualified(path, expr.span)
             .ok_or(ConstError::NotConstant),
-        ExprKind::Unary { op, operand } => {
+        ExprKind::Unary { op, operand, .. } => {
             let value = evaluate(tree, *operand, resolver)?;
             match op {
                 UnaryOp::Plus => numeric(&value),
@@ -162,6 +162,7 @@ fn evaluate_expr(
             condition,
             then_value,
             else_value,
+            ..
         } => {
             let condition = evaluate(tree, *condition, resolver)?;
             if condition.truthy() {
