@@ -817,7 +817,8 @@ arrays in `MqlRates` field order.
 string property maps) and `ChartState` (chart property maps and redraw counter). Builtins
 implement the object lifecycle/property functions (`ObjectCreate` preserves up to all supplied
 anchor pairs, `ObjectMove` updates/extends points, `ObjectsDeleteAll` filters by chart id,
-prefix and optional type, property get returns `0`/`0.0`/`""` when unset) and
+prefix and optional type, and unset property reads use the measured per-object-type defaults)
+and
 `ChartGet/SetInteger/Double/String`, `ChartID`, `ChartWindowFind`, `ChartRedraw`. `RuntimeOutput`
 adds `ChartRedraw`, `ChartObjectChanged`, `ChartObjectDeleted`; the application reads
 `Interpreter::chart_objects()`/`chart_state()`. `tests/chart_objects.rs` covers lifecycle,
@@ -838,6 +839,21 @@ keeps MT5's true return and `ObjectSetInteger(..., OBJPROP_TYPE, ...)` returns `
 `_LastError=4003`; level properties apply to Gann/Fibo types, font/size to text/button/edit,
 rays/angle/anchor/geometry/fill/border/read-only properties follow the measured type sets.
 `OBJPROP_FILL`, `OBJPROP_TIMEFRAMES` and `OBJPROP_ARROWCODE` are mapped properties now.
+`ChartObjectDefaultsProbe.mq5`, `ChartObjectSetProbe.mq5`, `ChartObjectExtendedPropProbe.mq5`
+and `ChartObjectLevelsProbe.mq5` (2026-12-30, build 6416) then measured the defaults and setter
+rules for all 40 object types: colors/styles/widths, timeframes, hidden, z-order, type, font
+and font size, sizes/distance/corner/anchor, background/border/read-only/alignment, arrow-code
+defaults 67/68/241/242 for thumb/up/down arrows (editable only on generic `OBJ_ARROW`),
+anchor-point capacities and `OBJPROP_TIME`/`PRICE` defaults/fallbacks, and level counts,
+ratios and texts for Gann/Fibonacci objects. `ObjectGet*` returns those defaults (and computes
+anchor `TIME`/`PRICE` from the object's points), sets `_LastError=4203` for inapplicable
+properties or out-of-range anchor/level modifiers, and honors `OBJPROP_LEVELS` as the effective
+level range. `ObjectSet*` returns true with no error but ignores inapplicable properties,
+out-of-range modifiers and label `XSIZE`/`YSIZE`; `TIME`/`PRICE` setters update anchor points,
+`OBJPROP_TYPE` still fails with 4003. The extended property matrix follows the measured type
+sets (`SCALE` 9/10/11/15, `ELLIPSE` 15, `DRAWLINES` 18/19, `PERIOD`/`DATE_SCALE`/`PRICE_SCALE`
+104, `XOFFSET`/`YOFFSET` 105/106, `ALIGN` 107) and is pinned by `tests/chart_objects.rs`
+against `oracle/measurements/chart_object_{defaults,set,extended,levels}_probe.txt`.
 `tests/chart_lines.rs` pins the 2026-12-28 `ChartLinesProbe.mq5` results:
 `OBJ_REGRESSION` and `OBJ_STDDEVCHANNEL` fit closes by least squares on bars containing the
 anchor range, expose the fitted line as id 0 and upper/lower lines as ids 1/2 at the largest
