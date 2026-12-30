@@ -1,0 +1,19 @@
+probe=SemanticWarningsProbe3.mq5
+result=0 errors, 17 warnings, 2760 ms elapsed, cpu='X64 Regular'
+warning.0=52,23,44
+warning.1=52,38,44
+warning.2=61,20,44
+warning.3=16,4,43
+warning.4=20,9,39
+warning.5=26,9,39
+warning.6=27,9,39
+warning.7=28,19,39
+warning.8=29,9,39
+warning.9=30,9,39
+warning.10=31,12,39
+warning.11=32,12,39
+warning.12=33,18,39
+warning.13=44,21,39
+warning.14=45,16,39
+warning.15=46,21,39
+warning.16=48,10,39

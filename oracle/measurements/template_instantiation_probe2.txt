@@ -1,0 +1,7 @@
+probe=TemplateInstantiationProbe2.mq5
+result=2 errors, 3 warnings
+warning.0=48,10,44
+warning.1=49,11,93
+warning.2=50,18,94
+error.0=8,8,293
+error.1=10,13,293

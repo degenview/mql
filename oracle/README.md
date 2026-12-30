@@ -82,6 +82,22 @@ conversion warnings (build 6416, 2026-12-28): on a string literal the warning st
 first character inside the quotes, including empty and escaped literals. The locations are in
 `oracle/measurements/string_conversion_probe.txt` and pinned in `tests/diagnostic_columns.rs`.
 
+### Semantic warnings and class-template instantiation (MetaEditor build 6416, 2026-12-30)
+
+Original probes `SemanticWarningsProbe.mq5` through `SemanticWarningsProbe4.mq5`,
+`ConversionWarningMatrixProbe.mq5`, `InvalidOperatorWarningsProbe.mq5` and
+`TemplateInstantiationProbe.mq5` through `TemplateInstantiationProbe4.mq5` measured
+MetaEditor warnings 39 (`expression not boolean`), 43 (`possible loss of data`), 44
+(`truncation of constant`), 75 (shift count out of range), 89 (result of expression not used),
+93/94 (implicit string/number conversion, including invalid operators and comparisons), 95
+(`expression has no effect`), and class-template instantiation validation (unused templates
+stay unchecked; concrete instantiations validate fields/method bodies, reports object-by-value
+parameters, invalid operators, missing members, wrong arity and direct-initialization
+constructors). The measured warning/error lists are in `oracle/measurements/*_probe*.txt`
+(e.g. `semantic_warnings_probe*.txt`, `conversion_warning_matrix_probe.txt`,
+`invalid_operator_warnings_probe.txt`, `template_instantiation_probe*.txt`) and are pinned in
+`tests/warnings.rs`; template runtime construction is covered in `tests/runtime.rs`.
+
 ## Runtime probes (stage 3)
 
 The stage 3 runtime oracle ran original `.mq5` probes on the logged-in MetaTrader 5 build 6416

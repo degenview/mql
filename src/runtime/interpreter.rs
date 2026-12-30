@@ -1733,7 +1733,7 @@ impl<'a> Interpreter<'a> {
                 span,
                 "template used as value",
             )),
-            ExprKind::Unary { op, operand } => match op {
+            ExprKind::Unary { op, operand, .. } => match op {
                 UnaryOp::PreIncrement
                 | UnaryOp::PreDecrement
                 | UnaryOp::PostIncrement
@@ -1855,7 +1855,9 @@ impl<'a> Interpreter<'a> {
                 }
                 self.eval_binary(op, left, right, &result_type, span)
             }
-            ExprKind::Assign { op, target, value } => {
+            ExprKind::Assign {
+                op, target, value, ..
+            } => {
                 let target_type = self
                     .lowered
                     .program
@@ -1894,6 +1896,7 @@ impl<'a> Interpreter<'a> {
                 condition,
                 then_value,
                 else_value,
+                ..
             } => {
                 let condition_value = self.eval_expr(condition)?;
                 if condition_value.truthy() {
@@ -3339,7 +3342,31 @@ impl<'a> Interpreter<'a> {
                 }
                 continue;
             }
-            let value = if let Some(init) = decl.init {
+            let value = if let Some(args) = &decl.ctor_args {
+                let initial = self.initial_type_value(&target, false, decl.span, 0)?;
+                if let Some(fid) = self
+                    .lowered
+                    .program
+                    .info
+                    .resolutions
+                    .get(&decl.span)
+                    .copied()
+                {
+                    let call_args = self.eval_user_args(fid, args, decl.span)?;
+                    let temp = LValue::TempSlot(Rc::new(RefCell::new(initial)));
+                    self.invoke_user(fid, call_args, Some(temp.clone()), decl.span)?;
+                    self.read_lvalue(&temp, decl.span)?
+                } else {
+                    if !args.is_empty() {
+                        return Err(runtime_error(
+                            Code::RuntimeInvalidArguments,
+                            decl.span,
+                            "no constructor matches arguments",
+                        ));
+                    }
+                    initial
+                }
+            } else if let Some(init) = decl.init {
                 self.eval_initializer(init, &target, &dims_exprs)?
             } else {
                 self.initial_decl_value(&base, &dims_exprs, decl.is_pointer, decl.span)?

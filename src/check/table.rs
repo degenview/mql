@@ -42,6 +42,7 @@ pub struct ParamInfo {
     pub has_default: bool,
     pub default_expr: Option<ExprId>,
     pub span: Span,
+    pub type_span: Span,
 }
 
 #[derive(Clone, Debug)]
@@ -183,6 +184,10 @@ pub struct SymbolTable {
     pub global_by_span: HashMap<Span, GlobalId>,
     pub field_by_span: HashMap<Span, (TypeDefId, Symbol)>,
     pub type_cache: HashMap<TypeId, Type>,
+    pub template_instances: HashMap<(TypeDefId, Vec<Type>), TypeDefId>,
+    pub instance_origin: HashMap<TypeDefId, TypeDefId>,
+    pub instance_args: HashMap<TypeDefId, Vec<Type>>,
+    pub template_function_clones: HashMap<(TypeDefId, FunctionId), FunctionId>,
     type_depth: usize,
 }
 
@@ -236,6 +241,10 @@ impl SymbolTable {
             global_by_span: HashMap::new(),
             field_by_span: HashMap::new(),
             type_cache: HashMap::new(),
+            template_instances: HashMap::new(),
+            instance_origin: HashMap::new(),
+            instance_args: HashMap::new(),
+            template_function_clones: HashMap::new(),
             type_depth: 0,
         }
     }
@@ -887,6 +896,7 @@ impl SymbolTable {
                 has_default: param.default.is_some(),
                 default_expr: param.default,
                 span: param.name_span.unwrap_or(param.span),
+                type_span: tree.type_expr(type_id).map_or(param.span, |expr| expr.span),
             });
         }
         let id = u32::try_from(self.functions.len()).unwrap_or(u32::MAX);
@@ -1073,7 +1083,18 @@ impl SymbolTable {
                         } else {
                             match def.map(|d| d.kind) {
                                 Some(TypeKind::Enum(_)) => Type::Enum(type_def),
-                                Some(TypeKind::Struct(_)) => Type::Struct(type_def),
+                                Some(TypeKind::Struct(info)) => {
+                                    if info.template_params.is_empty() {
+                                        Type::Struct(type_def)
+                                    } else {
+                                        diagnostics.push(Diagnostic::error(
+                                            Code::InvalidTemplate,
+                                            span,
+                                            "class template requires template arguments",
+                                        ));
+                                        Type::Error
+                                    }
+                                }
                                 _ => Type::Error,
                             }
                         }
@@ -1093,7 +1114,11 @@ impl SymbolTable {
                     }
                 }
             }
-            ast::TypeKind::Template { path, args } => {
+            ast::TypeKind::Template {
+                path,
+                args,
+                angle_span,
+            } => {
                 let mut resolved_args = Vec::new();
                 for arg in &args {
                     resolved_args.push(self.resolve_type_expr(
@@ -1118,21 +1143,35 @@ impl SymbolTable {
                 }
                 match self.lookup_type_path(interner, namespace, enclosing, &path) {
                     Some(type_def) => {
-                        if matches!(
-                            self.type_defs.get(type_def as usize).map(|def| &def.kind),
-                            Some(TypeKind::Struct(_))
-                        ) {
-                            // Class templates are accepted syntactically; generic arguments are
-                            // not substituted until needed (documented in design).
-                            Type::Struct(type_def)
-                        } else {
+                        let params =
+                            self.type_defs
+                                .get(type_def as usize)
+                                .and_then(|def| match &def.kind {
+                                    TypeKind::Struct(info) => Some(info.template_params.clone()),
+                                    _ => None,
+                                });
+                        let Some(params) = params else {
                             diagnostics.push(Diagnostic::error(
                                 Code::InvalidTemplate,
                                 span,
                                 "template arguments are only valid for class types",
                             ));
-                            Type::Error
+                            return Type::Error;
+                        };
+                        if params.is_empty() || resolved_args.len() != params.len() {
+                            diagnostics.push(Diagnostic::error(
+                                Code::InvalidTemplate,
+                                angle_span,
+                                "wrong template parameter count",
+                            ));
+                            return Type::Error;
                         }
+                        if resolved_args.iter().any(Type::is_template) {
+                            // Still inside a generic definition: keep the origin placeholder.
+                            return Type::Struct(type_def);
+                        }
+                        let instance = self.instantiate_class(type_def, resolved_args);
+                        Type::Struct(instance)
                     }
                     None => {
                         let name = path
@@ -1183,6 +1222,125 @@ impl SymbolTable {
                 }
             }
         }
+    }
+
+    fn instantiate_class(&mut self, origin: TypeDefId, args: Vec<Type>) -> TypeDefId {
+        if let Some(existing) = self
+            .template_instances
+            .get(&(origin, args.clone()))
+            .copied()
+        {
+            return existing;
+        }
+        let Some(origin_def) = self.type_defs.get(origin as usize).cloned() else {
+            return origin;
+        };
+        let TypeKind::Struct(origin_info) = origin_def.kind else {
+            return origin;
+        };
+        let mapping: HashMap<Symbol, Type> = origin_info
+            .template_params
+            .iter()
+            .copied()
+            .zip(args.iter().cloned())
+            .collect();
+        let new_id = u32::try_from(self.type_defs.len()).unwrap_or(u32::MAX);
+        let mut origin_fids: Vec<FunctionId> = Vec::new();
+        for ids in origin_info.methods.values() {
+            origin_fids.extend(ids.iter().copied());
+        }
+        origin_fids.extend(origin_info.constructors.iter().copied());
+        origin_fids.extend(origin_info.operators.iter().copied());
+        if let Some(destructor) = origin_info.destructor {
+            origin_fids.push(destructor);
+        }
+        origin_fids.sort_unstable();
+        origin_fids.dedup();
+        let mut clone_map: HashMap<FunctionId, FunctionId> = HashMap::new();
+        for old_id in origin_fids {
+            let Some(old_func) = self.functions.get(old_id as usize).cloned() else {
+                continue;
+            };
+            let new_func_id = u32::try_from(self.functions.len()).unwrap_or(u32::MAX);
+            let mut new_func = old_func;
+            new_func.id = new_func_id;
+            new_func.owner = Some(new_id);
+            new_func.ret = substitute_type(&new_func.ret, &mapping);
+            for param in &mut new_func.params {
+                param.type_ = substitute_type(&param.type_, &mapping);
+            }
+            self.functions.push(new_func);
+            clone_map.insert(old_id, new_func_id);
+            self.template_function_clones
+                .insert((new_id, old_id), new_func_id);
+        }
+        let fields: Vec<FieldDef> = origin_info
+            .fields
+            .iter()
+            .cloned()
+            .map(|mut field| {
+                field.type_ = substitute_type(&field.type_, &mapping);
+                field
+            })
+            .collect();
+        let methods = origin_info
+            .methods
+            .iter()
+            .map(|(name, ids)| {
+                (
+                    *name,
+                    ids.iter()
+                        .filter_map(|id| clone_map.get(id).copied())
+                        .collect::<Vec<_>>(),
+                )
+            })
+            .collect();
+        let constructors = origin_info
+            .constructors
+            .iter()
+            .filter_map(|id| clone_map.get(id).copied())
+            .collect();
+        let operators = origin_info
+            .operators
+            .iter()
+            .filter_map(|id| clone_map.get(id).copied())
+            .collect();
+        let destructor = origin_info
+            .destructor
+            .and_then(|id| clone_map.get(&id).copied());
+        let base = origin_info
+            .base
+            .map(|base| substitute_type(&Type::Struct(base), &mapping))
+            .and_then(|ty| match ty {
+                Type::Struct(id) => Some(id),
+                _ => None,
+            });
+        let info = StructInfo {
+            is_class: origin_info.is_class,
+            base,
+            fields,
+            field_index: origin_info.field_index.clone(),
+            methods,
+            constructors,
+            destructor,
+            operators,
+            nested_types: origin_info.nested_types.clone(),
+            template_params: Vec::new(),
+            access: origin_info.access,
+        };
+        self.type_defs.push(TypeDef {
+            id: new_id,
+            name: origin_def.name,
+            namespace: origin_def.namespace,
+            span: origin_def.span,
+            kind: TypeKind::Struct(info),
+            access: origin_def.access,
+        });
+        self.template_instances
+            .insert((origin, args.clone()), new_id);
+        self.instance_origin.insert(new_id, origin);
+        self.instance_args.insert(new_id, args);
+        new_id
     }
 
     // ------------------------------------------------------------------ lookups
