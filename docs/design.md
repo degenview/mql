@@ -946,10 +946,14 @@ returns and `_LastError` effects are tested per function when implemented.
   while formatting rather than allocating before the output check.
 - **Built-in indicator handles:** `iMA`, `iRSI`, `iATR`, `iMACD`, `iBands`, `iStochastic`,
   `iADX`, `iWPR`, `iDeMarker`, `iCCI`, `iStdDev`, `iMomentum`, `iOBV`, `iVolumes`, `iSAR`,
+  `iEnvelopes`, `iRVI`, `iMFI`, `iFractals`, `iAlligator`, `iAO`, `iAC`, `iGator`, `iBWMFI`,
+  `iIchimoku`, `iOsMA`, `iForce`, `iAD`, `iBearsPower`, `iBullsPower`, `iChaikin`, `iVIDyA`,
   `iCustom` (further built-ins added from corpus frequency, each measured against MT5). Their
   warm-up bars return `EMPTY_VALUE` (`DBL_MAX`), MACD's signal line is the measured SMA of the
   main line, `iSAR` uses the measured short-history start/direction/initial-extreme rule, and
-  `tests/indicator_warmup.rs` pins bar-0 custom-symbol histories and a deeper 600-bar history.
+  `tests/indicator_warmup.rs` / `tests/more_indicators.rs` pin bar-0 custom-symbol histories,
+  the 600-bar history, and the measured buffer counts/truncations/colors for the additional
+  handles (`MoreBuiltinWarmupProbe.mq5` + `oracle/measurements/more_builtin_short60.csv`).
   Each handle owns its calculation specification and explicit refresh status; a handle is refreshed
   the first time it is read in each entry call, and a failed refresh is never answered with the
   previous buffers. An indicator handle passed as an applied-price selector resolves as a
@@ -974,15 +978,21 @@ returns and `_LastError` effects are tested per function when implemented.
 - **Measured constants (2026-12-30):** `BuiltinsConstantsProbe.mq5` added 111 measured
   constants covering chart modes/flags/window properties, object offsets/scales/periods/symbol
   trade/swap/volume properties, terminal/MQL info properties, `STO_LOWHIGH`, arrow codes and
-  `ERR_*` values (pinned by `tests/builtin_constants.rs`).
-- **Chart:** `ChartRedraw`, `ChartID`, `ChartSymbol`, `ChartPeriod`, `ChartWindowOnDropped`/
-  `ChartXOnDropped`/`ChartYOnDropped`/`ChartPriceOnDropped`/`ChartTimeOnDropped`,
-  `ChartFirst`, `ChartNext`, `ChartWindowFind`, `ChartGetInteger`/`Double`/`String` and
+  `ERR_*` values (pinned by `tests/builtin_constants.rs`); `FinalDetailsProbe.mq5` confirmed
+  `VOLUME_TICK=0`/`VOLUME_REAL=1`. The `Host` trait exposes `chart_has_window`,
+  `chart_time_price_to_xy`, `chart_xy_to_time_price`, `chart_set_symbol_period` and `text_size`
+  hooks so the embedding app supplies chart pixels and font metrics; defaults keep the crate
+  deterministic (unavailable geometry/metrics produce false/4107).
+- **Chart:** `ChartRedraw`, `ChartID`, `ChartSymbol`, `ChartPeriod`, `ChartSetSymbolPeriod`,
+  `ChartFirst`, `ChartNext`, `ChartWindowFind`, `ChartWindowOnDropped`/`ChartXOnDropped`/
+  `ChartYOnDropped`/`ChartPriceOnDropped`/`ChartTimeOnDropped`, `ChartTimePriceToXY`,
+  `ChartXYToTimePrice`, `TextSetFont`, `TextGetSize`, `ChartGetInteger`/`Double`/`String` and
   `ChartSet*` for allow-listed properties (including measured `CHART_WINDOWS_TOTAL`, chart color
   and bid/ask constants); the host exposes one chart, so `ChartFirst` is the current chart id,
-  `ChartNext` returns `-1`, unknown chart ids give `""`/`0` with last error 4101 in
-  `ChartSymbol`/`ChartPeriod`, and dropped helpers return neutral `0`/`0.0`; everything else
-  `MQL7xxx`.
+  `ChartNext` returns `-1`, unknown chart ids set 4101, `ChartSetSymbolPeriod` asks the host
+  hook (default accepts valid chart ids), `ChartTimePriceToXY`/`ChartXYToTimePrice` call host
+  pixel geometry hooks (unavailable geometry returns false/4107), and `TextSetFont`/
+  `TextGetSize` keep font state and ask host metrics; everything else `MQL7xxx`.
 - **Mapped `ENUM_OBJECT`:** `OBJ_HLINE`, `OBJ_VLINE`, `OBJ_TREND`, `OBJ_TRENDBYANGLE`,
   `OBJ_ARROWED_LINE`, `OBJ_REGRESSION`, `OBJ_STDDEVCHANNEL`, `OBJ_RECTANGLE`,
   `OBJ_TEXT`, `OBJ_LABEL`, `OBJ_ARROW_UP`, `OBJ_ARROW_DOWN`,

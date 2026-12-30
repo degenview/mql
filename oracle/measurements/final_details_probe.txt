@@ -1,0 +1,15 @@
+VOLUME_TICK=0
+VOLUME_REAL=1
+TextGetSize.before=1,35,18
+TextSetFont.empty=0
+TextSetFont.zero=1
+TextSetFont.ok=1
+TextGetSize.after=1,18,10,0
+CTP.badchart=0,-1,-1,4101
+CTP.badwin=0,-1,-1,4107
+CTP.badtime=1,-7333024,-498896737,0
+CXY.badchart=0,-1,0,0.00000000,4101
+CXY.badx=0,-1,0,0.00000000,4107
+CSSP.badchart=0,4101
+CSSP.badsymbol=1,0
+CSSP.same=1,0

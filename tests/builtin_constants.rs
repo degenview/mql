@@ -34,4 +34,11 @@ fn builtin_constant_probe_values_match_mt5() {
         "builtin constant mismatches:\n{}",
         mismatches.join("\n")
     );
+    for (name, expected) in [("VOLUME_TICK", 0i128), ("VOLUME_REAL", 1i128)] {
+        match map.get(name) {
+            Some(ConstValue::Int(actual)) if *actual == expected => {}
+            Some(other) => panic!("{name}: ours {other:?} mt5 {expected}"),
+            None => panic!("{name}: missing, mt5 {expected}"),
+        }
+    }
 }

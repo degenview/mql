@@ -49,6 +49,11 @@ pub struct ChartState {
     pub chart_doubles: BTreeMap<(i64, i32, i32), f64>,
     pub chart_strings: BTreeMap<(i64, i32, i32), String>,
     pub redraws: u64,
+    pub text_font: String,
+    pub text_font_size: i32,
+    pub text_font_flags: u32,
+    pub text_font_angle: i32,
+    pub text_font_set: bool,
 }
 
 /// Object types mapped to DegenView's neutral drawing shapes in Stage 5.
@@ -108,13 +113,22 @@ pub fn object_property_supported(property: i32) -> bool {
             | 1013
             | 1019
             | 1020
+            | 1005
+            | 1006
+            | 1016
+            | 1022
+            | 1023
+            | 1024
             | 1025
             | 1026
             | 1028
             | 1029
             | 1031
             | 1032
+            | 1033
+            | 1034
             | 1035
+            | 1036
     )
 }
 
@@ -173,21 +187,30 @@ pub fn object_property_name(property: i32) -> &'static str {
         1001 => "OBJPROP_FONT",
         1002 => "OBJPROP_FONTSIZE",
         1003 => "OBJPROP_RAY_LEFT",
+        1005 => "OBJPROP_ELLIPSE",
+        1006 => "OBJPROP_SCALE",
         1004 => "OBJPROP_RAY_RIGHT",
         1007 => "OBJPROP_ANGLE",
         1008 => "OBJPROP_ARROWCODE",
         1011 => "OBJPROP_ANCHOR",
         1012 => "OBJPROP_XDISTANCE",
         1013 => "OBJPROP_YDISTANCE",
+        1016 => "OBJPROP_DRAWLINES",
         1019 => "OBJPROP_XSIZE",
         1020 => "OBJPROP_YSIZE",
+        1022 => "OBJPROP_PERIOD",
+        1023 => "OBJPROP_DATE_SCALE",
+        1024 => "OBJPROP_PRICE_SCALE",
         1025 => "OBJPROP_BGCOLOR",
         1026 => "OBJPROP_CORNER",
         1028 => "OBJPROP_READONLY",
         1029 => "OBJPROP_BORDER_TYPE",
         1031 => "OBJPROP_FILL",
         1032 => "OBJPROP_RAY",
+        1033 => "OBJPROP_XOFFSET",
+        1034 => "OBJPROP_YOFFSET",
         1035 => "OBJPROP_BORDER_COLOR",
+        1036 => "OBJPROP_ALIGN",
         _ => "OBJPROP_OTHER",
     }
 }
