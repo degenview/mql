@@ -1,7 +1,9 @@
 //! Built-in functions implemented by the stage 3 runtime.
 
 use super::chart::{
-    ChartObject, object_property_applicable, object_property_name, object_property_supported,
+    ChartObject, object_default_double, object_default_integer, object_default_string,
+    object_level_count, object_point, object_property_applicable,
+    object_property_modifier_applicable, object_property_name, object_property_supported,
     object_type_name, object_type_supported,
 };
 use super::host::{Bar, Host};
@@ -2926,11 +2928,6 @@ pub(crate) fn invoke(
             if find_object_index(interp, chart_id, &name).is_some() {
                 return Ok(Value::Bool(false));
             }
-            let mut double_props = std::collections::BTreeMap::new();
-            if object_type == 3 {
-                // OBJ_TRENDBYANGLE starts at MT5's measured default angle of 90 degrees.
-                double_props.insert((1007, 0), 90.0);
-            }
             interp.chart.objects.push(ChartObject {
                 name: name.clone(),
                 chart_id,
@@ -2938,7 +2935,7 @@ pub(crate) fn invoke(
                 object_type,
                 points,
                 integer_props: std::collections::BTreeMap::new(),
-                double_props,
+                double_props: std::collections::BTreeMap::new(),
                 string_props: std::collections::BTreeMap::new(),
             });
             interp.push_output(RuntimeOutput::ChartObjectChanged(name))?;
@@ -7282,6 +7279,18 @@ fn set_object_property(
     } else {
         (0, idx + 1)
     };
+    let value = match kind {
+        PropertyKind::Integer => SetValue::Integer(integer(args, value_index, span)?),
+        PropertyKind::Double => {
+            let mut value = number(args, value_index, span)?;
+            if property == 1007 {
+                // MT5 normalises OBJPROP_ANGLE into [0, 360).
+                value = value.rem_euclid(360.0);
+            }
+            SetValue::Double(value)
+        }
+        PropertyKind::String => SetValue::String(string(args, value_index, span)?),
+    };
     let Some(object_index) = find_object_index(interp, chart_id, &name) else {
         return Ok(false);
     };
@@ -7289,27 +7298,71 @@ fn set_object_property(
         interp.set_last_error(4003);
         return Ok(false);
     }
+    let Some(object) = interp.chart.objects.get(object_index) else {
+        return Ok(false);
+    };
+    let level_count = object_level_count(object);
+    if !object_property_applicable(object.object_type, property)
+        || !object_property_modifier_applicable(object.object_type, property, modifier, level_count)
+        || (property == 1008 && object.object_type != 100)
+        || (matches!(property, 1019 | 1020) && object.object_type == 102)
+    {
+        // Measured on build 6416: setting an inapplicable property (or a
+        // modifier outside the object's anchors/levels, or arrow code on a
+        // fixed-code arrow type) succeeds without changing the value.
+        return Ok(true);
+    }
     let Some(object) = interp.chart.objects.get_mut(object_index) else {
         return Ok(false);
     };
-    match kind {
-        PropertyKind::Integer => {
-            object.set_integer(property, modifier, integer(args, value_index, span)?)
-        }
-        PropertyKind::Double => {
-            let mut value = number(args, value_index, span)?;
-            if property == 1007 {
-                // MT5 normalises OBJPROP_ANGLE into [0, 360).
-                value = value.rem_euclid(360.0);
+    match value {
+        SetValue::Integer(value) => {
+            if property == 8 {
+                set_object_point(object, modifier, Some(value), None);
+            } else if property == 200 {
+                object.set_integer(200, 0, value);
+            } else {
+                object.set_integer(property, modifier, value);
             }
-            object.set_double(property, modifier, value)
         }
-        PropertyKind::String => {
-            object.set_string(property, modifier, string(args, value_index, span)?)
+        SetValue::Double(value) => {
+            if property == 9 {
+                set_object_point(object, modifier, None, Some(value));
+            } else {
+                object.set_double(property, modifier, value);
+            }
         }
+        SetValue::String(value) => object.set_string(property, modifier, value),
     }
     interp.push_output(RuntimeOutput::ChartObjectChanged(name))?;
     Ok(true)
+}
+
+enum SetValue {
+    Integer(i64),
+    Double(f64),
+    String(String),
+}
+
+fn set_object_point(
+    object: &mut ChartObject,
+    modifier: i32,
+    time: Option<i64>,
+    price: Option<f64>,
+) {
+    let slot = modifier.max(0) as usize;
+    let fallback = object.points.first().copied().unwrap_or((0, 0.0));
+    while object.points.len() <= slot {
+        object.points.push(fallback);
+    }
+    if let Some(point) = object.points.get_mut(slot) {
+        if let Some(time) = time {
+            point.0 = time;
+        }
+        if let Some(price) = price {
+            point.1 = price;
+        }
+    }
 }
 
 fn get_object_property(
@@ -7340,32 +7393,84 @@ fn get_object_property(
         .and_then(|index| interp.chart.objects.get(index));
     if let Some(object) = object
         && object_property_supported(property)
-        && !object_property_applicable(object.object_type, property)
     {
-        interp.set_last_error(4203);
-        return Ok(match kind {
-            PropertyKind::Integer => Value::Int(0),
-            PropertyKind::Double => Value::Float(0.0),
-            PropertyKind::String => Value::String(String::new()),
-        });
+        let level_count = object_level_count(object);
+        if !object_property_applicable(object.object_type, property)
+            || !object_property_modifier_applicable(
+                object.object_type,
+                property,
+                modifier,
+                level_count,
+            )
+        {
+            interp.set_last_error(4203);
+            return Ok(match kind {
+                PropertyKind::Integer => Value::Int(0),
+                PropertyKind::Double => Value::Float(0.0),
+                PropertyKind::String => Value::String(String::new()),
+            });
+        }
     }
     Ok(match kind {
-        PropertyKind::Integer => Value::Int(
-            object
-                .and_then(|object| object.integer_property(property, modifier))
-                .unwrap_or(0),
-        ),
-        PropertyKind::Double => Value::Float(
-            object
-                .and_then(|object| object.double_property(property, modifier))
-                .unwrap_or(0.0),
-        ),
-        PropertyKind::String => Value::String(
-            object
-                .and_then(|object| object.string_property(property, modifier))
-                .unwrap_or("")
-                .to_owned(),
-        ),
+        PropertyKind::Integer => {
+            let value = if let Some(object) = object {
+                let stored = if property == 8 {
+                    None
+                } else if property == 200 {
+                    object.integer_property(200, 0)
+                } else {
+                    object.integer_property(property, modifier)
+                };
+                stored.unwrap_or_else(|| {
+                    object_default_integer(
+                        object.object_type,
+                        property,
+                        modifier,
+                        &object.points,
+                        interp.host_ref().period(),
+                    )
+                })
+            } else {
+                0
+            };
+            Value::Int(value)
+        }
+        PropertyKind::Double => {
+            let value = if let Some(object) = object {
+                if property == 9 {
+                    object_point(object.object_type, &object.points, modifier)
+                        .map_or(0.0, |(_, price)| price)
+                } else {
+                    object
+                        .double_property(property, modifier)
+                        .unwrap_or_else(|| {
+                            object_default_double(
+                                object.object_type,
+                                property,
+                                modifier,
+                                &object.points,
+                            )
+                        })
+                }
+            } else {
+                0.0
+            };
+            Value::Float(value)
+        }
+        PropertyKind::String => {
+            let value = if let Some(object) = object {
+                object
+                    .string_property(property, modifier)
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| {
+                        object_default_string(&object.name, object.object_type, property, modifier)
+                            .to_owned()
+                    })
+            } else {
+                String::new()
+            };
+            Value::String(value)
+        }
     })
 }
 

@@ -143,6 +143,8 @@ pub fn object_property_applicable(object_type: i32, property: i32) -> bool {
             object_type,
             2 | 3 | 5 | 6 | 7 | 8 | 9 | 12 | 13 | 14 | 16 | 17
         ),
+        1005 => object_type == 15,
+        1006 => matches!(object_type, 9 | 10 | 11 | 15),
         1007 => matches!(object_type, 3 | 9 | 101 | 102),
         1008 => matches!(object_type, 23 | 24 | 25 | 26 | 31 | 32 | 100),
         1011 => matches!(
@@ -150,15 +152,266 @@ pub fn object_property_applicable(object_type: i32, property: i32) -> bool {
             23 | 24 | 25 | 26 | 31 | 32 | 100 | 101 | 102 | 105 | 106
         ),
         1012 | 1013 => matches!(object_type, 102 | 103 | 104 | 106 | 107 | 110),
+        1016 => matches!(object_type, 18 | 19),
         1019 | 1020 => matches!(object_type, 102 | 103 | 104 | 105 | 106 | 107 | 110),
+        1022..=1024 => object_type == 104,
         1025 => matches!(object_type, 103 | 107 | 110),
         1026 => matches!(object_type, 102 | 103 | 104 | 106 | 107 | 110),
         1028 => object_type == 107,
         1029 => object_type == 110,
         1031 => matches!(object_type, 5 | 6 | 7 | 16 | 20 | 21 | 22),
         1032 => object_type == 0,
+        1033 | 1034 => matches!(object_type, 105 | 106),
         1035 => matches!(object_type, 103 | 107),
+        1036 => object_type == 107,
         _ => true,
+    }
+}
+
+/// Maximum number of anchor points an object type stores before the
+/// `OBJPROP_TIME`/`OBJPROP_PRICE` modifier is out of range (measured 2026-12-30).
+pub fn object_point_capacity(object_type: i32) -> i32 {
+    match object_type {
+        18 => 5,
+        20 => 4,
+        5 | 8 | 16 | 17 | 19 | 21 | 22 => 3,
+        2..=17 | 108 => 2,
+        _ => 1,
+    }
+}
+
+/// Default anchor point for a valid modifier. Missing stored anchors fall back
+/// to the first anchor, as measured on build 6416.
+pub fn object_point(object_type: i32, points: &[(i64, f64)], modifier: i32) -> Option<(i64, f64)> {
+    if modifier < 0 || modifier >= object_point_capacity(object_type) {
+        return None;
+    }
+    let first = points.first().copied().unwrap_or((0, 0.0));
+    Some(points.get(modifier as usize).copied().unwrap_or(first))
+}
+
+/// Object types whose measured `OBJPROP_TIME` default is zero even though the
+/// first anchor price is still readable (labels, buttons and similar panels).
+pub fn object_time_is_anchored(object_type: i32) -> bool {
+    !matches!(object_type, 102 | 103 | 104 | 106 | 107 | 110)
+}
+
+fn is_level_object(object_type: i32) -> bool {
+    matches!(object_type, 8 | 12 | 13 | 14 | 15 | 16 | 17)
+}
+
+pub fn object_default_level_count(object_type: i32) -> i32 {
+    match object_type {
+        8 | 16 => 4,
+        12 | 13 => 9,
+        14 | 15 | 17 => 3,
+        _ => 0,
+    }
+}
+
+const PITCHFORK_LEVEL_VALUES: [f64; 4] = [0.618, 1.0, 1.618, 2.618];
+const FIBO_LEVEL_VALUES: [f64; 9] = [0.0, 0.236, 0.382, 0.5, 0.618, 1.0, 1.618, 2.618, 4.236];
+const FIBO_TIME_LEVEL_VALUES: [f64; 9] = [0.0, 1.0, 2.0, 3.0, 5.0, 8.0, 13.0, 21.0, 34.0];
+const FIBO_FAN_LEVEL_VALUES: [f64; 3] = [0.382, 0.5, 0.618];
+const EXPANSION_LEVEL_VALUES: [f64; 3] = [0.618, 1.0, 1.618];
+
+pub fn object_default_level_value(object_type: i32, modifier: i32) -> Option<f64> {
+    if modifier < 0 {
+        return None;
+    }
+    let values: &[f64] = match object_type {
+        8 | 16 => &PITCHFORK_LEVEL_VALUES,
+        12 => &FIBO_LEVEL_VALUES,
+        13 => &FIBO_TIME_LEVEL_VALUES,
+        14 | 15 => &FIBO_FAN_LEVEL_VALUES,
+        17 => &EXPANSION_LEVEL_VALUES,
+        _ => return None,
+    };
+    values.get(modifier as usize).copied()
+}
+
+const PITCHFORK_LEVEL_TEXTS: [&str; 4] = ["61.8", "100.0", "161.8", "261.8"];
+const FIBO_LEVEL_TEXTS: [&str; 9] = [
+    "0.0", "23.6", "38.2", "50.0", "61.8", "100.0", "161.8", "261.8", "423.6",
+];
+const FIBO_TIME_LEVEL_TEXTS: [&str; 9] = ["0", "1", "2", "3", "5", "8", "13", "21", "34"];
+const FIBO_FAN_LEVEL_TEXTS: [&str; 3] = ["38.2", "50.0", "61.8"];
+const EXPANSION_LEVEL_TEXTS: [&str; 3] = ["FE 61.8", "FE 100.0", "FE 161.8"];
+
+pub fn object_default_level_text(object_type: i32, modifier: i32) -> Option<&'static str> {
+    if modifier < 0 {
+        return None;
+    }
+    let texts: &[&str] = match object_type {
+        8 | 16 => &PITCHFORK_LEVEL_TEXTS,
+        12 => &FIBO_LEVEL_TEXTS,
+        13 => &FIBO_TIME_LEVEL_TEXTS,
+        14 | 15 => &FIBO_FAN_LEVEL_TEXTS,
+        17 => &EXPANSION_LEVEL_TEXTS,
+        _ => return None,
+    };
+    texts.get(modifier as usize).copied()
+}
+
+/// Effective level count, including a stored `OBJPROP_LEVELS` override.
+pub fn object_level_count(object: &ChartObject) -> i32 {
+    object
+        .integer_property(200, 0)
+        .unwrap_or_else(|| i64::from(object_default_level_count(object.object_type)))
+        .clamp(0, i64::from(i32::MAX)) as i32
+}
+
+/// Whether a property modifier addresses an existing anchor or level.
+pub fn object_property_modifier_applicable(
+    object_type: i32,
+    property: i32,
+    modifier: i32,
+    level_count: i32,
+) -> bool {
+    match property {
+        8 | 9 => modifier >= 0 && modifier < object_point_capacity(object_type),
+        204 | 205 => modifier >= 0 && modifier < level_count,
+        _ => true,
+    }
+}
+
+pub fn object_default_integer(
+    object_type: i32,
+    property: i32,
+    modifier: i32,
+    points: &[(i64, f64)],
+    host_period: i32,
+) -> i64 {
+    match property {
+        0 => match object_type {
+            31 => 11_296_515,
+            32 => 1_918_177,
+            103 | 110 => 0,
+            _ => 255,
+        },
+        1 => {
+            if matches!(object_type, 13 | 14 | 15 | 17 | 18 | 19) {
+                2
+            } else {
+                0
+            }
+        }
+        2 => 1,
+        7 => i64::from(object_type),
+        8 => object_point(object_type, points, modifier).map_or(0, |(time, _)| {
+            if object_time_is_anchored(object_type) {
+                time
+            } else {
+                0
+            }
+        }),
+        12 => 2_097_151,
+        200 => i64::from(object_default_level_count(object_type)),
+        201 => match object_type {
+            8 | 16 => 255,
+            12 | 13 | 14 | 15 | 17 => 65_535,
+            _ => 0,
+        },
+        202 => {
+            if object_type == 8 {
+                2
+            } else {
+                0
+            }
+        }
+        203 => i64::from(is_level_object(object_type)),
+        208 => 1,
+        1002 => {
+            if matches!(object_type, 101 | 102 | 103 | 107) {
+                10
+            } else {
+                0
+            }
+        }
+        1008 => match object_type {
+            23 => 67,
+            24 => 68,
+            25 => 241,
+            26 => 242,
+            _ => 0,
+        },
+        1019 => match object_type {
+            103 | 107 | 110 => 50,
+            104 => 300,
+            105 | 106 => 10,
+            _ => 0,
+        },
+        1020 => match object_type {
+            103 | 107 | 110 => 18,
+            104 => 200,
+            105 | 106 => 10,
+            _ => 0,
+        },
+        1022 => i64::from(host_period),
+        1025 => {
+            if matches!(object_type, 103 | 110) {
+                15_790_320
+            } else {
+                0
+            }
+        }
+        1029 => {
+            if object_type == 110 {
+                2
+            } else {
+                0
+            }
+        }
+        1032 => i64::from(object_type == 0),
+        1035 => {
+            if matches!(object_type, 103 | 107) {
+                -1
+            } else {
+                0
+            }
+        }
+        1036 => i64::from(object_type == 107),
+        _ => 0,
+    }
+}
+
+pub fn object_default_double(
+    object_type: i32,
+    property: i32,
+    modifier: i32,
+    points: &[(i64, f64)],
+) -> f64 {
+    match property {
+        9 => object_point(object_type, points, modifier).map_or(0.0, |(_, price)| price),
+        204 => object_default_level_value(object_type, modifier).unwrap_or(0.0),
+        1006 => {
+            if matches!(object_type, 9 | 10 | 11 | 15) {
+                1.0
+            } else {
+                0.0
+            }
+        }
+        1007 => match object_type {
+            3 => 90.0,
+            9 => 1.0,
+            _ => 0.0,
+        },
+        _ => 0.0,
+    }
+}
+
+pub fn object_default_string(name: &str, object_type: i32, property: i32, modifier: i32) -> &str {
+    match property {
+        5 => name,
+        205 => object_default_level_text(object_type, modifier).unwrap_or(""),
+        1001 => {
+            if matches!(object_type, 101 | 102 | 103 | 107) {
+                "Arial"
+            } else {
+                ""
+            }
+        }
+        _ => "",
     }
 }
 

@@ -218,9 +218,26 @@ Original runtime probes `ChartPropertyApplicabilityProbe2.mq5` and
 `ChartPropertyApplicabilityProbe3.mq5` measured the full 40-object-type x property applicability
 matrix with `ObjectGetInteger` last errors, object defaults, `OBJPROP_TYPE` read-only set
 behaviour, all object/property constant values (notably the measured `OBJPROP_ARROWCODE=1008` and
-`OBJPROP_FILL=1031`), and arrow-code applicability/value changes for arrow types. Outputs are in
-`oracle/measurements/chart_property_probe2.txt` and `chart_property_probe3.txt`, pinned by
-`tests/chart_objects.rs`.
+`OBJPROP_FILL=1031`), and arrow-code applicability/value changes for arrow types. Further probes
+measured the remaining defaults and setter rules:
+
+- `ChartObjectDefaultsProbe.mq5` — double/string/integer defaults and modifiers for all 40 object
+  types: anchor point capacity and `OBJPROP_TIME`/`PRICE` fallbacks, level counts/values/texts,
+  colors, widths/styles, font/font-size, sizes, arrow codes, background/border colors and
+  alignment; output `oracle/measurements/chart_object_defaults_probe.txt`.
+- `ChartObjectSetProbe.mq5` — `ObjectSetInteger/Double/String` success, last error and read-back
+  across all types and properties, including ignored inapplicable sets, fixed arrow codes,
+  `OBJPROP_TYPE` 4003 and TIME/PRICE anchor updates; output
+  `oracle/measurements/chart_object_set_probe.txt`.
+- `ChartObjectExtendedPropProbe.mq5` — applicability/defaults of `OBJPROP_ELLIPSE`, `DRAWLINES`,
+  `PERIOD`, `XOFFSET`, `YOFFSET` and `ALIGN` across all types; output
+  `oracle/measurements/chart_object_extended_probe.txt`.
+- `ChartObjectLevelsProbe.mq5` — `OBJPROP_LEVELS` override changing the valid level-value/text
+  range, and ignored out-of-range anchor/level setters; output
+  `oracle/measurements/chart_object_levels_probe.txt`.
+
+All four outputs are pinned by `tests/chart_objects.rs` together with the applicability matrix
+and property-constant fixtures.
 
 ## Buffers, objects and screenshots (stages 4-5)
 

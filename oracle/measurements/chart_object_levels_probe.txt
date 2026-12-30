@@ -1,0 +1,14 @@
+levels.set3=s=1,se=0,v=3,e=0
+levels.after3.m0=ve=0,v=0.000000000000,te=0,t=0.0
+levels.after3.m1=ve=0,v=0.236000000000,te=0,t=23.6
+levels.after3.m2=ve=0,v=0.382000000000,te=0,t=38.2
+levels.after3.m3=ve=4203,v=0.000000000000,te=4203,t=
+levels.after3.m4=ve=4203,v=0.000000000000,te=4203,t=
+levels.after3.m5=ve=4203,v=0.000000000000,te=4203,t=
+levels.after3.m6=ve=4203,v=0.000000000000,te=4203,t=
+levels.after3.m7=ve=4203,v=0.000000000000,te=4203,t=
+levels.after3.m8=ve=4203,v=0.000000000000,te=4203,t=
+levels.after3.m9=ve=4203,v=0.000000000000,te=4203,t=
+invalidmod=st=1,set=0,sp=1,sep=0,gt=1767312000,get=0,gp=1.070000000000,gep=0
+invalidlevel=s=1,se=0,s2=1,se2=0
+done=1

@@ -133,8 +133,10 @@ int Objects()
 }
 "#;
     let (value, outputs, objects, state) = run(source, "Objects");
-    // price 1.25 -> 125; vmid 1.45 -> 145; text length 5 => ((125*1000+145)*100+5)=12_514_505
-    assert_eq!(value, Value::Int(12_514_505));
+    // price 1.25 -> 125; setting OBJPROP_PRICE 0 moved the anchor to 1.25, so
+    // the point at 2000 between (1000,1.25) and (3000,1.7) is 1.475 -> 147;
+    // text length 5 => ((125*1000+147)*100+5)=12_514_705.
+    assert_eq!(value, Value::Int(12_514_705));
     assert!(objects.is_empty());
     assert_eq!(state.chart_integers.get(&(123, 46, 0)), Some(&1));
     assert_eq!(state.chart_doubles.get(&(123, 5, 0)), Some(&4.0));
@@ -203,21 +205,21 @@ fn object_properties_are_stored_and_modifiable() {
     let source = r#"
 void Setup()
 {
-    ObjectCreate(0, "Rect", OBJ_RECTANGLE, 0, 1000, 1.1, 2000, 1.4);
-    ObjectSetInteger(0, "Rect", OBJPROP_LEVELCOLOR, 0, 111);
-    ObjectSetInteger(0, "Rect", OBJPROP_LEVELCOLOR, 1, 222);
-    ObjectSetInteger(0, "Rect", OBJPROP_LEVELWIDTH, 1, 3);
-    ObjectSetDouble(0, "Rect", OBJPROP_LEVELVALUE, 1, 1.25);
-    ObjectSetString(0, "Rect", OBJPROP_LEVELTEXT, 0, "level0");
-    ObjectSetString(0, "Rect", OBJPROP_LEVELTEXT, 1, "level1");
+    ObjectCreate(0, "Fibo", OBJ_FIBO, 0, 1000, 1.1, 2000, 1.4);
+    ObjectSetInteger(0, "Fibo", OBJPROP_LEVELCOLOR, 0, 111);
+    ObjectSetInteger(0, "Fibo", OBJPROP_LEVELCOLOR, 1, 222);
+    ObjectSetInteger(0, "Fibo", OBJPROP_LEVELWIDTH, 1, 3);
+    ObjectSetDouble(0, "Fibo", OBJPROP_LEVELVALUE, 1, 1.25);
+    ObjectSetString(0, "Fibo", OBJPROP_LEVELTEXT, 0, "level0");
+    ObjectSetString(0, "Fibo", OBJPROP_LEVELTEXT, 1, "level1");
 }
 "#;
     let (_, _, objects, _) = run(source, "Setup");
     assert_eq!(objects.len(), 1);
     let object = &objects[0];
-    assert_eq!(object.name, "Rect");
+    assert_eq!(object.name, "Fibo");
     assert_eq!(object.chart_id, 123);
-    assert_eq!(object.object_type, 20);
+    assert_eq!(object.object_type, 12);
     assert_eq!(object.points, vec![(1000, 1.1), (2000, 1.4)]);
     assert_eq!(object.integer_property(201, 0), Some(111));
     assert_eq!(object.integer_property(201, 1), Some(222));
@@ -357,11 +359,13 @@ fn property_applicability_matrix_matches_metaeditor() {
                 continue;
             }
             let got = actual.get(key).unwrap_or_else(|| panic!("missing {key}"));
-            assert_eq!(
-                probe_field(got, "e").as_deref(),
-                probe_field(value, "e").as_deref(),
-                "{key}: {got} vs {value}"
-            );
+            for field in ["e", "v"] {
+                assert_eq!(
+                    probe_field(got, field).as_deref(),
+                    probe_field(value, field).as_deref(),
+                    "{key}.{field}: {got} vs {value}"
+                );
+            }
         }
     }
 
@@ -374,7 +378,7 @@ fn property_applicability_matrix_matches_metaeditor() {
     ));
     for (key, value) in &expected_arrows {
         let got = arrows.get(key).unwrap_or_else(|| panic!("missing {key}"));
-        for field in ["e", "s", "se", "e2"] {
+        for field in ["g", "e", "s", "se", "g2", "e2"] {
             assert_eq!(
                 probe_field(got, field).as_deref(),
                 probe_field(value, field).as_deref(),
@@ -382,6 +386,89 @@ fn property_applicability_matrix_matches_metaeditor() {
             );
         }
     }
+}
+
+fn assert_probe_fields_match(
+    actual_text: &str,
+    expected_text: &str,
+    fields: &[&str],
+    skip: impl Fn(&str) -> bool,
+) {
+    let actual = probe_lines(actual_text);
+    let expected = probe_lines(expected_text);
+    for (key, value) in &expected {
+        if skip(key) {
+            continue;
+        }
+        let got = actual.get(key).unwrap_or_else(|| panic!("missing {key}"));
+        if fields.is_empty() {
+            assert_eq!(got, value, "{key}");
+        } else {
+            for field in fields {
+                assert_eq!(
+                    probe_field(got, field).as_deref(),
+                    probe_field(value, field).as_deref(),
+                    "{key}.{field}: {got} vs {value}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn object_property_defaults_and_modifiers_match_metaeditor() {
+    let actual = run_probe(
+        include_str!("../oracle/probes/ChartObjectDefaultsProbe.mq5"),
+        "CHART_OBJECT_DEFAULTS_PROBE_DONE",
+    );
+    assert_probe_fields_match(
+        &actual,
+        include_str!("../oracle/measurements/chart_object_defaults_probe.txt"),
+        &[],
+        |_| false,
+    );
+}
+
+#[test]
+fn object_property_sets_and_anchor_updates_match_metaeditor() {
+    let actual = run_probe(
+        include_str!("../oracle/probes/ChartObjectSetProbe.mq5"),
+        "CHART_OBJECT_SET_PROBE_DONE",
+    );
+    assert_probe_fields_match(
+        &actual,
+        include_str!("../oracle/measurements/chart_object_set_probe.txt"),
+        &[],
+        |_| false,
+    );
+}
+
+#[test]
+fn extended_object_property_defaults_match_metaeditor() {
+    let actual = run_probe(
+        include_str!("../oracle/probes/ChartObjectExtendedPropProbe.mq5"),
+        "CHART_OBJECT_EXTENDED_PROBE_DONE",
+    );
+    assert_probe_fields_match(
+        &actual,
+        include_str!("../oracle/measurements/chart_object_extended_probe.txt"),
+        &[],
+        |_| false,
+    );
+}
+
+#[test]
+fn level_count_and_invalid_modifier_behavior_match_metaeditor() {
+    let actual = run_probe(
+        include_str!("../oracle/probes/ChartObjectLevelsProbe.mq5"),
+        "CHART_OBJECT_LEVELS_PROBE_DONE",
+    );
+    assert_probe_fields_match(
+        &actual,
+        include_str!("../oracle/measurements/chart_object_levels_probe.txt"),
+        &[],
+        |_| false,
+    );
 }
 
 #[test]
@@ -418,38 +505,49 @@ fn extended_object_properties_are_supported_without_warnings() {
     let source = r#"
 int Check()
 {
-    if(!ObjectCreate(0, "Panel", OBJ_LABEL, 0, 0, 0.0)) return 0;
-    bool ok = ObjectSetInteger(0, "Panel", OBJPROP_XOFFSET, 0, 12)
-        && ObjectSetInteger(0, "Panel", OBJPROP_YOFFSET, 0, 34)
-        && ObjectSetInteger(0, "Panel", OBJPROP_ALIGN, 0, 1)
-        && ObjectSetInteger(0, "Panel", OBJPROP_PERIOD, 0, 16385)
-        && ObjectSetInteger(0, "Panel", OBJPROP_DRAWLINES, 0, 1)
-        && ObjectSetDouble(0, "Panel", OBJPROP_SCALE, 0, 1.25)
-        && ObjectSetDouble(0, "Panel", OBJPROP_DATE_SCALE, 0, 0.5)
-        && ObjectSetDouble(0, "Panel", OBJPROP_PRICE_SCALE, 0, 0.75)
-        && ObjectSetInteger(0, "Panel", OBJPROP_ELLIPSE, 0, 0);
+    if(!ObjectCreate(0, "Bitmap", OBJ_BITMAP, 0, 0, 0.0)) return 0;
+    if(!ObjectCreate(0, "Wave", OBJ_ELLIOTWAVE5, 0, 1000, 1.0, 2000, 1.1)) return 0;
+    if(!ObjectCreate(0, "Arc", OBJ_FIBOARC, 0, 1000, 1.0, 2000, 1.1)) return 0;
+    if(!ObjectCreate(0, "Chart", OBJ_CHART, 0, 0, 0.0)) return 0;
+    if(!ObjectCreate(0, "Gann", OBJ_GANNLINE, 0, 1000, 1.0, 2000, 1.1)) return 0;
+    if(!ObjectCreate(0, "Edit", OBJ_EDIT, 0, 0, 0.0)) return 0;
+    if(ObjectGetInteger(0, "Edit", OBJPROP_ALIGN) != 1) return 0;
+    if(ObjectGetInteger(0, "Chart", OBJPROP_PERIOD) != 16385) return 0;
+    bool ok = ObjectSetInteger(0, "Bitmap", OBJPROP_XOFFSET, 0, 12)
+        && ObjectSetInteger(0, "Bitmap", OBJPROP_YOFFSET, 0, 34)
+        && ObjectSetInteger(0, "Edit", OBJPROP_ALIGN, 0, 2)
+        && ObjectSetInteger(0, "Chart", OBJPROP_PERIOD, 0, 16388)
+        && ObjectSetInteger(0, "Wave", OBJPROP_DRAWLINES, 0, 1)
+        && ObjectSetDouble(0, "Gann", OBJPROP_SCALE, 0, 1.25)
+        && ObjectSetDouble(0, "Chart", OBJPROP_DATE_SCALE, 0, 0.5)
+        && ObjectSetDouble(0, "Chart", OBJPROP_PRICE_SCALE, 0, 0.75)
+        && ObjectSetInteger(0, "Arc", OBJPROP_ELLIPSE, 0, 1);
     if(!ok) return 0;
-    if(ObjectGetInteger(0, "Panel", OBJPROP_XOFFSET) != 12) return 0;
-    if(ObjectGetInteger(0, "Panel", OBJPROP_YOFFSET) != 34) return 0;
-    if(ObjectGetInteger(0, "Panel", OBJPROP_ALIGN) != 1) return 0;
-    if(ObjectGetInteger(0, "Panel", OBJPROP_PERIOD) != 16385) return 0;
-    if(ObjectGetInteger(0, "Panel", OBJPROP_DRAWLINES) != 1) return 0;
-    if(ObjectGetInteger(0, "Panel", OBJPROP_ELLIPSE) != 0) return 0;
-    if(ObjectGetDouble(0, "Panel", OBJPROP_SCALE) != 1.25) return 0;
-    if(ObjectGetDouble(0, "Panel", OBJPROP_DATE_SCALE) != 0.5) return 0;
-    if(ObjectGetDouble(0, "Panel", OBJPROP_PRICE_SCALE) != 0.75) return 0;
+    if(ObjectGetInteger(0, "Bitmap", OBJPROP_XOFFSET) != 12) return 0;
+    if(ObjectGetInteger(0, "Bitmap", OBJPROP_YOFFSET) != 34) return 0;
+    if(ObjectGetInteger(0, "Edit", OBJPROP_ALIGN) != 2) return 0;
+    if(ObjectGetInteger(0, "Chart", OBJPROP_PERIOD) != 16388) return 0;
+    if(ObjectGetInteger(0, "Wave", OBJPROP_DRAWLINES) != 1) return 0;
+    if(ObjectGetInteger(0, "Arc", OBJPROP_ELLIPSE) != 1) return 0;
+    if(ObjectGetDouble(0, "Gann", OBJPROP_SCALE) != 1.25) return 0;
+    if(ObjectGetDouble(0, "Chart", OBJPROP_DATE_SCALE) != 0.5) return 0;
+    if(ObjectGetDouble(0, "Chart", OBJPROP_PRICE_SCALE) != 0.75) return 0;
     return 1;
 }
 "#;
     let (value, outputs, objects, _) = run(source, "Check");
     assert_eq!(value, Value::Int(1));
     assert!(
-        !outputs
-            .iter()
-            .any(|output| matches!(output, RuntimeOutput::Warning(_))),
+        !outputs.iter().any(|output| match output {
+            RuntimeOutput::Warning(diagnostic) => diagnostic.message.contains("object property"),
+            _ => false,
+        }),
         "extended properties should not warn"
     );
-    assert_eq!(objects.len(), 1);
-    assert_eq!(objects[0].integer_property(1033, 0), Some(12));
-    assert_eq!(objects[0].integer_property(1034, 0), Some(34));
+    let bitmap = objects
+        .iter()
+        .find(|object| object.name == "Bitmap")
+        .expect("bitmap object");
+    assert_eq!(bitmap.integer_property(1033, 0), Some(12));
+    assert_eq!(bitmap.integer_property(1034, 0), Some(34));
 }
