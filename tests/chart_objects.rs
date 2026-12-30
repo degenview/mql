@@ -412,3 +412,44 @@ int Check()
     assert_eq!(objects.len(), 1);
     assert_eq!(objects[0].integer_property(7, 0), None);
 }
+
+#[test]
+fn extended_object_properties_are_supported_without_warnings() {
+    let source = r#"
+int Check()
+{
+    if(!ObjectCreate(0, "Panel", OBJ_LABEL, 0, 0, 0.0)) return 0;
+    bool ok = ObjectSetInteger(0, "Panel", OBJPROP_XOFFSET, 0, 12)
+        && ObjectSetInteger(0, "Panel", OBJPROP_YOFFSET, 0, 34)
+        && ObjectSetInteger(0, "Panel", OBJPROP_ALIGN, 0, 1)
+        && ObjectSetInteger(0, "Panel", OBJPROP_PERIOD, 0, 16385)
+        && ObjectSetInteger(0, "Panel", OBJPROP_DRAWLINES, 0, 1)
+        && ObjectSetDouble(0, "Panel", OBJPROP_SCALE, 0, 1.25)
+        && ObjectSetDouble(0, "Panel", OBJPROP_DATE_SCALE, 0, 0.5)
+        && ObjectSetDouble(0, "Panel", OBJPROP_PRICE_SCALE, 0, 0.75)
+        && ObjectSetInteger(0, "Panel", OBJPROP_ELLIPSE, 0, 0);
+    if(!ok) return 0;
+    if(ObjectGetInteger(0, "Panel", OBJPROP_XOFFSET) != 12) return 0;
+    if(ObjectGetInteger(0, "Panel", OBJPROP_YOFFSET) != 34) return 0;
+    if(ObjectGetInteger(0, "Panel", OBJPROP_ALIGN) != 1) return 0;
+    if(ObjectGetInteger(0, "Panel", OBJPROP_PERIOD) != 16385) return 0;
+    if(ObjectGetInteger(0, "Panel", OBJPROP_DRAWLINES) != 1) return 0;
+    if(ObjectGetInteger(0, "Panel", OBJPROP_ELLIPSE) != 0) return 0;
+    if(ObjectGetDouble(0, "Panel", OBJPROP_SCALE) != 1.25) return 0;
+    if(ObjectGetDouble(0, "Panel", OBJPROP_DATE_SCALE) != 0.5) return 0;
+    if(ObjectGetDouble(0, "Panel", OBJPROP_PRICE_SCALE) != 0.75) return 0;
+    return 1;
+}
+"#;
+    let (value, outputs, objects, _) = run(source, "Check");
+    assert_eq!(value, Value::Int(1));
+    assert!(
+        !outputs
+            .iter()
+            .any(|output| matches!(output, RuntimeOutput::Warning(_))),
+        "extended properties should not warn"
+    );
+    assert_eq!(objects.len(), 1);
+    assert_eq!(objects[0].integer_property(1033, 0), Some(12));
+    assert_eq!(objects[0].integer_property(1034, 0), Some(34));
+}

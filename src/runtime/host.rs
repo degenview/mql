@@ -86,6 +86,48 @@ pub trait Host {
         0.0
     }
 
+    /// Convert a chart time/price pair to chart pixel coordinates. The embedding host owns the
+    /// chart geometry; returning `None` makes `ChartTimePriceToXY` report failure.
+    fn chart_time_price_to_xy(
+        &self,
+        _chart_id: i64,
+        _sub_window: i32,
+        _time: i64,
+        _price: f64,
+    ) -> Option<(i32, i32)> {
+        None
+    }
+
+    /// Convert chart pixel coordinates to `(sub_window, time, price)`. Returning `None` makes
+    /// `ChartXYToTimePrice` report failure.
+    fn chart_xy_to_time_price(&self, _chart_id: i64, _x: i32, _y: i32) -> Option<(i32, i64, f64)> {
+        None
+    }
+
+    /// Whether the chart has a subwindow with this index (0 is the main price window).
+    fn chart_has_window(&self, _chart_id: i64, window: i32) -> bool {
+        window == 0
+    }
+
+    /// Apply `ChartSetSymbolPeriod`. MT5 accepts a valid chart request synchronously and reports
+    /// errors asynchronously; the default accepts every valid chart id.
+    fn chart_set_symbol_period(&self, _chart_id: i64, _symbol: &str, _period: i32) -> Option<bool> {
+        Some(true)
+    }
+
+    /// Measure a string using the current `TextSetFont` state. Returning `None` makes
+    /// `TextGetSize` report failure.
+    fn text_size(
+        &self,
+        _text: &str,
+        _font: &str,
+        _size: i32,
+        _flags: u32,
+        _angle: i32,
+    ) -> Option<(u32, u32)> {
+        None
+    }
+
     /// Bars for the current or requested symbol/timeframe, oldest first. The host owns the
     /// storage; the runtime reads them without mutating the slice.
     fn bars(&self, _symbol: &str, _period: i32) -> Option<&[Bar]> {

@@ -62,6 +62,9 @@ pub(crate) fn ref_args(id: BuiltinId) -> &'static [usize] {
         | BuiltinId::CopyRealVolume
         | BuiltinId::CopySpread
         | BuiltinId::CopyBuffer => &[4],
+        BuiltinId::ChartTimePriceToXY => &[4, 5],
+        BuiltinId::ChartXYToTimePrice => &[3, 4, 5],
+        BuiltinId::TextGetSize => &[1, 2],
         _ => &[],
     }
 }
@@ -2575,6 +2578,275 @@ pub(crate) fn invoke(
                 span,
             )
         }
+        IENVELOPES => {
+            let symbol = string(args, 0, span)?;
+            let period = integer(args, 1, span)? as i32;
+            let ma_period = optional_integer(args, 2, 14, span)?.max(1) as usize;
+            let shift = optional_integer(args, 3, 0, span)?;
+            let method = optional_integer(args, 4, 0, span)? as i32;
+            let price = parse_applied_price(interp, args, 5, 1, span)?;
+            let deviation = if args.len() > 6 {
+                number(args, 6, span)?
+            } else {
+                0.1
+            };
+            create_indicator_handle(
+                interp,
+                symbol,
+                period,
+                IndicatorSpec::Envelopes {
+                    period: ma_period,
+                    shift,
+                    method,
+                    deviation,
+                    price,
+                },
+                span,
+            )
+        }
+        IRVI => {
+            let symbol = string(args, 0, span)?;
+            let period = integer(args, 1, span)? as i32;
+            let ma_period = optional_integer(args, 2, 10, span)?.max(1) as usize;
+            create_indicator_handle(
+                interp,
+                symbol,
+                period,
+                IndicatorSpec::Rvi { period: ma_period },
+                span,
+            )
+        }
+        IMFI => {
+            let symbol = string(args, 0, span)?;
+            let period = integer(args, 1, span)? as i32;
+            let ma_period = optional_integer(args, 2, 14, span)?.max(1) as usize;
+            let volume_mode = optional_integer(args, 3, 0, span)?;
+            create_indicator_handle(
+                interp,
+                symbol,
+                period,
+                IndicatorSpec::Mfi {
+                    period: ma_period,
+                    volume_mode,
+                },
+                span,
+            )
+        }
+        IFRACTALS => {
+            let symbol = string(args, 0, span)?;
+            let period = integer(args, 1, span)? as i32;
+            create_indicator_handle(interp, symbol, period, IndicatorSpec::Fractals, span)
+        }
+        IALLIGATOR => {
+            let symbol = string(args, 0, span)?;
+            let period = integer(args, 1, span)? as i32;
+            let jaw_period = optional_integer(args, 2, 13, span)?.max(1) as usize;
+            let jaw_shift = optional_integer(args, 3, 8, span)?;
+            let teeth_period = optional_integer(args, 4, 8, span)?.max(1) as usize;
+            let teeth_shift = optional_integer(args, 5, 5, span)?;
+            let lips_period = optional_integer(args, 6, 5, span)?.max(1) as usize;
+            let lips_shift = optional_integer(args, 7, 3, span)?;
+            let method = optional_integer(args, 8, 2, span)? as i32;
+            let price = parse_applied_price(interp, args, 9, 5, span)?;
+            create_indicator_handle(
+                interp,
+                symbol,
+                period,
+                IndicatorSpec::Alligator {
+                    jaw_period,
+                    jaw_shift,
+                    teeth_period,
+                    teeth_shift,
+                    lips_period,
+                    lips_shift,
+                    method,
+                    price,
+                },
+                span,
+            )
+        }
+        IAO => {
+            let symbol = string(args, 0, span)?;
+            let period = integer(args, 1, span)? as i32;
+            create_indicator_handle(interp, symbol, period, IndicatorSpec::Ao, span)
+        }
+        IAC => {
+            let symbol = string(args, 0, span)?;
+            let period = integer(args, 1, span)? as i32;
+            create_indicator_handle(interp, symbol, period, IndicatorSpec::Ac, span)
+        }
+        IGATOR => {
+            let symbol = string(args, 0, span)?;
+            let period = integer(args, 1, span)? as i32;
+            let jaw_period = optional_integer(args, 2, 13, span)?.max(1) as usize;
+            let jaw_shift = optional_integer(args, 3, 8, span)?;
+            let teeth_period = optional_integer(args, 4, 8, span)?.max(1) as usize;
+            let teeth_shift = optional_integer(args, 5, 5, span)?;
+            let lips_period = optional_integer(args, 6, 5, span)?.max(1) as usize;
+            let lips_shift = optional_integer(args, 7, 3, span)?;
+            let method = optional_integer(args, 8, 2, span)? as i32;
+            let price = parse_applied_price(interp, args, 9, 5, span)?;
+            create_indicator_handle(
+                interp,
+                symbol,
+                period,
+                IndicatorSpec::Gator {
+                    jaw_period,
+                    jaw_shift,
+                    teeth_period,
+                    teeth_shift,
+                    lips_period,
+                    lips_shift,
+                    method,
+                    price,
+                },
+                span,
+            )
+        }
+        IBWMFI => {
+            let symbol = string(args, 0, span)?;
+            let period = integer(args, 1, span)? as i32;
+            let volume_mode = optional_integer(args, 2, 0, span)?;
+            create_indicator_handle(
+                interp,
+                symbol,
+                period,
+                IndicatorSpec::BwMfi { volume_mode },
+                span,
+            )
+        }
+        IICHIMOKU => {
+            let symbol = string(args, 0, span)?;
+            let period = integer(args, 1, span)? as i32;
+            let tenkan = optional_integer(args, 2, 9, span)?.max(1) as usize;
+            let kijun = optional_integer(args, 3, 26, span)?.max(1) as usize;
+            let senkou = optional_integer(args, 4, 52, span)?.max(1) as usize;
+            create_indicator_handle(
+                interp,
+                symbol,
+                period,
+                IndicatorSpec::Ichimoku {
+                    tenkan,
+                    kijun,
+                    senkou,
+                },
+                span,
+            )
+        }
+        IOSMA => {
+            let symbol = string(args, 0, span)?;
+            let period = integer(args, 1, span)? as i32;
+            let fast = optional_integer(args, 2, 12, span)?.max(1) as usize;
+            let slow = optional_integer(args, 3, 26, span)?.max(1) as usize;
+            let signal = optional_integer(args, 4, 9, span)?.max(1) as usize;
+            let price = parse_applied_price(interp, args, 5, 1, span)?;
+            create_indicator_handle(
+                interp,
+                symbol,
+                period,
+                IndicatorSpec::OsMa {
+                    fast,
+                    slow,
+                    signal,
+                    price,
+                },
+                span,
+            )
+        }
+        IFORCE => {
+            let symbol = string(args, 0, span)?;
+            let period = integer(args, 1, span)? as i32;
+            let ma_period = optional_integer(args, 2, 13, span)?.max(1) as usize;
+            let method = optional_integer(args, 3, 1, span)? as i32;
+            let volume_mode = optional_integer(args, 4, 0, span)?;
+            create_indicator_handle(
+                interp,
+                symbol,
+                period,
+                IndicatorSpec::Force {
+                    period: ma_period,
+                    method,
+                    volume_mode,
+                },
+                span,
+            )
+        }
+        IAD => {
+            let symbol = string(args, 0, span)?;
+            let period = integer(args, 1, span)? as i32;
+            let volume_mode = optional_integer(args, 2, 0, span)?;
+            create_indicator_handle(
+                interp,
+                symbol,
+                period,
+                IndicatorSpec::Ad { volume_mode },
+                span,
+            )
+        }
+        IBEARSPOWER => {
+            let symbol = string(args, 0, span)?;
+            let period = integer(args, 1, span)? as i32;
+            let ma_period = optional_integer(args, 2, 13, span)?.max(1) as usize;
+            create_indicator_handle(
+                interp,
+                symbol,
+                period,
+                IndicatorSpec::BearsPower { period: ma_period },
+                span,
+            )
+        }
+        IBULLSPOWER => {
+            let symbol = string(args, 0, span)?;
+            let period = integer(args, 1, span)? as i32;
+            let ma_period = optional_integer(args, 2, 13, span)?.max(1) as usize;
+            create_indicator_handle(
+                interp,
+                symbol,
+                period,
+                IndicatorSpec::BullsPower { period: ma_period },
+                span,
+            )
+        }
+        ICHAIKIN => {
+            let symbol = string(args, 0, span)?;
+            let period = integer(args, 1, span)? as i32;
+            let fast = optional_integer(args, 2, 3, span)?.max(1) as usize;
+            let slow = optional_integer(args, 3, 10, span)?.max(1) as usize;
+            let method = optional_integer(args, 4, 0, span)? as i32;
+            let volume_mode = optional_integer(args, 5, 0, span)?;
+            create_indicator_handle(
+                interp,
+                symbol,
+                period,
+                IndicatorSpec::Chaikin {
+                    fast,
+                    slow,
+                    method,
+                    volume_mode,
+                },
+                span,
+            )
+        }
+        IVIDYA => {
+            let symbol = string(args, 0, span)?;
+            let period = integer(args, 1, span)? as i32;
+            let cmo_period = optional_integer(args, 2, 9, span)?.max(1) as usize;
+            let ema_period = optional_integer(args, 3, 12, span)?.max(1) as usize;
+            let price = parse_applied_price(interp, args, 4, 1, span)?;
+            let volume_mode = optional_integer(args, 5, 0, span)?;
+            create_indicator_handle(
+                interp,
+                symbol,
+                period,
+                IndicatorSpec::Vidya {
+                    cmo_period,
+                    ema_period,
+                    price,
+                    volume_mode,
+                },
+                span,
+            )
+        }
         ICUSTOM => {
             let symbol = resolve_series_symbol(interp, &string(args, 0, span)?);
             let period = resolve_series_period(interp, integer(args, 1, span)? as i32);
@@ -2946,6 +3218,93 @@ pub(crate) fn invoke(
                 .chart
                 .chart_strings
                 .insert((chart_id, property, modifier), value);
+            Ok(Value::Bool(true))
+        }
+        ChartSetSymbolPeriod => {
+            let chart_id = normalize_chart_id(interp, integer(args, 0, span)?);
+            if chart_id != interp.host_ref().chart_id() {
+                interp.set_last_error(4101);
+                return Ok(Value::Bool(false));
+            }
+            let symbol = string(args, 1, span)?;
+            let period = resolve_series_period(interp, integer(args, 2, span)? as i32);
+            let ok = interp
+                .host_ref()
+                .chart_set_symbol_period(chart_id, &symbol, period)
+                .unwrap_or(false);
+            Ok(Value::Bool(ok))
+        }
+        ChartTimePriceToXY => {
+            let chart_id = normalize_chart_id(interp, integer(args, 0, span)?);
+            let sub_window = integer(args, 1, span)? as i32;
+            let time = integer(args, 2, span)?;
+            let price = number(args, 3, span)?;
+            if chart_id != interp.host_ref().chart_id() {
+                interp.set_last_error(4101);
+                return Ok(Value::Bool(false));
+            }
+            if !interp.host_ref().chart_has_window(chart_id, sub_window) {
+                interp.set_last_error(4107);
+                return Ok(Value::Bool(false));
+            }
+            let Some((x, y)) = interp
+                .host_ref()
+                .chart_time_price_to_xy(chart_id, sub_window, time, price)
+            else {
+                interp.set_last_error(4107);
+                return Ok(Value::Bool(false));
+            };
+            *value_mut(args, 4, span)? = Value::Int(i64::from(x));
+            *value_mut(args, 5, span)? = Value::Int(i64::from(y));
+            Ok(Value::Bool(true))
+        }
+        ChartXYToTimePrice => {
+            let chart_id = normalize_chart_id(interp, integer(args, 0, span)?);
+            let x = integer(args, 1, span)? as i32;
+            let y = integer(args, 2, span)? as i32;
+            if chart_id != interp.host_ref().chart_id() {
+                interp.set_last_error(4101);
+                return Ok(Value::Bool(false));
+            }
+            let Some((sub_window, time, price)) =
+                interp.host_ref().chart_xy_to_time_price(chart_id, x, y)
+            else {
+                interp.set_last_error(4107);
+                return Ok(Value::Bool(false));
+            };
+            *value_mut(args, 3, span)? = Value::Int(i64::from(sub_window));
+            *value_mut(args, 4, span)? = Value::Datetime(time);
+            *value_mut(args, 5, span)? = Value::Float(price);
+            Ok(Value::Bool(true))
+        }
+        TextSetFont => {
+            let name = string(args, 0, span)?;
+            if name.is_empty() {
+                return Ok(Value::Bool(false));
+            }
+            let size = integer(args, 1, span)? as i32;
+            let flags = integer(args, 2, span)? as u32;
+            let angle = optional_integer(args, 3, 0, span)? as i32;
+            interp.chart.text_font = name;
+            interp.chart.text_font_size = size;
+            interp.chart.text_font_flags = flags;
+            interp.chart.text_font_angle = angle;
+            interp.chart.text_font_set = true;
+            Ok(Value::Bool(true))
+        }
+        TextGetSize => {
+            let text = string(args, 0, span)?;
+            let Some((width, height)) = interp.host_ref().text_size(
+                &text,
+                &interp.chart.text_font,
+                interp.chart.text_font_size,
+                interp.chart.text_font_flags,
+                interp.chart.text_font_angle,
+            ) else {
+                return Ok(Value::Bool(false));
+            };
+            *value_mut(args, 1, span)? = Value::Uint(u64::from(width));
+            *value_mut(args, 2, span)? = Value::Uint(u64::from(height));
             Ok(Value::Bool(true))
         }
         ChartGetInteger => {
@@ -5250,6 +5609,197 @@ fn compute_indicator_buffers(
             interp.charge_work(len.max(1) as u64, span)?;
             vec![sar_values(&bars, *step, *maximum)]
         }
+        IndicatorSpec::Envelopes {
+            period: ma_period,
+            shift: _,
+            method,
+            deviation,
+            price,
+        } => {
+            let Some(prices) = applied_price_values(interp, price, &bars, dependency, span)? else {
+                return Ok(ComputedBuffers::Unavailable);
+            };
+            interp.charge_work(len.saturating_mul(*ma_period).max(1) as u64, span)?;
+            let mut middle = moving_average_values(&prices, *ma_period, *method);
+            if *method != 1 {
+                fill_warmup(&mut middle, ma_period.saturating_sub(1));
+            }
+            let factor = *deviation / 100.0;
+            let mut upper = vec![INDICATOR_EMPTY; len];
+            let mut lower = vec![INDICATOR_EMPTY; len];
+            for index in 0..len {
+                if let Some(value) = middle.get(index).copied()
+                    && value != INDICATOR_EMPTY
+                {
+                    if let Some(slot) = upper.get_mut(index) {
+                        *slot = value * (1.0 + factor);
+                    }
+                    if let Some(slot) = lower.get_mut(index) {
+                        *slot = value * (1.0 - factor);
+                    }
+                }
+            }
+            vec![upper, lower]
+        }
+        IndicatorSpec::Rvi { period } => {
+            interp.charge_work(len.saturating_mul(*period).max(1) as u64, span)?;
+            rvi_values(&bars, *period)
+        }
+        IndicatorSpec::Mfi {
+            period,
+            volume_mode,
+        } => {
+            interp.charge_work(len.saturating_mul(*period).max(1) as u64, span)?;
+            vec![mfi_values(&bars, *period, *volume_mode)]
+        }
+        IndicatorSpec::Fractals => {
+            interp.charge_work(len.max(1) as u64, span)?;
+            fractals_values(&bars)
+        }
+        IndicatorSpec::Alligator {
+            jaw_period,
+            jaw_shift,
+            teeth_period,
+            teeth_shift,
+            lips_period,
+            lips_shift,
+            method,
+            price,
+        } => {
+            let Some(prices) = applied_price_values(interp, price, &bars, dependency, span)? else {
+                return Ok(ComputedBuffers::Unavailable);
+            };
+            interp.charge_work(
+                len.saturating_mul(
+                    jaw_period
+                        .saturating_add(*teeth_period)
+                        .saturating_add(*lips_period),
+                )
+                .max(1) as u64,
+                span,
+            )?;
+            alligator_values(
+                &prices,
+                *jaw_period,
+                *jaw_shift,
+                *teeth_period,
+                *teeth_shift,
+                *lips_period,
+                *lips_shift,
+                *method,
+            )
+        }
+        IndicatorSpec::Ao => {
+            interp.charge_work(len.saturating_mul(34).max(1) as u64, span)?;
+            vec![ao_values(&bars)]
+        }
+        IndicatorSpec::Ac => {
+            interp.charge_work(len.saturating_mul(39).max(1) as u64, span)?;
+            vec![ac_values(&bars)]
+        }
+        IndicatorSpec::Gator {
+            jaw_period,
+            jaw_shift,
+            teeth_period,
+            teeth_shift,
+            lips_period,
+            lips_shift,
+            method,
+            price,
+        } => {
+            let Some(prices) = applied_price_values(interp, price, &bars, dependency, span)? else {
+                return Ok(ComputedBuffers::Unavailable);
+            };
+            interp.charge_work(
+                len.saturating_mul(
+                    jaw_period
+                        .saturating_add(*teeth_period)
+                        .saturating_add(*lips_period),
+                )
+                .max(1) as u64,
+                span,
+            )?;
+            gator_values(
+                &prices,
+                *jaw_period,
+                *jaw_shift,
+                *teeth_period,
+                *teeth_shift,
+                *lips_period,
+                *lips_shift,
+                *method,
+            )
+        }
+        IndicatorSpec::BwMfi { volume_mode } => {
+            interp.charge_work(len.max(1) as u64, span)?;
+            let point = symbol_point(interp, symbol);
+            vec![bwmfi_values(&bars, *volume_mode, point)]
+        }
+        IndicatorSpec::Ichimoku {
+            tenkan,
+            kijun,
+            senkou,
+        } => {
+            interp.charge_work(
+                len.saturating_mul(tenkan.saturating_add(*kijun).saturating_add(*senkou))
+                    .max(1) as u64,
+                span,
+            )?;
+            ichimoku_values(&bars, *tenkan, *kijun, *senkou)
+        }
+        IndicatorSpec::OsMa {
+            fast,
+            slow,
+            signal,
+            price,
+        } => {
+            let Some(prices) = applied_price_values(interp, price, &bars, dependency, span)? else {
+                return Ok(ComputedBuffers::Unavailable);
+            };
+            interp.charge_work(len.max(1) as u64, span)?;
+            vec![osma_values(&prices, *fast, *slow, *signal)]
+        }
+        IndicatorSpec::Force {
+            period,
+            method,
+            volume_mode,
+        } => {
+            interp.charge_work(len.saturating_mul(*period).max(1) as u64, span)?;
+            vec![force_values(&bars, *period, *method, *volume_mode)]
+        }
+        IndicatorSpec::Ad { volume_mode } => {
+            interp.charge_work(len.max(1) as u64, span)?;
+            vec![ad_values(&bars, *volume_mode)]
+        }
+        IndicatorSpec::BearsPower { period } => {
+            interp.charge_work(len.max(1) as u64, span)?;
+            vec![bears_bulls_values(&bars, *period, true)]
+        }
+        IndicatorSpec::BullsPower { period } => {
+            interp.charge_work(len.max(1) as u64, span)?;
+            vec![bears_bulls_values(&bars, *period, false)]
+        }
+        IndicatorSpec::Chaikin {
+            fast,
+            slow,
+            method,
+            volume_mode,
+        } => {
+            interp.charge_work(len.saturating_mul(*slow).max(1) as u64, span)?;
+            vec![chaikin_values(&bars, *fast, *slow, *method, *volume_mode)]
+        }
+        IndicatorSpec::Vidya {
+            cmo_period,
+            ema_period,
+            price,
+            volume_mode: _,
+        } => {
+            let Some(prices) = applied_price_values(interp, price, &bars, dependency, span)? else {
+                return Ok(ComputedBuffers::Unavailable);
+            };
+            interp.charge_work(len.saturating_mul(*ema_period).max(1) as u64, span)?;
+            vec![vidya_values(&prices, *cmo_period, *ema_period)]
+        }
         IndicatorSpec::Custom { .. } => return Ok(ComputedBuffers::InvalidCustom),
     };
     Ok(ComputedBuffers::Ready(buffers))
@@ -5648,6 +6198,559 @@ fn moving_average_values(values: &[f64], period: usize, method: i32) -> Vec<f64>
     }
 }
 
+fn median_prices(bars: &[Bar]) -> Vec<f64> {
+    bars.iter().map(|bar| (bar.high + bar.low) / 2.0).collect()
+}
+
+fn volume_at(bar: &Bar, volume_mode: i64) -> f64 {
+    if volume_mode == 1 {
+        bar.real_volume as f64
+    } else {
+        bar.tick_volume as f64
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn alligator_values(
+    prices: &[f64],
+    jaw_period: usize,
+    jaw_shift: i64,
+    teeth_period: usize,
+    teeth_shift: i64,
+    lips_period: usize,
+    lips_shift: i64,
+    method: i32,
+) -> Vec<Vec<f64>> {
+    let mut lines = Vec::with_capacity(3);
+    for (period, shift) in [
+        (jaw_period, jaw_shift),
+        (teeth_period, teeth_shift),
+        (lips_period, lips_shift),
+    ] {
+        let mut values = moving_average_values(prices, period, method);
+        if method != 1 {
+            fill_warmup(&mut values, period.saturating_sub(1));
+        }
+        if shift > 0 {
+            let keep = prices
+                .len()
+                .saturating_sub(usize::try_from(shift).unwrap_or(usize::MAX));
+            values.truncate(keep);
+        }
+        lines.push(values);
+    }
+    lines
+}
+
+#[allow(clippy::too_many_arguments)]
+fn gator_values(
+    prices: &[f64],
+    jaw_period: usize,
+    jaw_shift: i64,
+    teeth_period: usize,
+    teeth_shift: i64,
+    lips_period: usize,
+    lips_shift: i64,
+    method: i32,
+) -> Vec<Vec<f64>> {
+    let mut jaw = moving_average_values(prices, jaw_period, method);
+    let mut teeth = moving_average_values(prices, teeth_period, method);
+    let mut lips = moving_average_values(prices, lips_period, method);
+    if method != 1 {
+        fill_warmup(&mut jaw, jaw_period.saturating_sub(1));
+        fill_warmup(&mut teeth, teeth_period.saturating_sub(1));
+        fill_warmup(&mut lips, lips_period.saturating_sub(1));
+    }
+    let out_len = prices
+        .len()
+        .saturating_sub(usize::try_from(teeth_shift.max(0)).unwrap_or(usize::MAX));
+    let upper_relative = jaw_shift - teeth_shift;
+    let lower_relative = teeth_shift - lips_shift;
+    let mut upper = vec![INDICATOR_EMPTY; out_len];
+    let mut lower = vec![INDICATOR_EMPTY; out_len];
+    for index in 0..out_len {
+        let jaw_index = index as i64 - upper_relative;
+        let lips_index = index as i64 + lower_relative;
+        if let (Some(a), Some(b)) = (
+            usize::try_from(jaw_index).ok().and_then(|i| jaw.get(i)),
+            teeth.get(index),
+        ) && *a != INDICATOR_EMPTY
+            && *b != INDICATOR_EMPTY
+            && let Some(slot) = upper.get_mut(index)
+        {
+            *slot = (a - b).abs();
+        }
+        if let (Some(a), Some(b)) = (
+            usize::try_from(lips_index).ok().and_then(|i| lips.get(i)),
+            teeth.get(index),
+        ) && *a != INDICATOR_EMPTY
+            && *b != INDICATOR_EMPTY
+            && let Some(slot) = lower.get_mut(index)
+        {
+            *slot = -(a - b).abs();
+        }
+    }
+    let upper_color = gator_colors(&upper, true);
+    let lower_color = gator_colors(&lower, false);
+    vec![upper, upper_color, lower, lower_color]
+}
+
+fn gator_colors(values: &[f64], falling: bool) -> Vec<f64> {
+    let mut out = vec![0.0; values.len()];
+    for index in 1..values.len() {
+        let Some(current) = values.get(index).copied() else {
+            continue;
+        };
+        let Some(previous) = values.get(index - 1).copied() else {
+            continue;
+        };
+        if current == INDICATOR_EMPTY || previous == INDICATOR_EMPTY {
+            continue;
+        }
+        let colored = if falling {
+            current <= previous
+        } else {
+            current > previous
+        };
+        if colored && let Some(slot) = out.get_mut(index) {
+            *slot = 1.0;
+        }
+    }
+    out
+}
+
+fn rvi_values(bars: &[Bar], period: usize) -> Vec<Vec<f64>> {
+    let len = bars.len();
+    let mut numerator = vec![0.0; len];
+    let mut denominator = vec![0.0; len];
+    for index in 0..len {
+        let mut num = 0.0;
+        let mut den = 0.0;
+        let weights = [1.0, 2.0, 2.0, 1.0];
+        for (offset, weight) in weights.iter().enumerate() {
+            let Some(bar) = index.checked_sub(offset).and_then(|i| bars.get(i)) else {
+                continue;
+            };
+            num += weight * (bar.close - bar.open);
+            den += weight * (bar.high - bar.low);
+        }
+        if let Some(slot) = numerator.get_mut(index) {
+            *slot = num / 6.0;
+        }
+        if let Some(slot) = denominator.get_mut(index) {
+            *slot = den / 6.0;
+        }
+    }
+    let num_ma = sma_values(&numerator, period);
+    let den_ma = sma_values(&denominator, period);
+    let mut main = vec![INDICATOR_EMPTY; len];
+    for index in 0..len {
+        let den = den_ma.get(index).copied().unwrap_or(0.0);
+        if den != 0.0
+            && let Some(slot) = main.get_mut(index)
+        {
+            *slot = num_ma.get(index).copied().unwrap_or(0.0) / den;
+        }
+    }
+    fill_warmup(&mut main, period.saturating_add(2));
+    let mut signal = vec![INDICATOR_EMPTY; len];
+    for index in period.saturating_add(5)..len {
+        let Some(a) = main.get(index).copied() else {
+            continue;
+        };
+        let Some(b) = main.get(index.saturating_sub(1)).copied() else {
+            continue;
+        };
+        let Some(c) = main.get(index.saturating_sub(2)).copied() else {
+            continue;
+        };
+        let Some(d) = main.get(index.saturating_sub(3)).copied() else {
+            continue;
+        };
+        if a != INDICATOR_EMPTY
+            && b != INDICATOR_EMPTY
+            && c != INDICATOR_EMPTY
+            && d != INDICATOR_EMPTY
+            && let Some(slot) = signal.get_mut(index)
+        {
+            *slot = (a + 2.0 * b + 2.0 * c + d) / 6.0;
+        }
+    }
+    vec![main, signal]
+}
+
+fn mfi_values(bars: &[Bar], period: usize, volume_mode: i64) -> Vec<f64> {
+    let len = bars.len();
+    let mut out = vec![INDICATOR_EMPTY; len];
+    if period == 0 || len == 0 {
+        return out;
+    }
+    let typical: Vec<f64> = bars
+        .iter()
+        .map(|bar| (bar.high + bar.low + bar.close) / 3.0)
+        .collect();
+    let flows: Vec<f64> = bars.iter().map(|bar| volume_at(bar, volume_mode)).collect();
+    for index in 1..len {
+        if index < period {
+            continue;
+        }
+        let mut positive = 0.0;
+        let mut negative = 0.0;
+        for j in (index + 1 - period)..=index {
+            let Some(cur) = typical.get(j) else { continue };
+            let Some(prev) = j.checked_sub(1).and_then(|i| typical.get(i)) else {
+                continue;
+            };
+            let flow = cur * flows.get(j).copied().unwrap_or(0.0);
+            if cur > prev {
+                positive += flow;
+            } else if cur < prev {
+                negative += flow;
+            }
+        }
+        if negative == 0.0 {
+            if let Some(slot) = out.get_mut(index) {
+                *slot = 100.0;
+            }
+        } else if positive == 0.0 {
+            if let Some(slot) = out.get_mut(index) {
+                *slot = 0.0;
+            }
+        } else if let Some(slot) = out.get_mut(index) {
+            *slot = 100.0 - 100.0 / (1.0 + positive / negative);
+        }
+    }
+    out
+}
+
+fn fractals_values(bars: &[Bar]) -> Vec<Vec<f64>> {
+    let len = bars.len();
+    let mut upper = vec![INDICATOR_EMPTY; len];
+    let mut lower = vec![INDICATOR_EMPTY; len];
+    if len < 5 {
+        return vec![upper, lower];
+    }
+    for index in 2..len.saturating_sub(2) {
+        let Some(bar) = bars.get(index) else { continue };
+        let left = [index - 2, index - 1];
+        let right = [index + 1, index + 2];
+        let mut is_upper = true;
+        let mut is_lower = true;
+        for j in left {
+            if let Some(other) = bars.get(j) {
+                if bar.high < other.high {
+                    is_upper = false;
+                }
+                if bar.low > other.low {
+                    is_lower = false;
+                }
+            }
+        }
+        for j in right {
+            if let Some(other) = bars.get(j) {
+                if bar.high <= other.high {
+                    is_upper = false;
+                }
+                if bar.low >= other.low {
+                    is_lower = false;
+                }
+            }
+        }
+        if is_upper && let Some(slot) = upper.get_mut(index) {
+            *slot = bar.high;
+        }
+        if is_lower && let Some(slot) = lower.get_mut(index) {
+            *slot = bar.low;
+        }
+    }
+    vec![upper, lower]
+}
+
+fn ao_values(bars: &[Bar]) -> Vec<f64> {
+    let median = median_prices(bars);
+    let fast = sma_values(&median, 5);
+    let slow = sma_values(&median, 34);
+    let mut out = vec![INDICATOR_EMPTY; bars.len()];
+    for index in 0..bars.len() {
+        if index >= 33
+            && let Some(slot) = out.get_mut(index)
+        {
+            *slot =
+                fast.get(index).copied().unwrap_or(0.0) - slow.get(index).copied().unwrap_or(0.0);
+        }
+    }
+    out
+}
+
+fn ac_values(bars: &[Bar]) -> Vec<f64> {
+    let ao = ao_values(bars);
+    let mut out = vec![INDICATOR_EMPTY; bars.len()];
+    for index in 0..bars.len() {
+        if index < 37 {
+            continue;
+        }
+        let mut sum = 0.0;
+        let mut ok = true;
+        for j in (index + 1 - 5)..=index {
+            let value = ao.get(j).copied().unwrap_or(INDICATOR_EMPTY);
+            if value == INDICATOR_EMPTY {
+                ok = false;
+                break;
+            }
+            sum += value;
+        }
+        if ok && let Some(slot) = out.get_mut(index) {
+            *slot = ao.get(index).copied().unwrap_or(0.0) - sum / 5.0;
+        }
+    }
+    out
+}
+
+fn symbol_point(interp: &Interpreter<'_>, symbol: &str) -> f64 {
+    interp
+        .host_ref()
+        .symbol_info_double(symbol, 16)
+        .unwrap_or_else(|| {
+            if symbol == interp.host_ref().symbol() {
+                interp.host_ref().point()
+            } else {
+                0.0
+            }
+        })
+}
+
+fn bwmfi_values(bars: &[Bar], volume_mode: i64, point: f64) -> Vec<f64> {
+    let mut out = vec![INDICATOR_EMPTY; bars.len()];
+    let scale = if point > 0.0 { point } else { 1.0 };
+    for (index, bar) in bars.iter().enumerate() {
+        if index == 0 {
+            continue;
+        }
+        let volume = volume_at(bar, volume_mode);
+        if volume > 0.0
+            && let Some(slot) = out.get_mut(index)
+        {
+            *slot = (bar.high - bar.low) / volume / scale;
+        }
+    }
+    out
+}
+
+fn ichimoku_values(bars: &[Bar], tenkan: usize, kijun: usize, senkou: usize) -> Vec<Vec<f64>> {
+    let len = bars.len();
+    let midpoint = |period: usize| -> Vec<f64> {
+        let mut out = vec![INDICATOR_EMPTY; len];
+        for index in 0..len {
+            if index + 1 < period {
+                continue;
+            }
+            let start = index + 1 - period;
+            let mut highest = f64::NEG_INFINITY;
+            let mut lowest = f64::INFINITY;
+            for bar in bars.iter().skip(start).take(period) {
+                highest = highest.max(bar.high);
+                lowest = lowest.min(bar.low);
+            }
+            if let Some(slot) = out.get_mut(index) {
+                *slot = (highest + lowest) / 2.0;
+            }
+        }
+        out
+    };
+    let tenkan_line = midpoint(tenkan);
+    let kijun_line = midpoint(kijun);
+    let senkou_b_full = midpoint(senkou);
+    let mut span_a_full = vec![INDICATOR_EMPTY; len];
+    for index in 0..len {
+        let t = tenkan_line.get(index).copied().unwrap_or(INDICATOR_EMPTY);
+        let k = kijun_line.get(index).copied().unwrap_or(INDICATOR_EMPTY);
+        if t != INDICATOR_EMPTY
+            && k != INDICATOR_EMPTY
+            && let Some(slot) = span_a_full.get_mut(index)
+        {
+            *slot = (t + k) / 2.0;
+        }
+    }
+    let shift = kijun;
+    let keep = len.saturating_sub(shift);
+    let mut span_a = span_a_full;
+    span_a.truncate(keep);
+    let mut span_b = senkou_b_full;
+    span_b.truncate(keep);
+    let mut chikou = vec![INDICATOR_EMPTY; len];
+    for index in 0..len.saturating_sub(shift) {
+        if let Some(bar) = bars.get(index + shift)
+            && let Some(slot) = chikou.get_mut(index)
+        {
+            *slot = bar.close;
+        }
+    }
+    vec![tenkan_line, kijun_line, span_a, span_b, chikou]
+}
+
+fn osma_values(prices: &[f64], fast: usize, slow: usize, signal: usize) -> Vec<f64> {
+    let fast_line = ema_values(prices, fast);
+    let slow_line = ema_values(prices, slow);
+    let main_line: Vec<f64> = fast_line
+        .iter()
+        .zip(slow_line.iter())
+        .map(|(a, b)| a - b)
+        .collect();
+    let signal_line = sma_values(&main_line, signal);
+    let mut out = vec![INDICATOR_EMPTY; prices.len()];
+    let first = slow
+        .saturating_sub(1)
+        .saturating_add(signal.saturating_sub(1));
+    for index in 0..prices.len() {
+        if index < first {
+            continue;
+        }
+        if let Some(slot) = out.get_mut(index) {
+            *slot = main_line.get(index).copied().unwrap_or(0.0)
+                - signal_line.get(index).copied().unwrap_or(0.0);
+        }
+    }
+    out
+}
+
+fn force_values(bars: &[Bar], period: usize, method: i32, volume_mode: i64) -> Vec<f64> {
+    let mut deltas = vec![0.0; bars.len()];
+    for index in 1..bars.len() {
+        if let (Some(cur), Some(prev)) = (bars.get(index), bars.get(index - 1))
+            && let Some(slot) = deltas.get_mut(index)
+        {
+            *slot = cur.close - prev.close;
+        }
+    }
+    let smoothed = moving_average_values(&deltas, period, method);
+    let mut out = vec![INDICATOR_EMPTY; bars.len()];
+    for index in 0..bars.len() {
+        if method != 1 && index + 1 < period {
+            continue;
+        }
+        if index == 0 {
+            continue;
+        }
+        if let (Some(bar), Some(value)) = (bars.get(index), smoothed.get(index))
+            && let Some(slot) = out.get_mut(index)
+        {
+            *slot = value * volume_at(bar, volume_mode);
+        }
+    }
+    out
+}
+
+fn ad_values(bars: &[Bar], volume_mode: i64) -> Vec<f64> {
+    let mut out = vec![0.0; bars.len()];
+    let mut total = 0.0;
+    for (index, bar) in bars.iter().enumerate() {
+        let range = bar.high - bar.low;
+        if range > 0.0 {
+            let multiplier = ((bar.close - bar.low) - (bar.high - bar.close)) / range;
+            total += multiplier * volume_at(bar, volume_mode);
+        }
+        if let Some(slot) = out.get_mut(index) {
+            *slot = total;
+        }
+    }
+    out
+}
+
+fn bears_bulls_values(bars: &[Bar], period: usize, bears: bool) -> Vec<f64> {
+    let closes: Vec<f64> = bars.iter().map(|bar| bar.close).collect();
+    let ema = ema_values(&closes, period);
+    let mut out = vec![INDICATOR_EMPTY; bars.len()];
+    for index in 0..bars.len() {
+        let Some(bar) = bars.get(index) else { continue };
+        let center = ema.get(index).copied().unwrap_or(0.0);
+        if let Some(slot) = out.get_mut(index) {
+            *slot = if bears {
+                bar.low - center
+            } else {
+                bar.high - center
+            };
+        }
+    }
+    out
+}
+
+fn chaikin_values(
+    bars: &[Bar],
+    fast: usize,
+    slow: usize,
+    method: i32,
+    volume_mode: i64,
+) -> Vec<f64> {
+    let ad = ad_values(bars, volume_mode);
+    let fast_line = moving_average_values(&ad, fast, method);
+    let slow_line = moving_average_values(&ad, slow, method);
+    let mut out = vec![INDICATOR_EMPTY; bars.len()];
+    let first = if method == 1 {
+        0
+    } else {
+        slow.saturating_sub(1)
+    };
+    for index in first..bars.len() {
+        if let Some(slot) = out.get_mut(index) {
+            *slot = fast_line.get(index).copied().unwrap_or(0.0)
+                - slow_line.get(index).copied().unwrap_or(0.0);
+        }
+    }
+    out
+}
+
+fn cmo_at(prices: &[f64], index: usize, period: usize) -> f64 {
+    if period == 0 || index == 0 {
+        return 0.0;
+    }
+    let start = (index + 1).saturating_sub(period).max(1);
+    let mut gains = 0.0;
+    let mut losses = 0.0;
+    for j in start..=index {
+        if let (Some(cur), Some(prev)) = (prices.get(j), prices.get(j.saturating_sub(1))) {
+            let diff = cur - prev;
+            if diff > 0.0 {
+                gains += diff;
+            } else {
+                losses -= diff;
+            }
+        }
+    }
+    let total = gains + losses;
+    if total == 0.0 {
+        0.0
+    } else {
+        (gains - losses) / total
+    }
+}
+
+fn vidya_values(prices: &[f64], cmo_period: usize, ema_period: usize) -> Vec<f64> {
+    let len = prices.len();
+    if len == 0 {
+        return Vec::new();
+    }
+    let mut full = vec![INDICATOR_EMPTY; len];
+    let first = cmo_period.saturating_add(2);
+    if first < len {
+        let alpha = 2.0 / (ema_period as f64 + 1.0);
+        let mut prev = prices.get(first).copied().unwrap_or(0.0);
+        if let Some(slot) = full.get_mut(first) {
+            *slot = prev;
+        }
+        for index in (first + 1)..len {
+            let cmo = cmo_at(prices, index, cmo_period);
+            let coeff = alpha * cmo.abs();
+            let price = prices.get(index).copied().unwrap_or(prev);
+            prev = price * coeff + prev * (1.0 - coeff);
+            if let Some(slot) = full.get_mut(index) {
+                *slot = prev;
+            }
+        }
+    }
+    full.truncate(len.saturating_sub(1));
+    full
+}
+
 fn rsi_values(values: &[f64], period: usize) -> Vec<f64> {
     let mut out = vec![INDICATOR_EMPTY; values.len()];
     if period == 0 || values.len() <= period {
@@ -6033,6 +7136,35 @@ impl Host for ScopedHost<'_> {
     }
     fn point(&self) -> f64 {
         self.inner.point()
+    }
+    fn chart_time_price_to_xy(
+        &self,
+        chart_id: i64,
+        sub_window: i32,
+        time: i64,
+        price: f64,
+    ) -> Option<(i32, i32)> {
+        self.inner
+            .chart_time_price_to_xy(chart_id, sub_window, time, price)
+    }
+    fn chart_xy_to_time_price(&self, chart_id: i64, x: i32, y: i32) -> Option<(i32, i64, f64)> {
+        self.inner.chart_xy_to_time_price(chart_id, x, y)
+    }
+    fn chart_has_window(&self, chart_id: i64, window: i32) -> bool {
+        self.inner.chart_has_window(chart_id, window)
+    }
+    fn chart_set_symbol_period(&self, chart_id: i64, symbol: &str, period: i32) -> Option<bool> {
+        self.inner.chart_set_symbol_period(chart_id, symbol, period)
+    }
+    fn text_size(
+        &self,
+        text: &str,
+        font: &str,
+        size: i32,
+        flags: u32,
+        angle: i32,
+    ) -> Option<(u32, u32)> {
+        self.inner.text_size(text, font, size, flags, angle)
     }
     fn bars(&self, symbol: &str, period: i32) -> Option<&[Bar]> {
         self.inner.bars(symbol, period)

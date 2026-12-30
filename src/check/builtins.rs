@@ -406,6 +406,23 @@ pub fn builtin_functions() -> HashMap<&'static str, BuiltinFunction> {
         "iOBV",
         "iVolumes",
         "iSAR",
+        "iEnvelopes",
+        "iRVI",
+        "iMFI",
+        "iFractals",
+        "iAlligator",
+        "iAO",
+        "iAC",
+        "iGator",
+        "iBWMFI",
+        "iIchimoku",
+        "iOsMA",
+        "iForce",
+        "iAD",
+        "iBearsPower",
+        "iBullsPower",
+        "iChaikin",
+        "iVIDyA",
         "iCustom",
     ] {
         add(name, &[Any, Any, Any, Any, Any, Any], 2, true, Ret::Int);
@@ -506,6 +523,36 @@ pub fn builtin_functions() -> HashMap<&'static str, BuiltinFunction> {
         };
         add(name, &[], 0, true, ret);
     }
+
+    add(
+        "ChartSetSymbolPeriod",
+        &[Integer, String, Integer],
+        3,
+        false,
+        Ret::Bool,
+    );
+    add(
+        "ChartTimePriceToXY",
+        &[Integer, Integer, Datetime, Number, Any, Any],
+        6,
+        false,
+        Ret::Bool,
+    );
+    add(
+        "ChartXYToTimePrice",
+        &[Integer, Integer, Integer, Any, Any, Any],
+        6,
+        false,
+        Ret::Bool,
+    );
+    add(
+        "TextSetFont",
+        &[String, Integer, Integer, Integer],
+        3,
+        false,
+        Ret::Bool,
+    );
+    add("TextGetSize", &[String, Any, Any], 3, false, Ret::Bool);
 
     for name in crate::refusals::function_names() {
         map.entry(name).or_insert_with(|| BuiltinFunction {
@@ -1014,6 +1061,8 @@ pub fn builtin_values() -> Vec<(&'static str, Type, ConstValue)> {
     // More built-in constants measured on MetaTrader 5 build 6416 (2026-12-30,
     // `BuiltinsConstantsProbe.mq5` + `oracle/measurements/builtins_constants_probe.txt`).
     for (name, value) in [
+        ("VOLUME_TICK", 0),
+        ("VOLUME_REAL", 1),
         ("CHART_HEIGHT_IN_PIXELS", 107),
         ("CHART_WINDOW_YDISTANCE", 110),
         ("CHART_SHOW_GRID", 17),

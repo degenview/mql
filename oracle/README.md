@@ -284,6 +284,24 @@ All on MetaTrader 5 / MetaEditor build 6416 on the same VM (2026-12-30, Romance 
   non-existent `ERR_ARRAY_INDEX_OUT_OF_RANGE`/`ERR_DIVIDE_BY_ZERO`/`ERR_NO_ERROR` names and the
   observed `10 % 0` continuation are recorded in `oracle/measurements/runtime_error_probe.txt`.
 
+### More built-in handles and chart/object probes (2026-12-30)
+
+- `MoreBuiltinSignaturesProbe.mq5` and `FinalDetailsProbe.mq5` measured additional
+  indicator-handle signatures, chart/text helper returns and edge errors, and volume constants.
+  Results are in `oracle/measurements/more_signatures_probe.txt` and
+  `final_details_probe.txt`: `VOLUME_TICK=0`, `VOLUME_REAL=1`; `TextSetFont` rejects an empty
+  name; invalid chart ids give 4101 and bad subwindows/coordinates 4107;
+  `ChartSetSymbolPeriod` accepts valid chart requests even for an unknown symbol (reported
+  asynchronously).
+- `MoreBuiltinWarmupProbe.mq5` exports a 60-bar custom-symbol history with 30 indicator buffers
+  for `iEnvelopes`, `iRVI`, `iMFI`, `iFractals`, `iAlligator`, `iAO`, `iAC`, `iGator` (4
+  buffers), `iBWMFI`, `iIchimoku` (5 buffers), `iOsMA`, `iForce`, `iAD`, `iBearsPower`,
+  `iBullsPower`, `iChaikin` and `iVIDyA`. Output is
+  `oracle/measurements/more_builtin_short60.csv` (with buffer counts in
+  `more_builtin_probe_meta.txt`); `tests/more_indicators.rs` pins all 30 buffers against it.
+  The fixture records per-buffer shifts/truncations (Alligator/Gator/Ichimoku/VIDyA), Gator
+  color indexes, warm-up EMPTY bars and the measured formulas.
+
 ### Paired screenshot: EURUSD H1 (2026-12-24)
 
 MetaTrader 5 build 6416 (MetaQuotes-Demo, EURUSD H1, 1200×700 chart-only shot) and DegenView

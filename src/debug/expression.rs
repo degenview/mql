@@ -347,6 +347,10 @@ pub(crate) fn allowed_builtin(id: BuiltinId) -> bool {
             | ChartGetInteger
             | ChartGetDouble
             | ChartGetString
+            | ChartTimePriceToXY
+            | ChartXYToTimePrice
+            | TextSetFont
+            | TextGetSize
     )
 }
 

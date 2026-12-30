@@ -103,6 +103,83 @@ pub enum IndicatorSpec {
         step: f64,
         maximum: f64,
     },
+    Envelopes {
+        period: usize,
+        shift: i64,
+        method: i32,
+        deviation: f64,
+        price: AppliedPrice,
+    },
+    Rvi {
+        period: usize,
+    },
+    Mfi {
+        period: usize,
+        volume_mode: i64,
+    },
+    Fractals,
+    Alligator {
+        jaw_period: usize,
+        jaw_shift: i64,
+        teeth_period: usize,
+        teeth_shift: i64,
+        lips_period: usize,
+        lips_shift: i64,
+        method: i32,
+        price: AppliedPrice,
+    },
+    Ao,
+    Ac,
+    Gator {
+        jaw_period: usize,
+        jaw_shift: i64,
+        teeth_period: usize,
+        teeth_shift: i64,
+        lips_period: usize,
+        lips_shift: i64,
+        method: i32,
+        price: AppliedPrice,
+    },
+    BwMfi {
+        volume_mode: i64,
+    },
+    Ichimoku {
+        tenkan: usize,
+        kijun: usize,
+        senkou: usize,
+    },
+    OsMa {
+        fast: usize,
+        slow: usize,
+        signal: usize,
+        price: AppliedPrice,
+    },
+    Force {
+        period: usize,
+        method: i32,
+        volume_mode: i64,
+    },
+    Ad {
+        volume_mode: i64,
+    },
+    BearsPower {
+        period: usize,
+    },
+    BullsPower {
+        period: usize,
+    },
+    Chaikin {
+        fast: usize,
+        slow: usize,
+        method: i32,
+        volume_mode: i64,
+    },
+    Vidya {
+        cmo_period: usize,
+        ema_period: usize,
+        price: AppliedPrice,
+        volume_mode: i64,
+    },
     Custom {
         name: String,
         inputs: Vec<Value>,
@@ -112,9 +189,10 @@ pub enum IndicatorSpec {
 impl IndicatorSpec {
     pub fn shift(&self) -> i64 {
         match self {
-            Self::Ma { shift, .. } | Self::Bands { shift, .. } | Self::StdDev { shift, .. } => {
-                *shift
-            }
+            Self::Ma { shift, .. }
+            | Self::Bands { shift, .. }
+            | Self::StdDev { shift, .. }
+            | Self::Envelopes { shift, .. } => *shift,
             _ => 0,
         }
     }
@@ -127,7 +205,12 @@ impl IndicatorSpec {
             | Self::Bands { price, .. }
             | Self::Cci { price, .. }
             | Self::StdDev { price, .. }
-            | Self::Momentum { price, .. } => Some(price),
+            | Self::Momentum { price, .. }
+            | Self::Envelopes { price, .. }
+            | Self::Alligator { price, .. }
+            | Self::Gator { price, .. }
+            | Self::OsMa { price, .. }
+            | Self::Vidya { price, .. } => Some(price),
             _ => None,
         }
     }
