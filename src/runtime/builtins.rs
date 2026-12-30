@@ -23,6 +23,17 @@ use crate::runtime::value::patch_exponent;
 use crate::span::Span;
 use crate::{ParseOptions, parse};
 
+macro_rules! indicator_period {
+    ($interp:expr, $args:expr, $index:expr, $default:expr, $span:expr) => {{
+        let value = optional_integer($args, $index, $default, $span)?;
+        if value <= 0 {
+            $interp.set_last_error(4002);
+            return Ok(Value::Int(-1));
+        }
+        value as usize
+    }};
+}
+
 pub(crate) fn ref_args(id: BuiltinId) -> &'static [usize] {
     match id {
         BuiltinId::ArrayResize
@@ -1869,6 +1880,7 @@ pub(crate) fn invoke(
         IndicatorRelease => {
             let handle = integer(args, 0, span)?;
             let Some(removed) = interp.indicator.handles.remove(&handle) else {
+                interp.set_last_error(4807);
                 return Ok(Value::Bool(false));
             };
             release_handle_memory(interp, &removed);
@@ -1880,10 +1892,15 @@ pub(crate) fn invoke(
             let start = value_at(args, 2, span)?.clone();
             let count = integer(args, 3, span)?;
             if !interp.indicator.handles.contains_key(&handle) {
-                interp.set_last_error(4024);
+                interp.set_last_error(4807);
                 return Ok(Value::Int(-1));
             }
             if buffer_number < 0 {
+                interp.set_last_error(4806);
+                return Ok(Value::Int(-1));
+            }
+            if count <= 0 {
+                interp.set_last_error(4003);
                 return Ok(Value::Int(-1));
             }
             match refresh_handle(interp, handle, span)? {
@@ -1896,9 +1913,11 @@ pub(crate) fn invoke(
             }
             let selection = {
                 let Some(handle_data) = interp.indicator.handles.get(&handle) else {
+                    interp.set_last_error(4807);
                     return Ok(Value::Int(-1));
                 };
                 let Some(buffer) = handle_data.buffers.get(buffer_number as usize) else {
+                    interp.set_last_error(4806);
                     return Ok(Value::Int(-1));
                 };
                 let bars = interp
@@ -1907,7 +1926,8 @@ pub(crate) fn invoke(
                 let Some(selection) =
                     select_handle_range(buffer.len(), handle_data.shift, bars, &start, count)
                 else {
-                    return Ok(Value::Int(0));
+                    interp.set_last_error(4806);
+                    return Ok(Value::Int(-1));
                 };
                 selection
             };
@@ -1955,7 +1975,7 @@ pub(crate) fn invoke(
         BarsCalculated => {
             let handle = integer(args, 0, span)?;
             if !interp.indicator.handles.contains_key(&handle) {
-                interp.set_last_error(4024);
+                interp.set_last_error(4807);
                 return Ok(Value::Int(-1));
             }
             let count = match refresh_handle(interp, handle, span)? {
@@ -1981,7 +2001,8 @@ pub(crate) fn invoke(
                     interp.host_ref().period(),
                 )
             };
-            let count = bars_for(interp, &symbol, period).map_or(0, |bars| bars.len() as i64);
+            let count =
+                fetch_series_bars(interp, &symbol, period).map_or(0, |bars| bars.len() as i64);
             Ok(Value::Int(count))
         }
         SeriesInfoInteger => {
@@ -1989,19 +2010,33 @@ pub(crate) fn invoke(
             let period = integer(args, 1, span)? as i32;
             let property = integer(args, 2, span)?;
             let bars = bars_for(interp, &symbol, period);
-            let known = matches!(property, 0 | 1 | 2 | 4 | 5) && bars.is_some();
-            let value = match (property, bars.as_deref()) {
-                (0, Some(bars)) => bars.len() as i64,
-                (4, Some(_)) => 1,
-                (1 | 2, Some(bars)) => bars.first().map_or(0, |bar| bar.time),
-                (5, Some(bars)) => bars.last().map_or(0, |bar| bar.time),
+            let known_property = matches!(property, 0 | 1 | 2 | 4 | 5);
+            let failure = if bars.is_none() {
+                Some(series_failure_code(interp, &symbol, period))
+            } else if !known_property {
+                Some(4401)
+            } else {
+                None
+            };
+            if let Some(code) = failure {
+                interp.set_last_error(code);
+                return Ok(if args.len() > 3 {
+                    Value::Bool(false)
+                } else {
+                    Value::Int(0)
+                });
+            }
+            let bars = bars.as_deref().unwrap_or(&[]);
+            let value = match property {
+                0 => bars.len() as i64,
+                4 => 1,
+                1 | 2 => bars.first().map_or(0, |bar| bar.time),
+                5 => bars.last().map_or(0, |bar| bar.time),
                 _ => 0,
             };
             if args.len() > 3 {
-                if known {
-                    *value_mut(args, 3, span)? = Value::Int(value);
-                }
-                Ok(Value::Bool(known))
+                *value_mut(args, 3, span)? = Value::Int(value);
+                Ok(Value::Bool(true))
             } else {
                 Ok(Value::Int(value))
             }
@@ -2028,7 +2063,13 @@ pub(crate) fn invoke(
             let Some(bars) = bars_for(interp, &symbol, period) else {
                 return Ok(Value::Int(-1));
             };
+            if count <= 0 || start < 0 {
+                return Ok(Value::Int(-1));
+            }
             let selected = select_bars(&bars, &Value::Int(start), count);
+            if selected.is_empty() {
+                return Ok(Value::Int(-1));
+            }
             let mut fields: Vec<(Vec<Value>, Value)> = Vec::with_capacity(field_count);
             let mut push = |values: Vec<Value>, default: Value| fields.push((values, default));
             // Array order follows the MqlRates fields, independent of the mask's bit order.
@@ -2104,9 +2145,19 @@ pub(crate) fn invoke(
             let period = integer(args, 1, span)? as i32;
             let start_value = value_at(args, 2, span)?;
             let count = integer(args, 3, span)?;
-            let Some(bars) = bars_for(interp, &symbol, period) else {
+            let Some(bars) = fetch_series_bars(interp, &symbol, period) else {
                 return Ok(Value::Int(-1));
             };
+            if count <= 0 {
+                interp.set_last_error(4003);
+                return Ok(Value::Int(-1));
+            }
+            if !matches!(start_value, Value::Datetime(_))
+                && start_value.as_i64().is_some_and(|start| start < 0)
+            {
+                interp.set_last_error(4401);
+                return Ok(Value::Int(-1));
+            }
             let selected = select_bars(&bars, start_value, count);
             let copied = selected.len() as i64;
             let elements: Vec<Value> = selected
@@ -2152,14 +2203,20 @@ pub(crate) fn invoke(
             let symbol = string(args, 0, span)?;
             let period = integer(args, 1, span)? as i32;
             let shift = integer(args, 2, span)?;
-            let Some(bars) = bars_for(interp, &symbol, period) else {
-                return Ok(Value::Int(0));
+            let zero = match id {
+                ITime => Value::Datetime(0),
+                IOpen | IHigh | ILow | IClose => Value::Float(0.0),
+                _ => Value::Int(0),
+            };
+            let Some(bars) = fetch_series_bars(interp, &symbol, period) else {
+                return Ok(zero);
             };
             if shift < 0 || shift as usize >= bars.len() {
-                return Ok(Value::Int(0));
+                interp.set_last_error(4401);
+                return Ok(zero);
             }
             let Some(bar) = bars.get(bars.len() - 1 - shift as usize) else {
-                return Ok(Value::Int(0));
+                return Ok(zero);
             };
             let value = match id {
                 ITime => Value::Datetime(bar.time),
@@ -2179,7 +2236,7 @@ pub(crate) fn invoke(
             let period = integer(args, 1, span)? as i32;
             let target = integer(args, 2, span)?;
             let exact = args.len() > 3 && value_at(args, 3, span)?.truthy();
-            let Some(bars) = bars_for(interp, &symbol, period) else {
+            let Some(bars) = fetch_series_bars(interp, &symbol, period) else {
                 return Ok(Value::Int(-1));
             };
             let mut found: Option<usize> = None;
@@ -2204,22 +2261,20 @@ pub(crate) fn invoke(
             let mode = integer(args, 2, span)?;
             let count = optional_integer(args, 3, -1, span)?;
             let start = optional_integer(args, 4, 0, span)?;
-            let Some(bars) = bars_for(interp, &symbol, period) else {
+            let Some(bars) = fetch_series_bars(interp, &symbol, period) else {
                 return Ok(Value::Int(-1));
             };
-            if bars.is_empty() || start < 0 || start as usize >= bars.len() {
+            if start < 0 || bars.is_empty() || start as usize >= bars.len() {
+                interp.set_last_error(4401);
                 return Ok(Value::Int(-1));
             }
             let start_index = bars.len() - 1 - start as usize;
             let available = start_index + 1;
-            let count = if count < 0 {
+            let count = if count <= 0 {
                 available
             } else {
                 (count as usize).min(available)
             };
-            if count == 0 {
-                return Ok(Value::Int(-1));
-            }
             let want_max = matches!(id, IHighest);
             let mut best_index = start_index;
             let mut best_value = f64::NAN;
@@ -2256,7 +2311,15 @@ pub(crate) fn invoke(
         Point => Ok(Value::Float(interp.host_ref().point())),
         SymbolInfoDouble => {
             let symbol = resolve_series_symbol(interp, &string(args, 0, span)?);
-            let property = integer(args, 1, span)?.max(0) as i32;
+            let property = integer(args, 1, span)? as i32;
+            if !symbol_known(interp, &symbol) {
+                interp.set_last_error(4301);
+                return Ok(Value::Float(0.0));
+            }
+            if !symbol_double_property_valid(property) {
+                interp.set_last_error(4303);
+                return Ok(Value::Float(0.0));
+            }
             let value = interp
                 .host_ref()
                 .symbol_info_double(&symbol, property)
@@ -2274,7 +2337,15 @@ pub(crate) fn invoke(
         }
         SymbolInfoInteger => {
             let symbol = resolve_series_symbol(interp, &string(args, 0, span)?);
-            let property = integer(args, 1, span)?.max(0) as i32;
+            let property = integer(args, 1, span)? as i32;
+            if !symbol_known(interp, &symbol) {
+                interp.set_last_error(4301);
+                return Ok(Value::Int(0));
+            }
+            if !symbol_integer_property_valid(property) {
+                interp.set_last_error(4303);
+                return Ok(Value::Int(0));
+            }
             let value = interp
                 .host_ref()
                 .symbol_info_integer(&symbol, property)
@@ -2303,7 +2374,15 @@ pub(crate) fn invoke(
         }
         SymbolInfoString => {
             let symbol = resolve_series_symbol(interp, &string(args, 0, span)?);
-            let property = integer(args, 1, span)?.max(0) as i32;
+            let property = integer(args, 1, span)? as i32;
+            if !symbol_known(interp, &symbol) {
+                interp.set_last_error(4301);
+                return Ok(Value::String(String::new()));
+            }
+            if !symbol_string_property_valid(property) {
+                interp.set_last_error(4303);
+                return Ok(Value::String(String::new()));
+            }
             let value = interp
                 .host_ref()
                 .symbol_info_string(&symbol, property)
@@ -2312,6 +2391,10 @@ pub(crate) fn invoke(
         }
         SymbolInfoTick => {
             let symbol = resolve_series_symbol(interp, &string(args, 0, span)?);
+            if !symbol_known(interp, &symbol) {
+                interp.set_last_error(4302);
+                return Ok(Value::Bool(false));
+            }
             let last = bars_for(interp, &symbol, interp.host_ref().period())
                 .and_then(|bars| bars.last().copied());
             let fields = if let Some(bar) = last {
@@ -2336,7 +2419,7 @@ pub(crate) fn invoke(
         IMA => {
             let symbol = string(args, 0, span)?;
             let period = integer(args, 1, span)? as i32;
-            let ma_period = optional_integer(args, 2, 14, span)?.max(1) as usize;
+            let ma_period = indicator_period!(interp, args, 2, 14, span);
             let shift = optional_integer(args, 3, 0, span)?;
             let method = optional_integer(args, 4, 0, span)? as i32;
             let price = parse_applied_price(interp, args, 5, 1, span)?;
@@ -2356,7 +2439,7 @@ pub(crate) fn invoke(
         IRSI => {
             let symbol = string(args, 0, span)?;
             let period = integer(args, 1, span)? as i32;
-            let ma_period = optional_integer(args, 2, 14, span)?.max(1) as usize;
+            let ma_period = indicator_period!(interp, args, 2, 14, span);
             let price = parse_applied_price(interp, args, 3, 1, span)?;
             create_indicator_handle(
                 interp,
@@ -2372,7 +2455,7 @@ pub(crate) fn invoke(
         IATR => {
             let symbol = string(args, 0, span)?;
             let period = integer(args, 1, span)? as i32;
-            let ma_period = optional_integer(args, 2, 14, span)?.max(1) as usize;
+            let ma_period = indicator_period!(interp, args, 2, 14, span);
             let method = optional_integer(args, 3, 0, span)? as i32;
             create_indicator_handle(
                 interp,
@@ -2388,9 +2471,9 @@ pub(crate) fn invoke(
         IMACD => {
             let symbol = string(args, 0, span)?;
             let period = integer(args, 1, span)? as i32;
-            let fast = optional_integer(args, 2, 12, span)?.max(1) as usize;
-            let slow = optional_integer(args, 3, 26, span)?.max(1) as usize;
-            let signal = optional_integer(args, 4, 9, span)?.max(1) as usize;
+            let fast = indicator_period!(interp, args, 2, 12, span);
+            let slow = indicator_period!(interp, args, 3, 26, span);
+            let signal = indicator_period!(interp, args, 4, 9, span);
             let price = parse_applied_price(interp, args, 5, 1, span)?;
             create_indicator_handle(
                 interp,
@@ -2408,7 +2491,7 @@ pub(crate) fn invoke(
         IBANDS => {
             let symbol = string(args, 0, span)?;
             let period = integer(args, 1, span)? as i32;
-            let ma_period = optional_integer(args, 2, 20, span)?.max(1) as usize;
+            let ma_period = indicator_period!(interp, args, 2, 20, span);
             let shift = optional_integer(args, 3, 0, span)?;
             let deviation = if args.len() > 4 {
                 number(args, 4, span)?
@@ -2432,9 +2515,9 @@ pub(crate) fn invoke(
         ISTOCHASTIC => {
             let symbol = string(args, 0, span)?;
             let period = integer(args, 1, span)? as i32;
-            let k_period = optional_integer(args, 2, 5, span)?.max(1) as usize;
-            let d_period = optional_integer(args, 3, 3, span)?.max(1) as usize;
-            let slowing = optional_integer(args, 4, 3, span)?.max(1) as usize;
+            let k_period = indicator_period!(interp, args, 2, 5, span);
+            let d_period = indicator_period!(interp, args, 3, 3, span);
+            let slowing = indicator_period!(interp, args, 4, 3, span);
             let method = optional_integer(args, 5, 0, span)? as i32;
             let price_field = optional_integer(args, 6, 0, span)?;
             create_indicator_handle(
@@ -2454,7 +2537,7 @@ pub(crate) fn invoke(
         IADX => {
             let symbol = string(args, 0, span)?;
             let period = integer(args, 1, span)? as i32;
-            let adx_period = optional_integer(args, 2, 14, span)?.max(1) as usize;
+            let adx_period = indicator_period!(interp, args, 2, 14, span);
             create_indicator_handle(
                 interp,
                 symbol,
@@ -2466,7 +2549,7 @@ pub(crate) fn invoke(
         IWPR => {
             let symbol = string(args, 0, span)?;
             let period = integer(args, 1, span)? as i32;
-            let wpr_period = optional_integer(args, 2, 14, span)?.max(1) as usize;
+            let wpr_period = indicator_period!(interp, args, 2, 14, span);
             create_indicator_handle(
                 interp,
                 symbol,
@@ -2478,7 +2561,7 @@ pub(crate) fn invoke(
         IDEMARKER => {
             let symbol = string(args, 0, span)?;
             let period = integer(args, 1, span)? as i32;
-            let ma_period = optional_integer(args, 2, 14, span)?.max(1) as usize;
+            let ma_period = indicator_period!(interp, args, 2, 14, span);
             create_indicator_handle(
                 interp,
                 symbol,
@@ -2490,7 +2573,7 @@ pub(crate) fn invoke(
         ICCI => {
             let symbol = string(args, 0, span)?;
             let period = integer(args, 1, span)? as i32;
-            let ma_period = optional_integer(args, 2, 14, span)?.max(1) as usize;
+            let ma_period = indicator_period!(interp, args, 2, 14, span);
             let price = parse_applied_price(interp, args, 3, 1, span)?;
             create_indicator_handle(
                 interp,
@@ -2506,7 +2589,7 @@ pub(crate) fn invoke(
         ISTDDEV => {
             let symbol = string(args, 0, span)?;
             let period = integer(args, 1, span)? as i32;
-            let ma_period = optional_integer(args, 2, 20, span)?.max(1) as usize;
+            let ma_period = indicator_period!(interp, args, 2, 20, span);
             let shift = optional_integer(args, 3, 0, span)?;
             let method = optional_integer(args, 4, 0, span)? as i32;
             let price = parse_applied_price(interp, args, 5, 1, span)?;
@@ -2526,7 +2609,7 @@ pub(crate) fn invoke(
         IMOMENTUM => {
             let symbol = string(args, 0, span)?;
             let period = integer(args, 1, span)? as i32;
-            let ma_period = optional_integer(args, 2, 14, span)?.max(1) as usize;
+            let ma_period = indicator_period!(interp, args, 2, 14, span);
             let price = parse_applied_price(interp, args, 3, 1, span)?;
             create_indicator_handle(
                 interp,
@@ -2587,7 +2670,7 @@ pub(crate) fn invoke(
         IENVELOPES => {
             let symbol = string(args, 0, span)?;
             let period = integer(args, 1, span)? as i32;
-            let ma_period = optional_integer(args, 2, 14, span)?.max(1) as usize;
+            let ma_period = indicator_period!(interp, args, 2, 14, span);
             let shift = optional_integer(args, 3, 0, span)?;
             let method = optional_integer(args, 4, 0, span)? as i32;
             let price = parse_applied_price(interp, args, 5, 1, span)?;
@@ -2613,7 +2696,7 @@ pub(crate) fn invoke(
         IRVI => {
             let symbol = string(args, 0, span)?;
             let period = integer(args, 1, span)? as i32;
-            let ma_period = optional_integer(args, 2, 10, span)?.max(1) as usize;
+            let ma_period = indicator_period!(interp, args, 2, 10, span);
             create_indicator_handle(
                 interp,
                 symbol,
@@ -2625,7 +2708,7 @@ pub(crate) fn invoke(
         IMFI => {
             let symbol = string(args, 0, span)?;
             let period = integer(args, 1, span)? as i32;
-            let ma_period = optional_integer(args, 2, 14, span)?.max(1) as usize;
+            let ma_period = indicator_period!(interp, args, 2, 14, span);
             let volume_mode = optional_integer(args, 3, 0, span)?;
             create_indicator_handle(
                 interp,
@@ -2646,11 +2729,11 @@ pub(crate) fn invoke(
         IALLIGATOR => {
             let symbol = string(args, 0, span)?;
             let period = integer(args, 1, span)? as i32;
-            let jaw_period = optional_integer(args, 2, 13, span)?.max(1) as usize;
+            let jaw_period = indicator_period!(interp, args, 2, 13, span);
             let jaw_shift = optional_integer(args, 3, 8, span)?;
-            let teeth_period = optional_integer(args, 4, 8, span)?.max(1) as usize;
+            let teeth_period = indicator_period!(interp, args, 4, 8, span);
             let teeth_shift = optional_integer(args, 5, 5, span)?;
-            let lips_period = optional_integer(args, 6, 5, span)?.max(1) as usize;
+            let lips_period = indicator_period!(interp, args, 6, 5, span);
             let lips_shift = optional_integer(args, 7, 3, span)?;
             let method = optional_integer(args, 8, 2, span)? as i32;
             let price = parse_applied_price(interp, args, 9, 5, span)?;
@@ -2684,11 +2767,11 @@ pub(crate) fn invoke(
         IGATOR => {
             let symbol = string(args, 0, span)?;
             let period = integer(args, 1, span)? as i32;
-            let jaw_period = optional_integer(args, 2, 13, span)?.max(1) as usize;
+            let jaw_period = indicator_period!(interp, args, 2, 13, span);
             let jaw_shift = optional_integer(args, 3, 8, span)?;
-            let teeth_period = optional_integer(args, 4, 8, span)?.max(1) as usize;
+            let teeth_period = indicator_period!(interp, args, 4, 8, span);
             let teeth_shift = optional_integer(args, 5, 5, span)?;
-            let lips_period = optional_integer(args, 6, 5, span)?.max(1) as usize;
+            let lips_period = indicator_period!(interp, args, 6, 5, span);
             let lips_shift = optional_integer(args, 7, 3, span)?;
             let method = optional_integer(args, 8, 2, span)? as i32;
             let price = parse_applied_price(interp, args, 9, 5, span)?;
@@ -2724,9 +2807,9 @@ pub(crate) fn invoke(
         IICHIMOKU => {
             let symbol = string(args, 0, span)?;
             let period = integer(args, 1, span)? as i32;
-            let tenkan = optional_integer(args, 2, 9, span)?.max(1) as usize;
-            let kijun = optional_integer(args, 3, 26, span)?.max(1) as usize;
-            let senkou = optional_integer(args, 4, 52, span)?.max(1) as usize;
+            let tenkan = indicator_period!(interp, args, 2, 9, span);
+            let kijun = indicator_period!(interp, args, 3, 26, span);
+            let senkou = indicator_period!(interp, args, 4, 52, span);
             create_indicator_handle(
                 interp,
                 symbol,
@@ -2742,9 +2825,9 @@ pub(crate) fn invoke(
         IOSMA => {
             let symbol = string(args, 0, span)?;
             let period = integer(args, 1, span)? as i32;
-            let fast = optional_integer(args, 2, 12, span)?.max(1) as usize;
-            let slow = optional_integer(args, 3, 26, span)?.max(1) as usize;
-            let signal = optional_integer(args, 4, 9, span)?.max(1) as usize;
+            let fast = indicator_period!(interp, args, 2, 12, span);
+            let slow = indicator_period!(interp, args, 3, 26, span);
+            let signal = indicator_period!(interp, args, 4, 9, span);
             let price = parse_applied_price(interp, args, 5, 1, span)?;
             create_indicator_handle(
                 interp,
@@ -2762,7 +2845,7 @@ pub(crate) fn invoke(
         IFORCE => {
             let symbol = string(args, 0, span)?;
             let period = integer(args, 1, span)? as i32;
-            let ma_period = optional_integer(args, 2, 13, span)?.max(1) as usize;
+            let ma_period = indicator_period!(interp, args, 2, 13, span);
             let method = optional_integer(args, 3, 1, span)? as i32;
             let volume_mode = optional_integer(args, 4, 0, span)?;
             create_indicator_handle(
@@ -2792,7 +2875,7 @@ pub(crate) fn invoke(
         IBEARSPOWER => {
             let symbol = string(args, 0, span)?;
             let period = integer(args, 1, span)? as i32;
-            let ma_period = optional_integer(args, 2, 13, span)?.max(1) as usize;
+            let ma_period = indicator_period!(interp, args, 2, 13, span);
             create_indicator_handle(
                 interp,
                 symbol,
@@ -2804,7 +2887,7 @@ pub(crate) fn invoke(
         IBULLSPOWER => {
             let symbol = string(args, 0, span)?;
             let period = integer(args, 1, span)? as i32;
-            let ma_period = optional_integer(args, 2, 13, span)?.max(1) as usize;
+            let ma_period = indicator_period!(interp, args, 2, 13, span);
             create_indicator_handle(
                 interp,
                 symbol,
@@ -2816,8 +2899,8 @@ pub(crate) fn invoke(
         ICHAIKIN => {
             let symbol = string(args, 0, span)?;
             let period = integer(args, 1, span)? as i32;
-            let fast = optional_integer(args, 2, 3, span)?.max(1) as usize;
-            let slow = optional_integer(args, 3, 10, span)?.max(1) as usize;
+            let fast = indicator_period!(interp, args, 2, 3, span);
+            let slow = indicator_period!(interp, args, 3, 10, span);
             let method = optional_integer(args, 4, 0, span)? as i32;
             let volume_mode = optional_integer(args, 5, 0, span)?;
             create_indicator_handle(
@@ -2836,8 +2919,8 @@ pub(crate) fn invoke(
         IVIDYA => {
             let symbol = string(args, 0, span)?;
             let period = integer(args, 1, span)? as i32;
-            let cmo_period = optional_integer(args, 2, 9, span)?.max(1) as usize;
-            let ema_period = optional_integer(args, 3, 12, span)?.max(1) as usize;
+            let cmo_period = indicator_period!(interp, args, 2, 9, span);
+            let ema_period = indicator_period!(interp, args, 3, 12, span);
             let price = parse_applied_price(interp, args, 4, 1, span)?;
             let volume_mode = optional_integer(args, 5, 0, span)?;
             create_indicator_handle(
@@ -2861,10 +2944,7 @@ pub(crate) fn invoke(
             let spec = IndicatorSpec::Custom { name, inputs };
             match make_indicator_handle(interp, symbol, period, spec, span)? {
                 Some(handle) => Ok(handle),
-                None => {
-                    interp.set_last_error(4802);
-                    Ok(Value::Int(-1))
-                }
+                None => Ok(Value::Int(-1)),
             }
         }
         EventSetTimer => {
@@ -4875,7 +4955,12 @@ fn select_bars(bars: &[Bar], start_value: &Value, count: i64) -> Vec<Bar> {
     match start_value {
         Value::Datetime(time) => {
             let start = bars.partition_point(|bar| bar.time < *time);
-            bars.iter().skip(start).take(count).copied().collect()
+            if start >= bars.len() {
+                let begin = bars.len().saturating_sub(count);
+                bars.iter().skip(begin).take(count).copied().collect()
+            } else {
+                bars.iter().skip(start).take(count).copied().collect()
+            }
         }
         other => {
             let start = other.as_i64().unwrap_or(0);
@@ -4912,6 +4997,119 @@ fn bars_for(interp: &Interpreter<'_>, symbol: &str, period: i32) -> Option<Vec<B
         .host_ref()
         .bars(&symbol, period)
         .map(|bars| bars.to_vec())
+}
+
+fn is_standard_period(period: i32) -> bool {
+    matches!(
+        period,
+        1 | 2
+            | 3
+            | 4
+            | 5
+            | 6
+            | 10
+            | 12
+            | 15
+            | 20
+            | 30
+            | 16385
+            | 16386
+            | 16387
+            | 16388
+            | 16390
+            | 16392
+            | 16396
+            | 16408
+            | 32769
+            | 49153
+    )
+}
+
+fn period_supported(interp: &Interpreter<'_>, symbol: &str, period: i32) -> bool {
+    period == resolve_series_period(interp, 0)
+        || is_standard_period(period)
+        || interp.host_ref().bars(symbol, period).is_some()
+}
+
+fn symbol_known(interp: &Interpreter<'_>, symbol: &str) -> bool {
+    let symbol = resolve_series_symbol(interp, symbol);
+    let host = interp.host_ref();
+    symbol == host.symbol()
+        || host.bars(&symbol, host.period()).is_some()
+        || host.symbol_info_double(&symbol, 16).is_some()
+        || host.symbol_info_integer(&symbol, 17).is_some()
+        || host.symbol_info_string(&symbol, 20).is_some()
+}
+
+fn series_failure_code(interp: &Interpreter<'_>, symbol: &str, period: i32) -> i32 {
+    let symbol = resolve_series_symbol(interp, symbol);
+    let period = resolve_series_period(interp, period);
+    let _ = period;
+    if symbol_known(interp, &symbol) {
+        4401
+    } else {
+        4301
+    }
+}
+
+fn fetch_series_bars(interp: &mut Interpreter<'_>, symbol: &str, period: i32) -> Option<Vec<Bar>> {
+    let bars = bars_for(interp, symbol, period);
+    if bars.is_none() {
+        let code = series_failure_code(interp, symbol, period);
+        interp.set_last_error(code);
+    }
+    bars
+}
+
+fn symbol_double_property_valid(property: i32) -> bool {
+    matches!(
+        property,
+        1..=12
+            | 16
+            | 26..=28
+            | 34..=36
+            | 38 | 39
+            | 42..=48
+            | 53..=55
+            | 57..=59
+            | 61
+            | 63..=69
+            | 72
+            | 77
+            | 85..=87
+            | 91..=100
+            | 108..=114
+    )
+}
+
+fn symbol_integer_property_valid(property: i32) -> bool {
+    matches!(
+        property,
+        0 | 10..=12
+            | 15
+            | 17 | 18
+            | 25
+            | 29..=33
+            | 37
+            | 40 | 41
+            | 49..=52
+            | 56
+            | 60
+            | 62
+            | 71
+            | 74..=76
+            | 78..=82
+            | 88
+            | 101..=103
+            | 107
+    )
+}
+
+fn symbol_string_property_valid(property: i32) -> bool {
+    matches!(
+        property,
+        19..=24 | 70 | 73 | 83 | 84 | 89 | 90 | 104..=106
+    )
 }
 
 fn period_seconds(interp: &Interpreter<'_>, period: i32) -> i64 {
@@ -5064,6 +5262,20 @@ fn make_indicator_handle(
 ) -> Result<Option<Value>, Diagnostic> {
     let symbol = resolve_series_symbol(interp, &symbol);
     let period = resolve_series_period(interp, period);
+    if !symbol_known(interp, &symbol) {
+        interp.set_last_error(4302);
+        return Ok(None);
+    }
+    if let IndicatorSpec::Custom { name, .. } = &spec
+        && interp.host_ref().custom_indicator_source(name).is_none()
+    {
+        interp.set_last_error(4802);
+        return Ok(None);
+    }
+    if !period_supported(interp, &symbol, period) {
+        interp.set_last_error(4805);
+        return Ok(None);
+    }
     let spec_debug = format!("{spec:?}");
     if let Some(existing) = interp
         .indicator
@@ -5122,6 +5334,7 @@ fn make_indicator_handle(
             if let Some(removed) = interp.indicator.handles.remove(&id) {
                 release_handle_memory(interp, &removed);
             }
+            interp.set_last_error(4802);
             Ok(None)
         }
         Err(error) => {
@@ -7197,7 +7410,18 @@ fn select_handle_range(
         }
         let index = bars.partition_point(|bar| bar.time < *start_time);
         if index >= bars.len() {
-            return None;
+            let requested = usize::try_from(count).unwrap_or(usize::MAX);
+            let begin = bars.len().saturating_sub(requested);
+            let end = bars.len();
+            if begin >= end {
+                return None;
+            }
+            return Some(HandleSelection {
+                begin: begin as i64,
+                end: end as i64,
+                date_start: Some(begin),
+                source_len: Some(bars.len()),
+            });
         }
         let end = index.saturating_add(usize::try_from(count).unwrap_or(usize::MAX));
         let end = end.min(bars.len());

@@ -278,8 +278,8 @@ int OnCalculate(const int rates_total, const int prev_calculated, const datetime
     Out[1] = iClose(_Symbol, _Period, 1);
     Out[2] = Bars(_Symbol, _Period);
     Out[3] = SeriesInfoInteger(_Symbol, _Period, SERIES_BARS_COUNT);
-    Out[4] = SymbolInfoDouble(_Symbol, SYMBOL_DIGITS);
-    Out[5] = SymbolInfoInteger(_Symbol, SYMBOL_SPREAD);
+    Out[4] = SymbolInfoDouble(_Symbol, SYMBOL_POINT);
+    Out[5] = SymbolInfoInteger(_Symbol, SYMBOL_DIGITS);
     Out[6] = Digits();
     Out[7] = Period();
     Out[8] = Point();
@@ -333,8 +333,8 @@ int OnCalculate(const int rates_total, const int prev_calculated, const datetime
     assert_eq!(out[1], 99.0); // iClose shift 1: bar 98 close = 99
     assert_eq!(out[2], 100.0);
     assert_eq!(out[3], 100.0);
-    assert_eq!(out[4], 5.0);
-    assert_eq!(out[5], 2.0);
+    assert!((out[4] - 0.00001).abs() < 1e-12);
+    assert_eq!(out[5], 5.0);
     assert_eq!(out[6], 5.0);
     assert_eq!(out[7], 16385.0);
     assert!((out[8] - 0.00001).abs() < 1e-12);
