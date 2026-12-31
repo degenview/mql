@@ -7,7 +7,7 @@ use std::rc::Rc;
 use crate::check::types::{FunctionId, Type, TypeDefId};
 use crate::intern::Symbol;
 
-/// Type id reserved for built-in struct values (`MqlRates`, `MqlTick`, `MqlDateTime`).
+/// Type id reserved for built-in struct values (`MqlRates`, `MqlTick`, `MqlDateTime`, `MqlParam`).
 /// User type definitions are indexed from 0, so this cannot collide with the first user struct.
 pub const BUILTIN_STRUCT_ID: TypeDefId = u32::MAX;
 
@@ -319,6 +319,12 @@ pub fn default_value(
                 crate::check::types::BuiltinStruct::MqlDateTime => {
                     vec![Value::Int(0); 8]
                 }
+                crate::check::types::BuiltinStruct::MqlParam => vec![
+                    Value::Int(0),
+                    Value::Int(0),
+                    Value::Float(0.0),
+                    Value::String(String::new()),
+                ],
             };
             Value::Struct(BUILTIN_STRUCT_ID, fields)
         }
@@ -866,6 +872,10 @@ pub fn builtin_struct_field_index(
         (BuiltinStruct::MqlDateTime, "sec") => 5,
         (BuiltinStruct::MqlDateTime, "day_of_week") => 6,
         (BuiltinStruct::MqlDateTime, "day_of_year") => 7,
+        (BuiltinStruct::MqlParam, "type") => 0,
+        (BuiltinStruct::MqlParam, "integer_value") => 1,
+        (BuiltinStruct::MqlParam, "double_value") => 2,
+        (BuiltinStruct::MqlParam, "string_value") => 3,
         _ => return None,
     })
 }

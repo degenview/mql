@@ -1,0 +1,17 @@
+const.TYPE_CHAR=2
+const.TYPE_UCHAR=3
+const.TYPE_SHORT=4
+const.TYPE_USHORT=5
+const.TYPE_ULONG=11
+const.TYPE_FLOAT=12
+handle=h=10,e=0
+types.head=n=8,e=0,t=43,sz=8
+types.p.0=t=14,i=0,d=0.00000000
+types.p.1=t=2,i=-5,d=0.00000000
+types.p.2=t=3,i=200,d=0.00000000
+types.p.3=t=4,i=300,d=0.00000000
+types.p.4=t=5,i=400,d=0.00000000
+types.p.5=t=8,i=500,d=0.00000000
+types.p.6=t=11,i=600,d=0.00000000
+types.p.7=t=13,i=0,d=1.50000000
+done=1

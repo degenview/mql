@@ -1,0 +1,24 @@
+# MetaTrader 5 build 6416 MetaEditor compile, 2026-12-31.
+CASE IndicatorSetSignatureAcceptedProbe
+Result: 0 errors, 0 warnings
+CASE IndicatorSetSignatureRejectedProbe
+error.262=4,34,IndicatorSetInteger-shortname
+error.199=4,14,IndicatorSetInteger-shortname
+error.199=5,14,IndicatorSetInteger-levelvalue
+error.262=5,34,IndicatorSetInteger-levelvalue
+error.262=6,33,IndicatorSetDouble-digits
+error.199=6,14,IndicatorSetDouble-digits
+error.262=7,33,IndicatorSetDouble-shortname
+error.199=7,14,IndicatorSetDouble-shortname
+error.262=8,33,IndicatorSetDouble-levels
+error.199=8,14,IndicatorSetDouble-levels
+error.262=9,33,IndicatorSetString-digits
+error.199=9,14,IndicatorSetString-digits
+error.262=11,34,IndicatorSetInteger-int-variable
+error.199=11,14,IndicatorSetInteger-int-variable
+error.199=12,14,IndicatorSetInteger-4-args
+warning.93=13,55,IndicatorSetString-3-args
+warning.89=13,59,IndicatorSetString-3-args
+error.199=17,13,IndicatorParameters-4-args
+error.246=19,39,IndicatorParameters-int-array
+Result: 18 errors, 2 warnings

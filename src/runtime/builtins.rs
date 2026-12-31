@@ -17,6 +17,7 @@ use super::indicator::{
 };
 use super::interpreter::{CallArg, Interpreter, RuntimeOutput, runtime_error};
 use super::value::*;
+use crate::check::types::Type;
 use crate::diagnostic::{Code, Diagnostic};
 use crate::lower::{BuiltinId, StringMethodId};
 use crate::runtime::value::patch_exponent;
@@ -67,6 +68,7 @@ pub(crate) fn ref_args(id: BuiltinId) -> &'static [usize] {
         BuiltinId::ColorToPRGB => &[1, 2, 3],
         BuiltinId::SetIndexBuffer => &[1],
         BuiltinId::SymbolInfoTick => &[1],
+        BuiltinId::IndicatorParameters => &[1, 2],
         BuiltinId::SeriesInfoInteger => &[3],
         BuiltinId::CopySeries => &[5, 6, 7, 8, 9, 10, 11, 12],
         BuiltinId::CopyRates
@@ -1848,6 +1850,10 @@ pub(crate) fn invoke(
             Ok(Value::Int(value))
         }
         IndicatorSetInteger => {
+            if !crate::indicator::has_indicator_context(&interp.lowered.program) {
+                interp.set_last_error(4014);
+                return Ok(Value::Bool(false));
+            }
             let property = integer(args, 0, span)?;
             let (modifier, value) = if args.len() >= 3 {
                 (Some(integer(args, 1, span)?), integer(args, 2, span)?)
@@ -1857,8 +1863,6 @@ pub(crate) fn invoke(
             let metadata = &mut interp.indicator.metadata;
             match property {
                 0 => metadata.digits = Some(value as i32),
-                2 => metadata.minimum = Some(value as f64),
-                3 => metadata.maximum = Some(value as f64),
                 4 => {
                     let count = value.max(0) as usize;
                     metadata
@@ -1871,24 +1875,15 @@ pub(crate) fn invoke(
                         });
                     metadata.levels.truncate(count);
                 }
-                5 => {
-                    if let Some(level) = ensure_level(metadata, modifier.unwrap_or(0)) {
-                        level.color = value as u32;
-                    }
-                }
-                6 => {
-                    if let Some(level) = ensure_level(metadata, modifier.unwrap_or(0)) {
-                        level.style = value as i32;
-                    }
-                }
-                7 => {
-                    if let Some(level) = ensure_level(metadata, modifier.unwrap_or(0)) {
-                        level.width = value as i32;
-                    }
-                }
-                8 => {
-                    if let Some(level) = ensure_level(metadata, modifier.unwrap_or(0)) {
-                        level.value = value as f64;
+                5..=7 => {
+                    let Some(level) = level_at(metadata, modifier.unwrap_or(0)) else {
+                        interp.set_last_error(4603);
+                        return Ok(Value::Bool(false));
+                    };
+                    match property {
+                        5 => level.color = value as u32,
+                        6 => level.style = value as i32,
+                        _ => level.width = value as i32,
                     }
                 }
                 10 => metadata.height = Some(value as i32),
@@ -1897,6 +1892,10 @@ pub(crate) fn invoke(
             Ok(Value::Bool(true))
         }
         IndicatorSetDouble => {
+            if !crate::indicator::has_indicator_context(&interp.lowered.program) {
+                interp.set_last_error(4014);
+                return Ok(Value::Bool(false));
+            }
             let property = integer(args, 0, span)?;
             let (modifier, value) = if args.len() >= 3 {
                 (Some(integer(args, 1, span)?), number(args, 2, span)?)
@@ -1908,24 +1907,60 @@ pub(crate) fn invoke(
                 2 => metadata.minimum = Some(value),
                 3 => metadata.maximum = Some(value),
                 8 => {
-                    if let Some(level) = ensure_level(metadata, modifier.unwrap_or(0)) {
-                        level.value = value;
-                    }
+                    let Some(level) = level_at(metadata, modifier.unwrap_or(0)) else {
+                        interp.set_last_error(4603);
+                        return Ok(Value::Bool(false));
+                    };
+                    level.value = value;
                 }
                 _ => return Ok(Value::Bool(false)),
             }
             Ok(Value::Bool(true))
         }
         IndicatorSetString => {
+            if !crate::indicator::has_indicator_context(&interp.lowered.program) {
+                interp.set_last_error(4014);
+                return Ok(Value::Bool(false));
+            }
             let property = integer(args, 0, span)?;
-            let value = string(args, 1, span)?;
+            let value = string(args, args.len().saturating_sub(1), span)?;
             match property {
                 1 => interp.indicator.metadata.short_name = value,
                 _ => return Ok(Value::Bool(false)),
             }
             Ok(Value::Bool(true))
         }
-        IndicatorParameters => Ok(Value::Int(interp.lowered.indicator.inputs.len() as i64)),
+        IndicatorParameters => {
+            let handle_id = integer(args, 0, span)?;
+            let Some((indicator_type, params)) = indicator_parameters_for_handle(interp, handle_id)
+            else {
+                interp.set_last_error(4807);
+                return Ok(Value::Int(-1));
+            };
+            let count = params.len() as i64;
+            interp.charge_work(count.max(1) as u64, span)?;
+            let param_values: Vec<Value> = params.into_iter().map(param_to_value).collect();
+            *value_mut(args, 1, span)? = Value::Int(i64::from(indicator_type));
+            let target = value_mut(args, 2, span)?;
+            match target {
+                Value::Array(array) if array.dynamic => {
+                    set_array_value(target, param_values);
+                }
+                Value::Array(array) => {
+                    let count = array.elements.len().min(param_values.len());
+                    for (slot, value) in array
+                        .elements
+                        .iter_mut()
+                        .take(count)
+                        .zip(param_values.into_iter().take(count))
+                    {
+                        *slot = value;
+                    }
+                }
+                _ => return Err(invalid(span, "IndicatorParameters expects an array")),
+            }
+            Ok(Value::Int(count))
+        }
         IndicatorRelease => {
             let handle = integer(args, 0, span)?;
             let Some(removed) = interp.indicator.handles.remove(&handle) else {
@@ -4977,23 +5012,348 @@ pub(crate) fn string_method(
     })
 }
 
-fn ensure_level(
+fn level_at(
     metadata: &mut crate::indicator::IndicatorMetadata,
     index: i64,
 ) -> Option<&mut crate::indicator::IndicatorLevel> {
-    if index < 0 {
-        return None;
-    }
-    let index = index as usize;
-    while metadata.levels.len() <= index {
-        metadata.levels.push(crate::indicator::IndicatorLevel {
-            value: 0.0,
-            color: metadata.level_color,
-            style: metadata.level_style,
-            width: metadata.level_width,
-        });
-    }
+    let index = usize::try_from(index).ok()?;
     metadata.levels.get_mut(index)
+}
+
+struct IndicatorParamValue {
+    kind: i32,
+    integer: i64,
+    double: f64,
+    string: String,
+}
+
+fn param_int(kind: i32, value: i64) -> IndicatorParamValue {
+    IndicatorParamValue {
+        kind,
+        integer: value,
+        double: 0.0,
+        string: String::new(),
+    }
+}
+
+fn param_double(kind: i32, value: f64) -> IndicatorParamValue {
+    IndicatorParamValue {
+        kind,
+        integer: 0,
+        double: value,
+        string: String::new(),
+    }
+}
+
+fn param_string(value: String) -> IndicatorParamValue {
+    IndicatorParamValue {
+        kind: 14,
+        integer: 0,
+        double: 0.0,
+        string: value,
+    }
+}
+
+fn param_to_value(param: IndicatorParamValue) -> Value {
+    Value::Struct(
+        BUILTIN_STRUCT_ID,
+        vec![
+            Value::Int(i64::from(param.kind)),
+            Value::Int(param.integer),
+            Value::Float(param.double),
+            Value::String(param.string),
+        ],
+    )
+}
+
+fn value_as_param_integer(value: &Value) -> i64 {
+    match value {
+        Value::Uint(value) => *value as i64,
+        other => other.as_i64().unwrap_or(0),
+    }
+}
+
+fn custom_input_param(ty: &Type, value: &Value) -> IndicatorParamValue {
+    let kind = match ty {
+        Type::Bool => 1,
+        Type::Char => 2,
+        Type::Uchar => 3,
+        Type::Short => 4,
+        Type::Ushort => 5,
+        Type::Color | Type::Uint => 8,
+        Type::Int | Type::Enum(_) => 7,
+        Type::Long | Type::Datetime => 10,
+        Type::Ulong => 11,
+        Type::Float | Type::Double => 13,
+        Type::String => 14,
+        _ => 7,
+    };
+    match kind {
+        13 => param_double(13, value.as_f64().unwrap_or(0.0)),
+        14 => param_string(value.text_lossy().unwrap_or_default()),
+        _ => param_int(kind, value_as_param_integer(value)),
+    }
+}
+
+fn indicator_parameters_for_handle(
+    interp: &Interpreter<'_>,
+    handle_id: i64,
+) -> Option<(i32, Vec<IndicatorParamValue>)> {
+    let handle = interp.indicator.handles.get(&handle_id)?;
+    if let IndicatorSpec::Custom { name, .. } = &handle.spec {
+        let mut params = vec![param_string(format!("Indicators\\{name}.ex5"))];
+        if let Some(state) = handle.custom.as_deref() {
+            for definition in &state.lowered.indicator.input_definitions {
+                let Some((index, global)) = state
+                    .lowered
+                    .program
+                    .table
+                    .globals
+                    .iter()
+                    .enumerate()
+                    .find(|(_, global)| {
+                        state.lowered.program.interner.resolve(global.name) == definition.id
+                    })
+                else {
+                    continue;
+                };
+                let value = state
+                    .globals
+                    .get(index)
+                    .map(|slot| slot.borrow().clone())
+                    .unwrap_or(Value::Int(0));
+                params.push(custom_input_param(&global.type_, &value));
+            }
+        }
+        return Some((43, params));
+    }
+    let (indicator_type, params) = builtin_indicator_parameters(&handle.spec);
+    Some((indicator_type, params))
+}
+
+fn price_param(price: &AppliedPrice) -> IndicatorParamValue {
+    let value = match price {
+        AppliedPrice::Selector(value) => i64::from(*value),
+        AppliedPrice::Handle(handle) => *handle,
+    };
+    param_int(7, value)
+}
+
+fn builtin_indicator_parameters(spec: &IndicatorSpec) -> (i32, Vec<IndicatorParamValue>) {
+    let int = |value: usize| param_int(7, value as i64);
+    let shift = |value: i64| param_int(7, value);
+    let method = |value: i32| param_int(7, i64::from(value));
+    match spec {
+        IndicatorSpec::Ma {
+            period,
+            shift: ma_shift,
+            method: ma_method,
+            price,
+        } => (
+            26,
+            vec![
+                int(*period),
+                shift(*ma_shift),
+                method(*ma_method),
+                price_param(price),
+            ],
+        ),
+        IndicatorSpec::Rsi { period, price } => (30, vec![int(*period), price_param(price)]),
+        IndicatorSpec::Atr { period, .. } => (10, vec![int(*period)]),
+        IndicatorSpec::Macd {
+            fast,
+            slow,
+            signal,
+            price,
+        } => (
+            23,
+            vec![int(*fast), int(*slow), int(*signal), price_param(price)],
+        ),
+        IndicatorSpec::Bands {
+            period,
+            shift: bands_shift,
+            deviation,
+            price,
+        } => (
+            13,
+            vec![
+                int(*period),
+                shift(*bands_shift),
+                param_double(13, *deviation),
+                price_param(price),
+            ],
+        ),
+        IndicatorSpec::Stochastic {
+            k,
+            d,
+            slowing,
+            method: st_method,
+            price_field,
+        } => (
+            33,
+            vec![
+                int(*k),
+                int(*d),
+                int(*slowing),
+                method(*st_method),
+                param_int(7, *price_field),
+            ],
+        ),
+        IndicatorSpec::Adx { period } => (8, vec![int(*period)]),
+        IndicatorSpec::Wpr { period } => (35, vec![int(*period)]),
+        IndicatorSpec::DeMarker { period } => (16, vec![int(*period)]),
+        IndicatorSpec::Cci { period, price } => (15, vec![int(*period), price_param(price)]),
+        IndicatorSpec::StdDev {
+            period,
+            shift: sd_shift,
+            method: sd_method,
+            price,
+        } => (
+            32,
+            vec![
+                int(*period),
+                shift(*sd_shift),
+                method(*sd_method),
+                price_param(price),
+            ],
+        ),
+        IndicatorSpec::Momentum { period, price } => (24, vec![int(*period), price_param(price)]),
+        IndicatorSpec::Obv { volume_mode } => (28, vec![param_int(7, *volume_mode)]),
+        IndicatorSpec::Volumes { volume_mode } => (34, vec![param_int(7, *volume_mode)]),
+        IndicatorSpec::Sar { step, maximum } => (
+            29,
+            vec![param_double(13, *step), param_double(13, *maximum)],
+        ),
+        IndicatorSpec::Envelopes {
+            period,
+            shift: env_shift,
+            method: env_method,
+            deviation,
+            price,
+        } => (
+            17,
+            vec![
+                int(*period),
+                shift(*env_shift),
+                method(*env_method),
+                price_param(price),
+                param_double(13, *deviation),
+            ],
+        ),
+        IndicatorSpec::Rvi { period } => (31, vec![int(*period)]),
+        IndicatorSpec::Mfi {
+            period,
+            volume_mode,
+        } => (25, vec![int(*period), param_int(7, *volume_mode)]),
+        IndicatorSpec::Fractals => (19, Vec::new()),
+        IndicatorSpec::Alligator {
+            jaw_period,
+            jaw_shift,
+            teeth_period,
+            teeth_shift,
+            lips_period,
+            lips_shift,
+            method: ali_method,
+            price,
+        } => (
+            7,
+            vec![
+                int(*jaw_period),
+                shift(*jaw_shift),
+                int(*teeth_period),
+                shift(*teeth_shift),
+                int(*lips_period),
+                shift(*lips_shift),
+                method(*ali_method),
+                price_param(price),
+            ],
+        ),
+        IndicatorSpec::Ao => (11, Vec::new()),
+        IndicatorSpec::Ac => (5, Vec::new()),
+        IndicatorSpec::Gator {
+            jaw_period,
+            jaw_shift,
+            teeth_period,
+            teeth_shift,
+            lips_period,
+            lips_shift,
+            method: gat_method,
+            price,
+        } => (
+            20,
+            vec![
+                int(*jaw_period),
+                shift(*jaw_shift),
+                int(*teeth_period),
+                shift(*teeth_shift),
+                int(*lips_period),
+                shift(*lips_shift),
+                method(*gat_method),
+                price_param(price),
+            ],
+        ),
+        IndicatorSpec::BwMfi { volume_mode } => (22, vec![param_int(7, *volume_mode)]),
+        IndicatorSpec::Ichimoku {
+            tenkan,
+            kijun,
+            senkou,
+        } => (21, vec![int(*tenkan), int(*kijun), int(*senkou)]),
+        IndicatorSpec::OsMa {
+            fast,
+            slow,
+            signal,
+            price,
+        } => (
+            27,
+            vec![int(*fast), int(*slow), int(*signal), price_param(price)],
+        ),
+        IndicatorSpec::Force {
+            period,
+            method: force_method,
+            volume_mode,
+        } => (
+            18,
+            vec![
+                int(*period),
+                method(*force_method),
+                param_int(7, *volume_mode),
+            ],
+        ),
+        IndicatorSpec::Ad { volume_mode } => (6, vec![param_int(7, *volume_mode)]),
+        IndicatorSpec::BearsPower { period } => (12, vec![int(*period)]),
+        IndicatorSpec::BullsPower { period } => (14, vec![int(*period)]),
+        IndicatorSpec::Chaikin {
+            fast,
+            slow,
+            method: ch_method,
+            volume_mode,
+        } => (
+            41,
+            vec![
+                int(*fast),
+                int(*slow),
+                method(*ch_method),
+                param_int(7, *volume_mode),
+            ],
+        ),
+        IndicatorSpec::Vidya {
+            cmo_period,
+            ema_period,
+            price,
+            volume_mode,
+        } => (
+            42,
+            vec![
+                int(*cmo_period),
+                int(*ema_period),
+                price_param(price),
+                param_int(7, *volume_mode),
+            ],
+        ),
+        IndicatorSpec::Custom { name, .. } => {
+            (43, vec![param_string(format!("Indicators\\{name}.ex5"))])
+        }
+    }
 }
 
 fn select_bars(bars: &[Bar], start_value: &Value, count: i64) -> Vec<Bar> {
@@ -5359,40 +5719,76 @@ fn make_indicator_handle(
             custom: None,
         },
     );
-    let initialized = if is_custom {
-        initialize_custom_handle(interp, id, &symbol, period, span)
-    } else {
-        match refresh_handle(interp, id, span) {
-            Ok(RefreshOutcome::Ready) => Ok(true),
-            // The handle is good and fills later: the chart's own symbol on a timeframe
-            // the host has not delivered yet, or an input that has not calculated yet.
-            Ok(RefreshOutcome::Unavailable)
-                if waits_for_input(interp, id)
-                    || (symbol == interp.host_ref().symbol()
-                        && bars_for(interp, &symbol, period).is_none()) =>
-            {
-                Ok(true)
+    if is_custom {
+        let outcome = match initialize_custom_handle(interp, id, &symbol, period, span) {
+            Ok(outcome) => outcome,
+            Err(error) => {
+                discard_new_handle(interp, id);
+                return Err(error);
             }
-            Ok(_) => Ok(false),
-            Err(error) => Err(error),
+        };
+        return match outcome {
+            CustomInit::Ready => Ok(Some(Value::Int(id))),
+            CustomInit::TooManyInputs => {
+                discard_new_handle(interp, id);
+                interp.set_last_error(4804);
+                Ok(None)
+            }
+            CustomInit::Failed => {
+                discard_new_handle(interp, id);
+                interp.set_last_error(4802);
+                Ok(None)
+            }
+        };
+    }
+    let initialized = match refresh_handle(interp, id, span) {
+        Ok(RefreshOutcome::Ready) => Ok(true),
+        // The handle is good and fills later: the chart's own symbol on a timeframe
+        // the host has not delivered yet, or an input that has not calculated yet.
+        Ok(RefreshOutcome::Unavailable)
+            if waits_for_input(interp, id)
+                || (symbol == interp.host_ref().symbol()
+                    && bars_for(interp, &symbol, period).is_none()) =>
+        {
+            Ok(true)
         }
+        Ok(_) => Ok(false),
+        Err(error) => Err(error),
     };
     match initialized {
         Ok(true) => Ok(Some(Value::Int(id))),
         Ok(false) => {
-            if let Some(removed) = interp.indicator.handles.remove(&id) {
-                release_handle_memory(interp, &removed);
-            }
+            discard_new_handle(interp, id);
             interp.set_last_error(4802);
             Ok(None)
         }
         Err(error) => {
-            if let Some(removed) = interp.indicator.handles.remove(&id) {
-                release_handle_memory(interp, &removed);
-            }
+            discard_new_handle(interp, id);
             Err(error)
         }
     }
+}
+
+fn discard_new_handle(interp: &mut Interpreter<'_>, id: i64) {
+    if let Some(removed) = interp.indicator.handles.remove(&id) {
+        release_handle_memory(interp, &removed);
+    }
+    if interp.indicator.next_handle == id.saturating_add(1) {
+        interp.indicator.next_handle = id;
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum CustomInit {
+    Ready,
+    Failed,
+    TooManyInputs,
+}
+
+enum CustomBuild {
+    Built(Box<CustomInstanceState>),
+    Invalid,
+    TooManyInputs,
 }
 
 /// Whether the handle's applied price is another handle that exists.
@@ -5413,15 +5809,15 @@ fn initialize_custom_handle(
     symbol: &str,
     period: i32,
     span: Span,
-) -> Result<bool, Diagnostic> {
+) -> Result<CustomInit, Diagnostic> {
     if interp.custom_depth >= MAX_CUSTOM_DEPTH {
-        return Ok(false);
+        return Ok(CustomInit::Failed);
     }
     let Some(handle) = interp.indicator.handles.get(&id) else {
-        return Ok(false);
+        return Ok(CustomInit::Failed);
     };
     let IndicatorSpec::Custom { name, inputs } = &handle.spec else {
-        return Ok(false);
+        return Ok(CustomInit::Failed);
     };
     let name = name.clone();
     let inputs = inputs.clone();
@@ -5430,13 +5826,14 @@ fn initialize_custom_handle(
         .custom_indicator_source(&name)
         .map(str::to_owned)
     else {
-        return Ok(false);
+        return Ok(CustomInit::Failed);
     };
     let fingerprint = string_fingerprint(&source);
     let state =
         match build_custom_instance(interp, &source, symbol, period, &inputs, fingerprint, span) {
-            Ok(Some(state)) => state,
-            Ok(None) => return Ok(false),
+            Ok(CustomBuild::Built(state)) => state,
+            Ok(CustomBuild::Invalid) => return Ok(CustomInit::Failed),
+            Ok(CustomBuild::TooManyInputs) => return Ok(CustomInit::TooManyInputs),
             Err(error) => return Err(error),
         };
     let limits = interp.limits.clone();
@@ -5472,11 +5869,11 @@ fn initialize_custom_handle(
                 handle.status = HandleStatus::Uncalculated;
                 handle.computed_at = 0;
             }
-            Ok(true)
+            Ok(CustomInit::Ready)
         }
         Ok(false) => {
             release_custom_state_memory(interp, &state_out);
-            Ok(false)
+            Ok(CustomInit::Failed)
         }
         Err(error) => {
             release_custom_state_memory(interp, &state_out);
@@ -6210,7 +6607,7 @@ fn build_custom_instance(
     inputs: &[Value],
     source_fingerprint: u64,
     span: Span,
-) -> Result<Option<Box<CustomInstanceState>>, Diagnostic> {
+) -> Result<CustomBuild, Diagnostic> {
     interp.charge_work(1, span)?;
     let parsed = {
         let host = interp.host_ref();
@@ -6226,14 +6623,17 @@ fn build_custom_instance(
         )
     };
     if !parsed.is_ok() {
-        return Ok(None);
+        return Ok(CustomBuild::Invalid);
     }
     let checked = parsed.check();
     if !checked.is_ok() {
-        return Ok(None);
+        return Ok(CustomBuild::Invalid);
     }
     interp.charge_work((source.len() / 8).max(1) as u64, span)?;
     let lowered = crate::lower::lower(checked.program);
+    if inputs.len() > lowered.indicator.input_definitions.len() {
+        return Ok(CustomBuild::TooManyInputs);
+    }
     let limits = interp.limits.clone();
     let budget = interp.budget.clone();
     let depth = interp.custom_depth.saturating_add(1);
@@ -6251,7 +6651,7 @@ fn build_custom_instance(
             let _ = child.set_global_by_name(input_name, value.clone());
         }
     }
-    Ok(Some(Box::new(child.into_custom_instance())))
+    Ok(CustomBuild::Built(Box::new(child.into_custom_instance())))
 }
 
 fn refresh_custom_handle(
@@ -6304,8 +6704,8 @@ fn refresh_custom_handle(
             }
             match build_custom_instance(interp, &source, symbol, period, inputs, fingerprint, span)
             {
-                Ok(Some(state)) => state,
-                Ok(None) => {
+                Ok(CustomBuild::Built(state)) => state,
+                Ok(CustomBuild::Invalid | CustomBuild::TooManyInputs) => {
                     return set_handle_result(
                         interp,
                         id,

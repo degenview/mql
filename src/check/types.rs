@@ -15,6 +15,7 @@ pub enum BuiltinStruct {
     MqlRates,
     MqlTick,
     MqlDateTime,
+    MqlParam,
 }
 
 impl BuiltinStruct {
@@ -23,6 +24,7 @@ impl BuiltinStruct {
             Self::MqlRates => "MqlRates",
             Self::MqlTick => "MqlTick",
             Self::MqlDateTime => "MqlDateTime",
+            Self::MqlParam => "MqlParam",
         }
     }
 
@@ -42,6 +44,10 @@ impl BuiltinStruct {
                 Self::MqlDateTime,
                 "year" | "mon" | "day" | "hour" | "min" | "sec" | "day_of_week" | "day_of_year",
             ) => Type::Int,
+            (Self::MqlParam, "type") => Type::Int,
+            (Self::MqlParam, "integer_value") => Type::Long,
+            (Self::MqlParam, "double_value") => Type::Double,
+            (Self::MqlParam, "string_value") => Type::String,
             _ => return None,
         })
     }

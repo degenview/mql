@@ -321,6 +321,41 @@ about, with exact source locations and file-level warning numbers:
 - Output summary: `oracle/measurements/property_directives_probe.txt`; pinned by
   `tests/property_directives.rs`.
 
+### Indicator properties and parameters (MetaTrader 5 build 6416, 2026-12-31)
+
+Original runtime and compile probes measured `IndicatorSet*`, `IndicatorParameters` and `MqlParam`:
+
+- `oracle/indicators/IndicatorSetProbe.mq5` + `IndicatorSetRunner.mq5` — setter return/error
+  values in `OnInit` and `OnCalculate`, scalar and level properties, two- and three-argument
+  forms, negative counts and invalid style/width values; output
+  `oracle/measurements/indicator_set_probe.txt`.
+- `oracle/indicators/IndicatorLevelsProbe.mq5` + `IndicatorLevelsRunner.mq5` — level-count
+  resizing, clearing with zero/negative counts, valid/invalid level indices and flat setters;
+  output `oracle/measurements/indicator_levels_probe.txt`.
+- `oracle/probes/IndicatorSetScriptProbe.mq5` — `IndicatorSet*` outside an indicator reports
+  `false` with last error `4014`; output `oracle/measurements/indicator_set_script_probe.txt`.
+- `oracle/probes/IndicatorParametersProbe.mq5` + `oracle/indicators/IndicatorParamsTarget.mq5` —
+  `IndicatorParameters` signature, `MqlParam` field values, custom/built-in/invalid/released
+  handles, dynamic array resizing and default/pre-set sizes; output
+  `oracle/measurements/indicator_parameters_probe.txt`.
+- `oracle/probes/IndicatorParametersBuiltinsProbe.mq5` — parameter lists and type ids for every
+  supported built-in handle; output `oracle/measurements/indicator_parameters_builtins_probe.txt`.
+- `oracle/probes/IndicatorParametersExtraProbe.mq5` + `IndicatorParamsOne.mq5` — input
+  overrides, extra `iCustom` arguments (`-1`/`4804` without consuming an id) and static-array
+  fill behavior; output `oracle/measurements/indicator_parameters_extra_probe.txt`.
+- `oracle/probes/IndicatorParametersTypesProbe.mq5` + `IndicatorParamsTypes.mq5` — remaining
+  primitive input type mappings and `TYPE_*` constants; output
+  `oracle/measurements/indicator_parameters_types_probe.txt`.
+- `oracle/probes/MqlParamLayoutProbe.mq5` — `sizeof(MqlParam)` and its field sizes; output
+  `oracle/measurements/mql_param_layout_probe.txt` (MT5's default `integer_value` is
+  uninitialized stack data, so the default struct line is not pinned).
+- `oracle/probes/IndicatorSetSignatureAcceptedProbe.mq5` and
+  `IndicatorSetSignatureRejectedProbe.mq5` — accepted/rejected property setter pairs, arities,
+  constant property arguments and `IndicatorParameters` array types; output
+  `oracle/measurements/indicator_set_signature_probe.txt`.
+
+All runtime and fixture comparisons are pinned by `tests/indicator_properties.rs`.
+
 ## Buffers, objects and screenshots (stages 4-5)
 
 Original helpers:
