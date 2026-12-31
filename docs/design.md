@@ -414,6 +414,46 @@ at the second of conflicting `indicator_chart_window`/`indicator_separate_window
 keeping the first applied. `PLOT_SHOW_LABELS` is not declared. Pinned by
 `tests/property_directives.rs` and `oracle/measurements/property_directives_probe.txt`.
 
+Measured `IndicatorSet*` and `IndicatorParameters` behaviour on build 6416 (2026-12-31):
+`IndicatorSetInteger/Double/String` are valid only in indicator programs; in a script they
+return false and set last error `4014`. Scalar properties (`INDICATOR_DIGITS`,
+`INDICATOR_HEIGHT`, `INDICATOR_LEVELS`, `INDICATOR_MINIMUM`, `INDICATOR_MAXIMUM`,
+`INDICATOR_SHORTNAME`) return true in both `OnInit` and `OnCalculate`, including negative digits,
+height and level counts, invalid level styles and negative widths. `INDICATOR_LEVELS` resizes the
+level list to `max(0, value)` (zero and negative clear it), preserving existing levels and
+truncating/expanding with neutral entries; level-specific setters (`LEVELVALUE`, `LEVELCOLOR`,
+`LEVELSTYLE`, `LEVELWIDTH`) return false with `4603` unless `0 <= modifier < level_count`. The
+two-argument form for a level property uses modifier 0; the three-argument form of
+`IndicatorSetInteger`/`Double` on a scalar property ignores its modifier and uses the third
+argument, and the three-argument `IndicatorSetString` uses the third argument as the value.
+Successful calls leave the current last error untouched, so a cleared error stays 0. MetaEditor
+also rejects wrong setter/property pairs at compile time (for example
+`IndicatorSetInteger(INDICATOR_SHORTNAME, 1)`, `IndicatorSetDouble(INDICATOR_DIGITS, 1.5)`,
+`IndicatorSetString(INDICATOR_DIGITS, "x")`) and rejects a non-constant `int` property argument;
+the checker validates the property argument against the measured property-id groups
+(`Integer` 0/4/5/6/7/10, `Double` 2/3/8, `String` 1).
+
+`IndicatorParameters(int handle, ENUM_INDICATOR& type, MqlParam& params[])` returns the number of
+parameters and fills `type` plus `params`. A valid custom handle yields `IND_CUSTOM=43`, a first
+string parameter `"Indicators\<Name>.ex5"`, then every declared input with its effective value
+(defaults or the values passed to `iCustom`, coerced to the input type). A built-in handle yields
+its measured type id (`IND_MA=26`, `IND_RSI=30`, etc.) and the effective parameter list; the
+engine maps all supported built-ins using the measured parameter orders and defaults. Invalid,
+released, zero and negative handles return `-1` with last error `4807` and leave `type` and
+`params` untouched. Dynamic arrays are resized to the parameter count; static arrays keep their
+size and only their first `n` elements are overwritten. `iCustom` with more arguments than the
+child declares returns `-1` with last error `4804` without consuming a handle id. `MqlParam` is a
+32-byte struct with `type` (4), `integer_value` (8), `double_value` (8) and `string_value` (12);
+`TYPE_*` constants measured are `BOOL=1`, `CHAR=2`, `UCHAR=3`, `SHORT=4`, `USHORT=5`, `COLOR=6`,
+`INT=7`, `UINT=8`, `DATETIME=9`, `LONG=10`, `ULONG=11`, `FLOAT=12`, `DOUBLE=13`, `STRING=14`.
+Input parameter types map to `MqlParam.type` as bool 1, char 2, uchar 3, short 4, ushort 5,
+int/enum 7, color/uint 8, long/datetime 10, ulong 11, float/double 13 and string 14; the value is
+stored in `integer_value` for integer-like types, `double_value` for float/double and
+`string_value` for strings. MT5 leaves an uncalled/default `MqlParam.integer_value` stack garbage;
+this engine initializes it to zero, and untouched static-array slots remain deterministic. Pinned
+by `tests/indicator_properties.rs`, `oracle/measurements/indicator_{set,levels,set_script,parameters,parameters_builtins,parameters_extra,parameters_types,set_signature}_probe.txt` and
+`mql_param_layout_probe.txt`.
+
 Measured on build 6416 (2026-12-30): `EMPTY_VALUE` is greater than `1e308` (`DBL_MAX`, used as
 the default `PLOT_EMPTY_VALUE`); `PlotIndexGetDouble` and `PlotIndexGetString` do not exist in
 the compiler, but `PlotIndexSetDouble`/`PlotIndexSetString` exist and accept `PLOT_EMPTY_VALUE`
@@ -1001,10 +1041,10 @@ returns and `_LastError` effects are tested per function when implemented.
 - **Buffers/plots:** `SetIndexBuffer`, `PlotIndexSetInteger`, `PlotIndexSetDouble`,
   `PlotIndexSetString`, `PlotIndexGetInteger`, `PlotIndexGetDouble`, `PlotIndexGetString`,
   `IndicatorSetInteger`, `IndicatorSetDouble`, `IndicatorSetString`, `IndicatorParameters`,
-  `IndicatorRelease`, `CopyBuffer`, `BarsCalculated`. `CopyBuffer` into a bound indicator
-  buffer writes in place and keeps the full `rates_total` allocation, including partial
-  incremental copies; `iMA`/`iRSI`/etc. treat a `NULL`/empty symbol and period `0` as the
-  current chart series.
+  `MqlParam`, `IndicatorRelease`, `CopyBuffer`, `BarsCalculated`. `CopyBuffer` into a bound
+  indicator buffer writes in place and keeps the full `rates_total` allocation, including
+  partial incremental copies; `iMA`/`iRSI`/etc. treat a `NULL`/empty symbol and period `0` as
+  the current chart series.
 - **Series:** `Bars`, `SeriesInfoInteger`, `CopyRates`, `CopyTime`, `CopyOpen`, `CopyHigh`,
   `CopyLow`, `CopyClose`, `CopyTickVolume`, `CopyRealVolume`, `CopySpread`, `CopySeries`,
   `iTime`, `iOpen`, `iHigh`, `iLow`, `iClose`, `iTickVolume`, `iRealVolume`, `iVolume`,

@@ -1,0 +1,7 @@
+script.i.digits=s=0,e=4014
+script.i.levels=s=0,e=4014
+script.i.levelcolor=s=0,e=4014
+script.d.minimum=s=0,e=4014
+script.d.levelvalue=s=0,e=4014
+script.s.shortname=s=0,e=4014
+done=1

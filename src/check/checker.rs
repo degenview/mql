@@ -142,6 +142,7 @@ pub fn type_size(
             BuiltinStruct::MqlDateTime => 32,
             BuiltinStruct::MqlRates => 60,
             BuiltinStruct::MqlTick => 56,
+            BuiltinStruct::MqlParam => 32,
         },
         Type::Template(_) | Type::Error => return None,
         Type::Void | Type::String | Type::Array(_) | Type::FunctionPointer { .. } | Type::Null => {
@@ -3070,6 +3071,44 @@ impl Checker<'_> {
             }
         }
         match name.as_str() {
+            "IndicatorSetInteger" | "IndicatorSetDouble" | "IndicatorSetString" => {
+                let allowed: &[i128] = match name.as_str() {
+                    "IndicatorSetInteger" => &[0, 4, 5, 6, 7, 10],
+                    "IndicatorSetDouble" => &[2, 3, 8],
+                    _ => &[1],
+                };
+                if let Some(arg) = args.first() {
+                    let value = self.const_of(*arg).and_then(|value| value.as_int());
+                    let valid = value.is_some_and(|value| allowed.contains(&value));
+                    let is_error = matches!(arg_types.first(), Some(Type::Error));
+                    if !valid && !is_error {
+                        let span_arg = self.tree.expr(*arg).map_or(span, |expr| expr.span);
+                        self.report(
+                            Code::TypeMismatch,
+                            span_arg,
+                            format!("argument 1 of '{name}' has an invalid property"),
+                        );
+                    }
+                }
+            }
+            "IndicatorParameters" => {
+                if let Some(Type::Array(inner)) = arg_types.get(2)
+                    && !matches!(
+                        inner.as_ref(),
+                        Type::BuiltinStruct(BuiltinStruct::MqlParam) | Type::Error
+                    )
+                {
+                    let span_arg = args
+                        .get(2)
+                        .and_then(|arg| self.tree.expr(*arg))
+                        .map_or(span, |expr| expr.span);
+                    self.report(
+                        Code::TypeMismatch,
+                        span_arg,
+                        "argument 3 of 'IndicatorParameters' must be a MqlParam array",
+                    );
+                }
+            }
             "ArrayBsearch" => {
                 if matches!(arg_types.first(), Some(Type::Array(inner)) if **inner == Type::String)
                 {

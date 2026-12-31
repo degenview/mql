@@ -525,6 +525,7 @@ pub(crate) fn value_type_name(env: &Env<'_, '_>, value: &Value) -> String {
                     BuiltinStruct::MqlRates => "MqlRates",
                     BuiltinStruct::MqlTick => "MqlTick",
                     BuiltinStruct::MqlDateTime => "MqlDateTime",
+                    BuiltinStruct::MqlParam => "MqlParam",
                 });
                 return name.unwrap_or("struct").to_owned();
             }
@@ -612,6 +613,7 @@ pub(crate) fn builtin_field_names(builtin: BuiltinStruct) -> Vec<String> {
             "day_of_week",
             "day_of_year",
         ],
+        BuiltinStruct::MqlParam => &["type", "integer_value", "double_value", "string_value"],
     };
     names.iter().map(|name| (*name).to_owned()).collect()
 }
@@ -621,6 +623,7 @@ pub(crate) fn builtin_struct_candidate(fields: &[Value]) -> Option<BuiltinStruct
         BuiltinStruct::MqlRates,
         BuiltinStruct::MqlTick,
         BuiltinStruct::MqlDateTime,
+        BuiltinStruct::MqlParam,
     ]
     .into_iter()
     .find(|builtin| {
