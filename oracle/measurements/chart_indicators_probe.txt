@@ -1,0 +1,140 @@
+chart.id=141118114441635
+chart.windows=1
+chart.windows.clean=1
+empty.total0=n=0,e=0
+empty.name0="",e=4116
+empty.get=h=-1,e=4116
+bad.total.chart=n=0,e=4101
+bad.total.window=n=0,e=4113
+bad.total.negwindow=n=0,e=4113
+handle.window=h=10,e=4113
+handle.named=h=11,e=4113
+handle.named2=h=12,e=4113
+handle.separate=h=13,e=4113
+handle.ma=h=14,e=4113
+handle.ma2=h=15,e=4113
+handle.h4=h=16,e=4113
+handle.gbp=h=17,e=4113
+bad.add.chart=s=0,e=4101
+bad.add.window2=s=0,e=4114
+bad.add.windowneg2=s=0,e=4114
+bad.add.handle0=s=0,e=4807
+bad.add.handleneg=s=0,e=4807
+bad.add.handlehuge=s=0,e=4807
+add.named=s=1,e=0
+after.named.head=n=1,e=0
+after.named.0=Named Probe,e=0
+get.named.exact=h=11,e=0
+get.named.lower=h=-1,e=4116
+get.named.partial=h=-1,e=4116
+get.named.missing=h=-1,e=4116
+get.named.wrongchart=h=-1,e=4101
+get.named.window1=h=-1,e=4116
+add.named.again=s=0,e=4114
+after.named.again.head=n=1,e=4114
+after.named.again.0=Named Probe,e=0
+add.named2=s=1,e=0
+after.named2.head=n=2,e=0
+after.named2.0=Named Probe,e=0
+after.named2.1=Named Probe,e=0
+add.window=s=1,e=0
+after.window.head=n=3,e=0
+after.window.0=Named Probe,e=0
+after.window.1=Named Probe,e=0
+after.window.2=ChartIndicatorWindow,e=0
+add.ma=s=1,e=0
+after.ma.head=n=4,e=0
+after.ma.0=Named Probe,e=0
+after.ma.1=Named Probe,e=0
+after.ma.2=ChartIndicatorWindow,e=0
+after.ma.3=MA(14),e=0
+add.ma2=s=1,e=0
+after.ma2.head=n=5,e=0
+after.ma2.0=Named Probe,e=0
+after.ma2.1=Named Probe,e=0
+after.ma2.2=ChartIndicatorWindow,e=0
+after.ma2.3=MA(14),e=0
+after.ma2.4=MA(21),e=0
+name.indexhigh="",e=4116
+name.indexneg="",e=4116
+name.badchart="",e=4101
+name.badwindow="",e=4116
+add.h4=s=0,e=4114
+after.h4.head=n=5,e=4114
+after.h4.0=Named Probe,e=0
+after.h4.1=Named Probe,e=0
+after.h4.2=ChartIndicatorWindow,e=0
+after.h4.3=MA(14),e=0
+after.h4.4=MA(21),e=0
+add.gbp=s=0,e=4114
+after.gbp.head=n=5,e=4114
+after.gbp.0=Named Probe,e=0
+after.gbp.1=Named Probe,e=0
+after.gbp.2=ChartIndicatorWindow,e=0
+after.gbp.3=MA(14),e=0
+after.gbp.4=MA(21),e=0
+delete.missing=s=0,e=4115
+delete.badchart=s=0,e=4101
+delete.badwindow=s=0,e=4115
+delete.lowercase=s=0,e=4115
+after.delete.lowercase.head=n=5,e=4115
+after.delete.lowercase.0=Named Probe,e=0
+after.delete.lowercase.1=Named Probe,e=0
+after.delete.lowercase.2=ChartIndicatorWindow,e=0
+after.delete.lowercase.3=MA(14),e=0
+after.delete.lowercase.4=MA(21),e=0
+delete.named=s=1,e=0
+after.delete.named.head=n=4,e=0
+after.delete.named.0=Named Probe,e=0
+after.delete.named.1=ChartIndicatorWindow,e=0
+after.delete.named.2=MA(14),e=0
+after.delete.named.3=MA(21),e=0
+get.named.afterdelete=h=12,e=0
+delete.ma=s=0,e=4115
+after.delete.ma.head=n=4,e=4115
+after.delete.ma.0=Named Probe,e=0
+after.delete.ma.1=ChartIndicatorWindow,e=0
+after.delete.ma.2=MA(14),e=0
+after.delete.ma.3=MA(21),e=0
+delete.window=s=1,e=0
+after.delete.window.head=n=3,e=0
+after.delete.window.0=Named Probe,e=0
+after.delete.window.1=MA(14),e=0
+after.delete.window.2=MA(21),e=0
+sep.add0=s=1,e=0
+sep.windows.afteradd0=1
+sep.afteradd0.main.head=n=4,e=0
+sep.afteradd0.main.0=Named Probe,e=0
+sep.afteradd0.main.1=MA(14),e=0
+sep.afteradd0.main.2=MA(21),e=0
+sep.afteradd0.main.3=ChartIndicatorSeparate,e=0
+sep.afteradd0.win1.head=n=0,e=4113
+sep.add1=s=1,e=0
+sep.windows.afteradd1=2
+sep.afteradd1.main.head=n=4,e=0
+sep.afteradd1.main.0=Named Probe,e=0
+sep.afteradd1.main.1=MA(14),e=0
+sep.afteradd1.main.2=MA(21),e=0
+sep.afteradd1.main.3=ChartIndicatorSeparate,e=0
+sep.afteradd1.win1.head=n=1,e=0
+sep.afteradd1.win1.0=ChartIndicatorSeparate,e=0
+sep.get=h=-1,e=4116
+sep.add_neg1=s=0,e=4114
+sep.windows.afteraddneg1=2
+sep.afteraddneg1.main.head=n=4,e=4114
+sep.afteraddneg1.main.0=Named Probe,e=0
+sep.afteraddneg1.main.1=MA(14),e=0
+sep.afteraddneg1.main.2=MA(21),e=0
+sep.afteraddneg1.main.3=ChartIndicatorSeparate,e=0
+sep.afteraddneg1.win1.head=n=1,e=0
+sep.afteraddneg1.win1.0=ChartIndicatorSeparate,e=0
+sep.delete1=s=0,e=4115
+sep.windows.afterdelete1=2
+sep.afterdelete1.main.head=n=4,e=4115
+sep.afterdelete1.main.0=Named Probe,e=0
+sep.afterdelete1.main.1=MA(14),e=0
+sep.afterdelete1.main.2=MA(21),e=0
+sep.afterdelete1.main.3=ChartIndicatorSeparate,e=0
+sep.afterdelete1.win1.head=n=1,e=0
+sep.afterdelete1.win1.0=ChartIndicatorSeparate,e=0
+done=1

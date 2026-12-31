@@ -503,7 +503,42 @@ pub fn builtin_functions() -> HashMap<&'static str, BuiltinFunction> {
     add("ChartTimeOnDropped", &[], 0, false, Ret::Datetime);
     add("ChartFirst", &[], 0, false, Ret::Long);
     add("ChartNext", &[Integer], 1, false, Ret::Long);
-    add("ChartWindowFind", &[], 0, true, Ret::Int);
+    add("ChartWindowFind", &[Integer, String], 0, false, Ret::Int);
+    add(
+        "ChartIndicatorsTotal",
+        &[Integer, Integer],
+        2,
+        false,
+        Ret::Int,
+    );
+    add(
+        "ChartIndicatorName",
+        &[Integer, Integer, Integer],
+        3,
+        false,
+        Ret::String,
+    );
+    add(
+        "ChartIndicatorGet",
+        &[Integer, Integer, String],
+        3,
+        false,
+        Ret::Int,
+    );
+    add(
+        "ChartIndicatorAdd",
+        &[Integer, Integer, Integer],
+        3,
+        false,
+        Ret::Bool,
+    );
+    add(
+        "ChartIndicatorDelete",
+        &[Integer, Integer, String],
+        3,
+        false,
+        Ret::Bool,
+    );
     for name in [
         "ChartGetInteger",
         "ChartGetDouble",

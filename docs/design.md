@@ -482,6 +482,10 @@ Pine visual/drawing types or via a shared renderer-neutral layer — never a for
 - **Chart objects:** name, `ENUM_OBJECT`, anchor points (time/price or x/y pixels), mapped
   properties, z-order, and a redraw/revision marker. The host validates names (unique up to 63
   characters) and anchors.
+- **Chart indicators:** neutral entries in `ChartState.chart_indicators` (chart id, subwindow,
+  display name and indicator handle) for `ChartIndicatorAdd`/`Delete` and their lookup by
+  window/name/index; subwindows created by adding an indicator to the next window index are
+  reflected in `CHART_WINDOWS_TOTAL` and disappear when their last indicator is removed.
 - **Events:** alert events (`Alert`), print log lines (`Print`, `PrintFormat`) with message
   and source location/time, and chart comments (`Comment`).
 - **Diagnostics:** compile/run diagnostics are separate from outputs and always carry codes.
@@ -493,9 +497,29 @@ Every `OBJPROP_*` that cannot be represented emits `MQL7xxx` with the object and
 unlisted object types are refused or warned with a named diagnostic, never dropped silently.
 
 Chart functions: `ObjectCreate` and the `Object*` family, `ChartRedraw`, `ChartID`,
-`ChartWindowFind`, `ChartGet*` and `ChartSet*` only for properties DegenView can map;
-`ChartScreenShot`, `ChartOpen`/`ChartClose`/`ChartApplyTemplate`/`ChartNavigate` and similar
-are refused with `MQL7xxx` (the app owns windows and screenshots).
+`ChartWindowFind`, `ChartIndicatorsTotal`, `ChartIndicatorName`, `ChartIndicatorGet`,
+`ChartIndicatorAdd`, `ChartIndicatorDelete`, `ChartGet*` and `ChartSet*` only for properties
+DegenView can map; `ChartScreenShot`, `ChartOpen`/`ChartClose`/`ChartApplyTemplate`/
+`ChartNavigate` and similar are refused with `MQL7xxx` (the app owns windows and screenshots).
+Measured chart-indicator rules on build 6416 (2026-12-31): chart-id checks set `4101`; an
+existing window index must be below the current window count, and `ChartIndicatorAdd` accepts
+`window == window_count` to create a new subwindow (negative/larger windows fail with `4114`);
+adding a handle for another symbol/timeframe or the same handle twice in one window fails with
+`4114`, while the same short name is allowed for different handles; unknown/invalid handles
+fail with `4807`. Lookups are exact and case-sensitive by insertion order: `ChartIndicatorGet`
+and `Delete` use the first matching name, `Name`/`Get` report `4116` for missing names or bad
+indices/windows, `Delete` reports `4115`, and `ChartIndicatorsTotal` reports `4113` for a bad
+window. Custom chart-window indicators added to window 0 use `INDICATOR_SHORTNAME` when set
+(otherwise their source name); separate-window indicators and indicators added to a subwindow
+use the source name. Built-in handles use measured display names (`MA(14)`, `RSI(9)`,
+`MACD(5,13,4)`, `Bands(20)`, `Stoch(5,3,2)`, `ADX(11)`, `%R(8)`, `DeM(6)`, `CCI(10)`,
+`StdDev(15)`, `Momentum(12)`, `OBV`, `Volumes`, `SAR(0.03,0.25)`, `Env(16)`, `RVI(9)`,
+`MFI(13)`, `Fractals`, `Alligator(14,9,6)`, `AO`, `AC`, `Gator(14,9,6)`, `BW MFI`,
+`Ichimoku(8,21,44)`, `OsMA(6,14,5)`, `Force(10)`, `A/D`, `Bears(12)`, `Bulls(12)`,
+`CHO(11,4)`, `VIDYA(8,11)`). `ChartWindowFind()` with no arguments returns `-1` with `4002`;
+the two-argument form validates the chart id (`4101`), finds an exact name only in a subwindow
+(`> 0`) and returns `-1` with `4113` when missing or only in the main window. Pinned by
+`tests/chart_indicators.rs` and `oracle/measurements/chart_{indicators,indicators2,window_find}_probe.txt`.
 
 ## 11. Error model, limits and safety
 
@@ -914,6 +938,10 @@ adds `ChartRedraw`, `ChartObjectChanged`, `ChartObjectDeleted`; the application 
 `Interpreter::chart_objects()`/`chart_state()`. `tests/chart_objects.rs` covers lifecycle,
 duplicate/invalid names, property modifiers, deletion prefixes, chart properties and `MQL7xxx`
 warning outputs for unmapped object types/properties (stored in the neutral fallback maps).
+`ChartState` also stores neutral `ChartIndicator` entries for the measured chart-indicator
+functions (`ChartIndicatorsTotal`/`Name`/`Get`/`Add`/`Delete`), including dynamic subwindow
+counts and the built-in/custom display-name rules; `tests/chart_indicators.rs` pins those
+fixtures and `ChartWindowFind`.
 `tests/chart_interpolation.rs` pins the measured `ObjectGetTimeByValue`/`ObjectGetValueByTime`
 contract from `ChartObjectProbe.mq5` (EURUSD H1, build 6416): interpolation uses the host
 chart's whole bar positions rather than clock seconds (weekend gaps preserve bar indices),
@@ -1110,18 +1138,21 @@ returns and `_LastError` effects are tested per function when implemented.
   hooks so the embedding app supplies chart pixels and font metrics; defaults keep the crate
   deterministic (one window, zero metrics; unavailable geometry/metrics produce false/4107).
 - **Chart:** `ChartRedraw`, `ChartID`, `ChartSymbol`, `ChartPeriod`, `ChartSetSymbolPeriod`,
-  `ChartFirst`, `ChartNext`, `ChartWindowFind`, `ChartWindowOnDropped`/`ChartXOnDropped`/
-  `ChartYOnDropped`/`ChartPriceOnDropped`/`ChartTimeOnDropped`, `ChartTimePriceToXY`,
-  `ChartXYToTimePrice`, `TextSetFont`, `TextGetSize`, `ChartGetInteger`/`Double`/`String` and
-  `ChartSet*` for allow-listed properties (including measured `CHART_WINDOWS_TOTAL`, chart color
-  and bid/ask constants, static measured defaults, validity/error codes 4101/4109, read-only
-  setter rejection and ignored unknown/wrong-kind setters); the host exposes one chart, so
-  `ChartFirst` is the current chart id, `ChartNext` returns `-1`, unknown chart ids set 4101,
-  `ChartSetSymbolPeriod` asks the host hook (default accepts valid chart ids),
-  `ChartTimePriceToXY`/`ChartXYToTimePrice` call host pixel geometry hooks (unavailable
-  geometry returns false/4107), `ChartGet*` reads host-supplied window geometry through
-  `chart_metrics`, and `TextSetFont`/`TextGetSize` keep font state and ask host metrics;
-  everything else `MQL7xxx`.
+  `ChartFirst`, `ChartNext`, `ChartWindowFind`, `ChartIndicatorsTotal`, `ChartIndicatorName`,
+  `ChartIndicatorGet`, `ChartIndicatorAdd`, `ChartIndicatorDelete`,
+  `ChartWindowOnDropped`/`ChartXOnDropped`/`ChartYOnDropped`/`ChartPriceOnDropped`/
+  `ChartTimeOnDropped`, `ChartTimePriceToXY`, `ChartXYToTimePrice`, `TextSetFont`,
+  `TextGetSize`, `ChartGetInteger`/`Double`/`String` and `ChartSet*` for allow-listed
+  properties (including measured `CHART_WINDOWS_TOTAL`, chart color and bid/ask constants,
+  static measured defaults, validity/error codes 4101/4109, read-only setter rejection and
+  ignored unknown/wrong-kind setters); the host exposes one chart, so `ChartFirst` is the
+  current chart id, `ChartNext` returns `-1`, unknown chart ids set 4101, `ChartSetSymbolPeriod`
+  asks the host hook (default accepts valid chart ids), `ChartTimePriceToXY`/`ChartXYToTimePrice`
+  call host pixel geometry hooks (unavailable geometry returns false/4107), `ChartGet*` reads
+  host-supplied window geometry through `chart_metrics`, and `TextSetFont`/`TextGetSize` keep
+  font state and ask host metrics; chart indicators live in neutral `ChartState` entries with
+  measured add/delete/lookup/window semantics and built-in display names; everything else
+  `MQL7xxx`.
 - **Mapped `ENUM_OBJECT`:** `OBJ_HLINE`, `OBJ_VLINE`, `OBJ_TREND`, `OBJ_TRENDBYANGLE`,
   `OBJ_ARROWED_LINE`, `OBJ_REGRESSION`, `OBJ_STDDEVCHANNEL`, `OBJ_RECTANGLE`,
   `OBJ_TEXT`, `OBJ_LABEL`, `OBJ_ARROW_UP`, `OBJ_ARROW_DOWN`,

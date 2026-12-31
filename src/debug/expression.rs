@@ -344,6 +344,9 @@ pub(crate) fn allowed_builtin(id: BuiltinId) -> bool {
             | ChartFirst
             | ChartNext
             | ChartWindowFind
+            | ChartIndicatorsTotal
+            | ChartIndicatorName
+            | ChartIndicatorGet
             | ChartGetInteger
             | ChartGetDouble
             | ChartGetString

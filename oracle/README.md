@@ -356,6 +356,26 @@ Original runtime and compile probes measured `IndicatorSet*`, `IndicatorParamete
 
 All runtime and fixture comparisons are pinned by `tests/indicator_properties.rs`.
 
+### Chart indicators and window lookup (MetaTrader 5 build 6416, 2026-12-31)
+
+Original indicator and script probes measured the chart-indicator API on a live EURUSD H1 chart:
+
+- `oracle/indicators/ChartIndicatorWindow.mq5`, `ChartIndicatorNamed.mq5`,
+  `ChartIndicatorNamed2.mq5`, `ChartIndicatorSeparate.mq5`, `ChartIndicatorSepTwo.mq5` —
+  compiled custom chart-window/separate-window indicators with default, explicit and duplicate
+  short names.
+- `oracle/probes/ChartIndicatorsProbe.mq5` — add/duplicate/invalid-handle behavior, subwindow
+  creation, wrong symbol/timeframe handles, name/get/delete lookup and duplicate short-name
+  deletion order; output `oracle/measurements/chart_indicators_probe.txt`.
+- `oracle/probes/ChartIndicatorsProbe2.mq5` — separate-window naming and window teardown,
+  `ChartWindowFind`, subwindow/index error codes, and the display-name table for all supported
+  built-in handles; output `oracle/measurements/chart_indicators_probe2.txt`.
+- `oracle/probes/ChartWindowFindProbe.mq5` — `ChartWindowFind` with zero/two arguments, main vs
+  subwindow lookup, wrong chart and missing/wrong names; output
+  `oracle/measurements/chart_window_find_probe.txt`.
+
+All three runtime fixtures and the signature checks are pinned by `tests/chart_indicators.rs`.
+
 ## Buffers, objects and screenshots (stages 4-5)
 
 Original helpers:
