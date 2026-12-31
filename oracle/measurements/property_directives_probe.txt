@@ -1,0 +1,36 @@
+# MetaTrader 5 build 6416 MetaEditor compile, 2026-12-30.
+# Oracle probes: oracle/probes/Property*Probe.mq5.
+CASE PropertyDirectivesValidProbe
+Result: 0 errors, 0 warnings
+CASE PropertyDirectiveErrorsProbe
+error.288=3,11,indicator_digits
+error.288=4,11,indicator_shortname
+error.288=5,11,indicator_shift1
+error.288=6,11,foo
+error.288=7,11,indicator_arrow1
+error.288=8,11,indicator_bars
+error.290=9,11,indicator_levels
+error.290=10,11,indicator_levelvalue
+error.290=11,11,indicator_level0
+error.290=12,11,indicator_levelabc
+error.288=13,11,indicator_type
+error.288=14,11,indicator_color
+error.288=15,11,indicator_label
+error.288=16,11,indicator_level
+warning.50=0,0
+Result: 14 errors, 1 warnings
+CASE PropertyWindowMissingProbe
+warning.87=0,0
+warning.50=0,0
+Result: 0 errors, 2 warnings
+CASE PropertyWindowBothProbe
+warning.90=3,11
+warning.50=0,0
+Result: 0 errors, 2 warnings
+CASE PropertyNoPlotsProbe
+warning.50=0,0
+Result: 0 errors, 1 warnings
+CASE PropertyShowLabelsProbe
+warning.50=0,0
+error.256=3,18,PLOT_SHOW_LABELS
+Result: 1 errors, 1 warnings

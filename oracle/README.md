@@ -305,6 +305,22 @@ Original oracle indicators and compile probes measured plot metadata and propert
 
 Pinned by `tests/plot_properties.rs`.
 
+### Indicator `#property` directives and warnings (MetaTrader 5 build 6416, 2026-12-30)
+
+Original compile probes measured which `#property` names MetaEditor accepts, rejects and warns
+about, with exact source locations and file-level warning numbers:
+
+- `PropertyDirectivesValidProbe.mq5` — accepted global, indicator scalar and indexed family
+  directives; compiles with 0 errors/warnings.
+- `PropertyDirectiveErrorsProbe.mq5` — unknown property names (error 288) and invalid indices
+  (`indicator_levels`, `indicator_levelvalue`, zero/non-numeric indices, error 290).
+- `PropertyWindowMissingProbe.mq5`, `PropertyWindowBothProbe.mq5`, `PropertyNoPlotsProbe.mq5` —
+  warning 87 (implicit `indicator_chart_window`), warning 90 (conflicting window property
+  skipped at second directive) and warning 50 (no indicator plot defined).
+- `PropertyShowLabelsProbe.mq5` — `PLOT_SHOW_LABELS` undeclared (error 256).
+- Output summary: `oracle/measurements/property_directives_probe.txt`; pinned by
+  `tests/property_directives.rs`.
+
 ## Buffers, objects and screenshots (stages 4-5)
 
 Original helpers:
