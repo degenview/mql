@@ -575,7 +575,7 @@ impl<'a, 'b> Processor<'a, 'b> {
         self.properties.push(Property {
             name: name_token.text,
             args,
-            span,
+            span: name_token.span,
         });
     }
 

@@ -390,10 +390,29 @@ indices (whereas `#property indicator_typeN/colorN/…` use 1-based N):
   `indicator_labelN`, `indicator_colorN`, `indicator_widthN`, `indicator_styleN`,
   `indicator_typeN`, `indicator_levelN`, indicator level colour/width/style, and general
   `version`, `description` (repeatable), `copyright`, `link`, `icon`, `stacksize`, `library`.
-  Properties inside included files are ignored. `indicator_digits`, `indicator_levels` and
-  `indicator_levelvalue` are not documented as directives; `IndicatorSetInteger/Double/String`
-  sets accuracy (`INDICATOR_DIGITS`), level count/values/colours/styles/widths and short name.
+  Properties inside included files are ignored. `IndicatorSetInteger/Double/String` sets
+  accuracy (`INDICATOR_DIGITS`), level count/values/colours/styles/widths and short name.
 - `EMPTY_VALUE` marks a bar with no value; `PLOT_EMPTY_VALUE` can override the sentinel.
+
+Measured property-directive rules on build 6416 (2026-12-30): accepted directives are the
+global ones (`version`, `description`, `copyright`, `link`, `icon`, `stacksize`, `library`,
+`strict`, `script_show_inputs`, `script_no_hidden_inputs`), the indicator scalars
+(`indicator_chart_window`, `indicator_separate_window`, `indicator_buffers`,
+`indicator_plots`, `indicator_applied_price`, `indicator_minimum`, `indicator_maximum`,
+`indicator_height`, `indicator_levelcolor`, `indicator_levelstyle`, `indicator_levelwidth`) and
+positive-indexed plot/level families (`indicator_typeN`, `indicator_colorN`,
+`indicator_widthN`, `indicator_styleN`, `indicator_labelN`, `indicator_levelN`).
+`indicator_digits`, `indicator_shortname`, `indicator_shiftN`, `indicator_arrow1`,
+`indicator_bars`, `indicator_empty_value`, unindexed families and unknown names are error 288
+(`MQL3037` here); zero/non-numeric indices such as `indicator_levels`,
+`indicator_levelvalue`, `indicator_level0`, `indicator_levelabc` are error 290 (`MQL3038` here).
+MetaEditor also emits file-level warning 50 (`no indicator plot defined for indicator`, our
+`MQL3114`) when an indicator has no plot properties, warning 87 (`no indicator window property
+is defined, indicator_chart_window is applied`, `MQL3115`) when neither window property exists
+and warning 90 (`property already exists with different value and will be skipped`, `MQL3116`)
+at the second of conflicting `indicator_chart_window`/`indicator_separate_window` directives,
+keeping the first applied. `PLOT_SHOW_LABELS` is not declared. Pinned by
+`tests/property_directives.rs` and `oracle/measurements/property_directives_probe.txt`.
 
 Measured on build 6416 (2026-12-30): `EMPTY_VALUE` is greater than `1e308` (`DBL_MAX`, used as
 the default `PLOT_EMPTY_VALUE`); `PlotIndexGetDouble` and `PlotIndexGetString` do not exist in
@@ -1093,15 +1112,17 @@ returns and `_LastError` effects are tested per function when implemented.
 These are the known gaps in the public documentation. Each is resolved by an oracle run in the
 stage shown and the answer recorded here / in `known-differences.md`.
 
-1. **Properties and preprocessor (stage 1/4):** `#property indicator_digits`,
-   `indicator_levels`, `indicator_levelvalue`, `PLOT_SHOW_LABELS`; `#pragma` handling;
-   predefined macro values and
-   expansion timing; `#include` search order and nested `.mqh` resolution for app scripts.
-   (`#if`/`#elif` measured rejected by MetaEditor 5.0.0.6416, see §12.)
-2. **Draw styles (stage 4):** per-style buffer order and meaning for `DRAW_BARS`,
-   `DRAW_CANDLES`, `DRAW_FILLING`, `DRAW_ZIGZAG` and colour variants; numeric `EMPTY_VALUE`;
-   default `PLOT_EMPTY_VALUE`; `PLOT_SHIFT`/`PLOT_DRAW_BEGIN`/`PLOT_SHOW_DATA` interaction;
-   behaviour when declared buffers are fewer than plots need.
+1. **Properties and preprocessor (stage 1/4):** property directive acceptance and warnings
+   measured 2026-12-30 (`Property*Probe.mq5`): `indicator_digits`/`indicator_shortname`/
+   `indicator_shiftN` are unknown properties, `indicator_levels`/`indicator_levelvalue` are
+   invalid property indices and `PLOT_SHOW_LABELS` is undeclared; remaining: `#pragma` handling,
+   predefined macro values and expansion timing, `#include` search order and nested `.mqh`
+   resolution for app scripts. (`#if`/`#elif` measured rejected by MetaEditor 5.0.0.6416, see
+   §12.)
+2. **Draw styles (stage 4):** buffer counts per draw style are measured (`PlotBufferCountProbe*`,
+   warning 48); remaining renderer geometry: per-style buffer order and meaning for `DRAW_BARS`,
+   `DRAW_CANDLES`, `DRAW_FILLING`, `DRAW_ZIGZAG` and colour variants, exact geometry each style
+   draws, and `PLOT_SHIFT`/`PLOT_DRAW_BEGIN`/`PLOT_SHOW_DATA` display interaction.
 3. **Numeric semantics (stage 3):** signed overflow; integer division by zero at run time vs
    constant (compile error 198); shifts ≥ width; `uint` promotion corners;
    `Print`/`PrintFormat`/`DoubleToString`/`NormalizeDouble` exact outputs and rounding; `float`

@@ -83,7 +83,7 @@ fn start(
     let parsed = parse(source, &ParseOptions::default());
     assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
     let checked = parsed.check();
-    assert!(checked.diagnostics.is_empty(), "{:?}", checked.diagnostics);
+    assert!(checked.is_ok(), "{:?}", checked.diagnostics);
     let lowered = lower(checked.program);
     let mut config = DebugConfig::new(
         source,

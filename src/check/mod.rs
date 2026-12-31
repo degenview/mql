@@ -62,6 +62,64 @@ pub fn check(tree: &SyntaxTree, interner: &Interner) -> CheckResult {
         interner: interner.clone(),
     };
     let metadata = crate::indicator::IndicatorMetadata::extract(&program);
+    let indicator_context = crate::indicator::has_indicator_context(&program);
+    let mut seen_chart_window = false;
+    let mut seen_separate_window = false;
+    for property in &program.tree.properties {
+        let name = program.interner.resolve(property.name);
+        match crate::indicator::property_name_status(name) {
+            crate::indicator::PropertyNameStatus::Valid => {}
+            crate::indicator::PropertyNameStatus::Unknown => {
+                diagnostics.push(Diagnostic::error(
+                    Code::UnknownProperty,
+                    property.span,
+                    format!("unknown property '{name}'"),
+                ));
+            }
+            crate::indicator::PropertyNameStatus::InvalidIndex => {
+                diagnostics.push(Diagnostic::error(
+                    Code::InvalidPropertyIndex,
+                    property.span,
+                    format!("'{name}' - invalid property index"),
+                ));
+            }
+        }
+        if name == "indicator_chart_window" {
+            if seen_separate_window {
+                diagnostics.push(Diagnostic::warning(
+                    Code::IndicatorDuplicateProperty,
+                    property.span,
+                    "property already exists with different value and will be skipped",
+                ));
+            }
+            seen_chart_window = true;
+        } else if name == "indicator_separate_window" {
+            if seen_chart_window {
+                diagnostics.push(Diagnostic::warning(
+                    Code::IndicatorDuplicateProperty,
+                    property.span,
+                    "property already exists with different value and will be skipped",
+                ));
+            }
+            seen_separate_window = true;
+        }
+    }
+    if indicator_context {
+        if !seen_chart_window && !seen_separate_window {
+            diagnostics.push(Diagnostic::warning(
+                Code::IndicatorNoWindow,
+                crate::span::Span::dummy(),
+                "no indicator window property is defined, indicator_chart_window is applied",
+            ));
+        }
+        if metadata.plots.is_empty() {
+            diagnostics.push(Diagnostic::warning(
+                Code::IndicatorNoPlots,
+                crate::span::Span::dummy(),
+                "no indicator plot defined for indicator",
+            ));
+        }
+    }
     let required = metadata.required_buffer_count();
     if required > metadata.buffer_count {
         diagnostics.push(Diagnostic::warning(

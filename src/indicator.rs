@@ -265,6 +265,79 @@ fn input_option_title(
     })
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum PropertyNameStatus {
+    Valid,
+    Unknown,
+    InvalidIndex,
+}
+
+/// Validate a `#property` name against the directives accepted by MetaTrader 5 build 6416.
+pub(crate) fn property_name_status(name: &str) -> PropertyNameStatus {
+    match name {
+        "version"
+        | "description"
+        | "copyright"
+        | "link"
+        | "icon"
+        | "stacksize"
+        | "library"
+        | "strict"
+        | "script_show_inputs"
+        | "script_no_hidden_inputs"
+        | "indicator_chart_window"
+        | "indicator_separate_window"
+        | "indicator_buffers"
+        | "indicator_plots"
+        | "indicator_applied_price"
+        | "indicator_minimum"
+        | "indicator_maximum"
+        | "indicator_height"
+        | "indicator_levelcolor"
+        | "indicator_levelstyle"
+        | "indicator_levelwidth" => PropertyNameStatus::Valid,
+        _ => {
+            for prefix in [
+                "indicator_type",
+                "indicator_color",
+                "indicator_width",
+                "indicator_style",
+                "indicator_label",
+                "indicator_level",
+            ] {
+                if let Some(suffix) = name.strip_prefix(prefix) {
+                    if suffix.is_empty() {
+                        return PropertyNameStatus::Unknown;
+                    }
+                    return match suffix.parse::<usize>() {
+                        Ok(index) if index > 0 => PropertyNameStatus::Valid,
+                        _ => PropertyNameStatus::InvalidIndex,
+                    };
+                }
+            }
+            PropertyNameStatus::Unknown
+        }
+    }
+}
+
+/// Whether a checked program looks like an indicator for MetaEditor's file-level warnings.
+pub(crate) fn has_indicator_context(program: &CheckedProgram) -> bool {
+    let handlers = &program.info.event_handlers;
+    if handlers.on_calculate.is_some()
+        || handlers.on_deinit.is_some()
+        || handlers.on_timer.is_some()
+        || handlers.on_chart_event.is_some()
+    {
+        return true;
+    }
+    program.tree.properties.iter().any(|property| {
+        program
+            .interner
+            .resolve(property.name)
+            .starts_with("indicator_")
+    })
+}
+
 /// Buffers required by one plot draw style (data buffers plus colour-index buffer).
 pub fn plot_required_buffers(draw_type: i32) -> usize {
     match draw_type {
@@ -366,8 +439,16 @@ impl IndicatorMetadata {
             let tokens = split_args(&property.args);
             let first = tokens.first().copied();
             match name {
-                "indicator_chart_window" => metadata.chart_window = true,
-                "indicator_separate_window" => metadata.separate_window = true,
+                "indicator_chart_window" => {
+                    if !metadata.separate_window {
+                        metadata.chart_window = true;
+                    }
+                }
+                "indicator_separate_window" => {
+                    if !metadata.chart_window {
+                        metadata.separate_window = true;
+                    }
+                }
                 "indicator_buffers" => {
                     if let Some(value) = first.and_then(|t| token_int(t, program)) {
                         metadata.buffer_count = usize::try_from(value.max(0)).unwrap_or(0);
@@ -394,11 +475,6 @@ impl IndicatorMetadata {
                         .and_then(|t| token_int(t, program))
                         .and_then(|v| i32::try_from(v).ok());
                 }
-                "indicator_digits" => {
-                    metadata.digits = first
-                        .and_then(|t| token_int(t, program))
-                        .and_then(|v| i32::try_from(v).ok());
-                }
                 "indicator_levelcolor" => {
                     if let Some(color) = first.and_then(|t| token_color(t, program)) {
                         metadata.level_color = color;
@@ -421,11 +497,6 @@ impl IndicatorMetadata {
                         for level in &mut metadata.levels {
                             level.width = metadata.level_width;
                         }
-                    }
-                }
-                "indicator_shortname" => {
-                    if let Some(text) = first.and_then(|t| token_string(t, &program.interner)) {
-                        metadata.short_name = text;
                     }
                 }
                 "description" => {
@@ -470,13 +541,6 @@ impl IndicatorMetadata {
                         {
                             plot.style = i32::try_from(value).unwrap_or(0);
                         }
-                    } else if let Some(one_based) = property_suffix(name, "indicator_shift") {
-                        let index = metadata.ensure_plot_len(one_based);
-                        if let Some(plot) = metadata.plots.get_mut(index)
-                            && let Some(value) = first.and_then(|t| token_int(t, program))
-                        {
-                            plot.shift = i32::try_from(value).unwrap_or(0);
-                        }
                     } else if let Some(one_based) = property_suffix(name, "indicator_label") {
                         let index = metadata.ensure_plot_len(one_based);
                         if let Some(plot) = metadata.plots.get_mut(index)
@@ -518,6 +582,9 @@ impl IndicatorMetadata {
         }
         while metadata.plots.len() < metadata.plot_count {
             metadata.plots.push(PlotSpec::default());
+        }
+        if !metadata.chart_window && !metadata.separate_window && has_indicator_context(program) {
+            metadata.chart_window = true;
         }
         metadata
     }
