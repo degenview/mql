@@ -3091,6 +3091,15 @@ impl Checker<'_> {
                     }
                 }
             }
+            "ChartWindowFind" => {
+                if args.len() == 1 {
+                    self.report(
+                        Code::WrongArgumentCount,
+                        span,
+                        "'ChartWindowFind' expects 0 or 2 arguments, 1 given",
+                    );
+                }
+            }
             "IndicatorParameters" => {
                 if let Some(Type::Array(inner)) = arg_types.get(2)
                     && !matches!(

@@ -1,7 +1,7 @@
 //! Built-in functions implemented by the stage 3 runtime.
 
 use super::chart::{
-    ChartObject, chart_default_double, chart_default_integer, chart_default_string,
+    ChartIndicator, ChartObject, chart_default_double, chart_default_integer, chart_default_string,
     chart_double_property_valid, chart_double_property_writable, chart_double_set_error,
     chart_integer_property_valid, chart_integer_property_writable, chart_integer_set_error,
     chart_property_modifier_valid, chart_property_storage_modifier, chart_string_property_valid,
@@ -3405,7 +3405,183 @@ pub(crate) fn invoke(
             interp.push_output(RuntimeOutput::ChartRedraw)?;
             Ok(Value::Void)
         }
-        ChartWindowFind => Ok(Value::Int(0)),
+        ChartWindowFind => {
+            if args.len() != 2 {
+                interp.set_last_error(4002);
+                return Ok(Value::Int(-1));
+            }
+            let chart_id = normalize_chart_id(interp, integer(args, 0, span)?);
+            if chart_id != interp.host_ref().chart_id() {
+                interp.set_last_error(4101);
+                return Ok(Value::Int(-1));
+            }
+            let name = string(args, 1, span)?;
+            if let Some(window) = interp
+                .chart
+                .chart_indicators
+                .iter()
+                .find(|indicator| {
+                    indicator.chart_id == chart_id && indicator.window > 0 && indicator.name == name
+                })
+                .map(|indicator| indicator.window)
+            {
+                Ok(Value::Int(i64::from(window)))
+            } else {
+                interp.set_last_error(4113);
+                Ok(Value::Int(-1))
+            }
+        }
+        ChartIndicatorsTotal => {
+            let chart_id = normalize_chart_id(interp, integer(args, 0, span)?);
+            if chart_id != interp.host_ref().chart_id() {
+                interp.set_last_error(4101);
+                return Ok(Value::Int(0));
+            }
+            let window = integer(args, 1, span)? as i32;
+            let windows = chart_windows_total(interp, chart_id);
+            if window < 0 || window >= windows {
+                interp.set_last_error(4113);
+                return Ok(Value::Int(0));
+            }
+            let total = interp
+                .chart
+                .chart_indicators
+                .iter()
+                .filter(|indicator| indicator.chart_id == chart_id && indicator.window == window)
+                .count();
+            Ok(Value::Int(total as i64))
+        }
+        ChartIndicatorName => {
+            let chart_id = normalize_chart_id(interp, integer(args, 0, span)?);
+            if chart_id != interp.host_ref().chart_id() {
+                interp.set_last_error(4101);
+                return Ok(Value::String(String::new()));
+            }
+            let window = integer(args, 1, span)? as i32;
+            let window_count = chart_windows_total(interp, chart_id);
+            let index = integer(args, 2, span)?;
+            let name = if (0..window_count).contains(&window) && index >= 0 {
+                usize::try_from(index).ok().and_then(|index| {
+                    interp
+                        .chart
+                        .chart_indicators
+                        .iter()
+                        .filter(|indicator| {
+                            indicator.chart_id == chart_id && indicator.window == window
+                        })
+                        .nth(index)
+                        .map(|indicator| indicator.name.clone())
+                })
+            } else {
+                None
+            };
+            match name {
+                Some(name) => Ok(Value::String(name)),
+                None => {
+                    interp.set_last_error(4116);
+                    Ok(Value::String(String::new()))
+                }
+            }
+        }
+        ChartIndicatorGet => {
+            let chart_id = normalize_chart_id(interp, integer(args, 0, span)?);
+            if chart_id != interp.host_ref().chart_id() {
+                interp.set_last_error(4101);
+                return Ok(Value::Int(-1));
+            }
+            let window = integer(args, 1, span)? as i32;
+            let name = string(args, 2, span)?;
+            match interp
+                .chart
+                .chart_indicators
+                .iter()
+                .find(|indicator| {
+                    indicator.chart_id == chart_id
+                        && indicator.window == window
+                        && indicator.name == name
+                })
+                .map(|indicator| indicator.handle)
+            {
+                Some(handle) => Ok(Value::Int(handle)),
+                None => {
+                    interp.set_last_error(4116);
+                    Ok(Value::Int(-1))
+                }
+            }
+        }
+        ChartIndicatorAdd => {
+            let chart_id = normalize_chart_id(interp, integer(args, 0, span)?);
+            if chart_id != interp.host_ref().chart_id() {
+                interp.set_last_error(4101);
+                return Ok(Value::Bool(false));
+            }
+            let window = integer(args, 1, span)? as i32;
+            let windows = chart_windows_total(interp, chart_id);
+            if window < 0 || window > windows {
+                interp.set_last_error(4114);
+                return Ok(Value::Bool(false));
+            }
+            let handle_id = integer(args, 2, span)?;
+            let Some((symbol, period)) = interp
+                .indicator
+                .handles
+                .get(&handle_id)
+                .map(|handle| (handle.symbol.clone(), handle.period))
+            else {
+                interp.set_last_error(4807);
+                return Ok(Value::Bool(false));
+            };
+            let host_symbol = interp.host_ref().symbol().to_owned();
+            let chart_symbol = resolve_series_symbol(interp, &host_symbol);
+            let chart_period = resolve_series_period(interp, interp.host_ref().period());
+            if symbol != chart_symbol || period != chart_period {
+                interp.set_last_error(4114);
+                return Ok(Value::Bool(false));
+            }
+            if interp.chart.chart_indicators.iter().any(|indicator| {
+                indicator.chart_id == chart_id
+                    && indicator.window == window
+                    && indicator.handle == handle_id
+            }) {
+                interp.set_last_error(4114);
+                return Ok(Value::Bool(false));
+            }
+            let Some(name) = chart_indicator_name(interp, handle_id, window) else {
+                interp.set_last_error(4807);
+                return Ok(Value::Bool(false));
+            };
+            interp.chart.chart_indicators.push(ChartIndicator {
+                chart_id,
+                window,
+                name,
+                handle: handle_id,
+            });
+            Ok(Value::Bool(true))
+        }
+        ChartIndicatorDelete => {
+            let chart_id = normalize_chart_id(interp, integer(args, 0, span)?);
+            if chart_id != interp.host_ref().chart_id() {
+                interp.set_last_error(4101);
+                return Ok(Value::Bool(false));
+            }
+            let window = integer(args, 1, span)? as i32;
+            let name = string(args, 2, span)?;
+            let position = interp.chart.chart_indicators.iter().position(|indicator| {
+                indicator.chart_id == chart_id
+                    && indicator.window == window
+                    && indicator.name == name
+            });
+            match position {
+                Some(position) => {
+                    interp.chart.chart_indicators.remove(position);
+                    Ok(Value::Bool(true))
+                }
+                None => {
+                    interp.set_last_error(4115);
+                    Ok(Value::Bool(false))
+                }
+            }
+        }
         ChartSetInteger => {
             let (chart_id, property) = chart_property_head(interp, args, span)?;
             if chart_id != interp.host_ref().chart_id() {
@@ -3580,7 +3756,8 @@ pub(crate) fn invoke(
                 return Ok(Value::Int(0));
             }
             let stored_modifier = chart_property_storage_modifier(property, modifier);
-            let value = if let Some(value) =
+            let metrics = interp.host_ref().chart_metrics();
+            let mut value = if let Some(value) =
                 interp
                     .chart
                     .chart_integers
@@ -3588,9 +3765,11 @@ pub(crate) fn invoke(
             {
                 *value
             } else {
-                let metrics = interp.host_ref().chart_metrics();
                 chart_default_integer(property, modifier, &metrics)
             };
+            if property == 101 {
+                value = i64::from(interp.chart.windows_total(chart_id, metrics.windows_total));
+            }
             Ok(Value::Int(value))
         }
         ChartGetDouble => {
@@ -8002,6 +8181,95 @@ enum PropertyKind {
     Integer,
     Double,
     String,
+}
+
+fn chart_windows_total(interp: &Interpreter<'_>, chart_id: i64) -> i32 {
+    let base = interp.host_ref().chart_metrics().windows_total;
+    interp.chart.windows_total(chart_id, base)
+}
+
+fn chart_indicator_name(interp: &Interpreter<'_>, handle_id: i64, window: i32) -> Option<String> {
+    let handle = interp.indicator.handles.get(&handle_id)?;
+    match &handle.spec {
+        IndicatorSpec::Custom { name, .. } => {
+            if window == 0
+                && let Some(state) = handle.custom.as_deref()
+            {
+                let metadata = &state.indicator.metadata;
+                if !metadata.separate_window && !metadata.short_name.is_empty() {
+                    return Some(metadata.short_name.clone());
+                }
+            }
+            Some(name.clone())
+        }
+        spec => Some(builtin_indicator_name(spec)),
+    }
+}
+
+fn builtin_indicator_name(spec: &IndicatorSpec) -> String {
+    match spec {
+        IndicatorSpec::Ma { period, .. } => format!("MA({period})"),
+        IndicatorSpec::Rsi { period, .. } => format!("RSI({period})"),
+        IndicatorSpec::Atr { period, .. } => format!("ATR({period})"),
+        IndicatorSpec::Macd {
+            fast, slow, signal, ..
+        } => format!("MACD({fast},{slow},{signal})"),
+        IndicatorSpec::Bands { period, .. } => format!("Bands({period})"),
+        IndicatorSpec::Stochastic { k, d, slowing, .. } => {
+            format!("Stoch({k},{d},{slowing})")
+        }
+        IndicatorSpec::Adx { period } => format!("ADX({period})"),
+        IndicatorSpec::Wpr { period } => format!("%R({period})"),
+        IndicatorSpec::DeMarker { period } => format!("DeM({period})"),
+        IndicatorSpec::Cci { period, .. } => format!("CCI({period})"),
+        IndicatorSpec::StdDev { period, .. } => format!("StdDev({period})"),
+        IndicatorSpec::Momentum { period, .. } => format!("Momentum({period})"),
+        IndicatorSpec::Obv { .. } => "OBV".to_owned(),
+        IndicatorSpec::Volumes { .. } => "Volumes".to_owned(),
+        IndicatorSpec::Sar { step, maximum } => format!(
+            "SAR({},{})",
+            format_double_default(*step),
+            format_double_default(*maximum)
+        ),
+        IndicatorSpec::Envelopes { period, .. } => format!("Env({period})"),
+        IndicatorSpec::Rvi { period } => format!("RVI({period})"),
+        IndicatorSpec::Mfi { period, .. } => format!("MFI({period})"),
+        IndicatorSpec::Fractals => "Fractals".to_owned(),
+        IndicatorSpec::Alligator {
+            jaw_period,
+            teeth_period,
+            lips_period,
+            ..
+        } => format!("Alligator({jaw_period},{teeth_period},{lips_period})"),
+        IndicatorSpec::Ao => "AO".to_owned(),
+        IndicatorSpec::Ac => "AC".to_owned(),
+        IndicatorSpec::Gator {
+            jaw_period,
+            teeth_period,
+            lips_period,
+            ..
+        } => format!("Gator({jaw_period},{teeth_period},{lips_period})"),
+        IndicatorSpec::BwMfi { .. } => "BW MFI".to_owned(),
+        IndicatorSpec::Ichimoku {
+            tenkan,
+            kijun,
+            senkou,
+        } => format!("Ichimoku({tenkan},{kijun},{senkou})"),
+        IndicatorSpec::OsMa {
+            fast, slow, signal, ..
+        } => format!("OsMA({fast},{slow},{signal})"),
+        IndicatorSpec::Force { period, .. } => format!("Force({period})"),
+        IndicatorSpec::Ad { .. } => "A/D".to_owned(),
+        IndicatorSpec::BearsPower { period } => format!("Bears({period})"),
+        IndicatorSpec::BullsPower { period } => format!("Bulls({period})"),
+        IndicatorSpec::Chaikin { fast, slow, .. } => format!("CHO({slow},{fast})"),
+        IndicatorSpec::Vidya {
+            cmo_period,
+            ema_period,
+            ..
+        } => format!("VIDYA({cmo_period},{ema_period})"),
+        IndicatorSpec::Custom { name, .. } => name.clone(),
+    }
 }
 
 fn normalize_chart_id(interp: &Interpreter<'_>, chart_id: i64) -> i64 {

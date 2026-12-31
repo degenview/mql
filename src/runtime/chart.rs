@@ -44,9 +44,18 @@ impl ChartObject {
     }
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct ChartIndicator {
+    pub chart_id: i64,
+    pub window: i32,
+    pub name: String,
+    pub handle: i64,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct ChartState {
     pub objects: Vec<ChartObject>,
+    pub chart_indicators: Vec<ChartIndicator>,
     pub chart_integers: BTreeMap<(i64, i32, i32), i64>,
     pub chart_doubles: BTreeMap<(i64, i32, i32), f64>,
     pub chart_strings: BTreeMap<(i64, i32, i32), String>,
@@ -56,6 +65,20 @@ pub struct ChartState {
     pub text_font_flags: u32,
     pub text_font_angle: i32,
     pub text_font_set: bool,
+}
+
+impl ChartState {
+    /// Number of chart windows: the host's baseline plus any subwindow created by an indicator.
+    pub fn windows_total(&self, chart_id: i64, base: i32) -> i32 {
+        let highest = self
+            .chart_indicators
+            .iter()
+            .filter(|indicator| indicator.chart_id == chart_id)
+            .map(|indicator| indicator.window.saturating_add(1))
+            .max()
+            .unwrap_or(0);
+        base.max(highest).max(1)
+    }
 }
 
 /// Object type ids accepted by `ObjectCreate` (MetaTrader 5 build 6416).
